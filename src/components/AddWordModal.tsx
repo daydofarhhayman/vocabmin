@@ -179,9 +179,9 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   const [definitions, setDefinitions] = useState<DefinitionInput[]>([
     { pos: 'n.', def: '', ex: '', selected: true }
   ]);
-  const [lookupSource, setLookupSource] = useState<'cambridge' | 'ai' | 'dictionary' | null>(null);
+  const [lookupSource, setLookupSource] = useState<'merriam-webster' | 'ai' | 'dictionary' | null>(null);
   const [lookupSourceLabel, setLookupSourceLabel] = useState<string | null>(null);
-  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
+  const [loadingMode, setLoadingMode] = useState<'dict' | 'ai' | null>(null);
   const [candidateSuggestions, setCandidateSuggestions] = useState<string[]>([]);
   const [detectedClipboard, setDetectedClipboard] = useState<string | null>(null);
 
@@ -279,12 +279,14 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Multi-definition lookup (Priority: Cambridge Dictionary -> AI Generation -> Bilingual Fallback)
+  // Multi-definition lookup (Priority: Merriam-Webster Learner's -> Collegiate -> Gemini AI -> Bilingual Fallback)
   const [isAllMeaningsLoading, setIsAllMeaningsLoading] = useState(false);
 
-  const handleLookupAllMeanings = async (targetTerm?: string) => {
+  const handleLookupAllMeanings = async (targetTerm?: string, options?: { forceAI?: boolean }) => {
     const cleanTerm = (targetTerm || term).trim();
     if (!cleanTerm) return;
+
+    const useForceAI = !!options?.forceAI;
 
     // Abort any in-flight lookup so rapid successive queries never overwrite newer results
     lookupAbortRef.current?.abort();
@@ -293,11 +295,12 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
     const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
     const apiKey = propApiKey || currentSettings?.geminiApiKey;
+    const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
     setIsAllMeaningsLoading(true);
+    setLoadingMode(useForceAI ? 'ai' : 'dict');
     setLookupSource(null);
     setLookupSourceLabel(null);
-    setCambridgeBlocked(false);
     setInflectionInfo(null);
     setTypoSuggestions([]);
     setIsInvalidWord(false);
@@ -309,17 +312,20 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+          ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
         },
         body: JSON.stringify({
           term: cleanTerm,
-          apiKey
+          apiKey,
+          mwApiKey,
+          forceAI: useForceAI,
+          forceRefresh: useForceAI
         })
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || '查詢單字釋義失敗');
-      setCambridgeBlocked(!!data.cambridgeBlocked);
 
       // 1. Invalid Word (無意義亂碼 / 查無此英文單字)
       if (data.status === 'invalid') {
@@ -378,12 +384,18 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
       });
 
       if (validMeanings.length > 0) {
-        setLookupSource(data.source || 'cambridge');
+        const normalizedSource =
+          data.source === 'merriam-webster' || data.source === 'ai' || data.source === 'dictionary'
+            ? data.source
+            : 'merriam-webster';
+        setLookupSource(normalizedSource);
         setLookupSourceLabel(
           data.sourceLabel ||
-            (data.source === 'cambridge'
-              ? '劍橋英漢辭典 (Cambridge Dictionary)'
-              : 'Gemini AI 智能解析')
+            (normalizedSource === 'merriam-webster'
+              ? '韋氏權威辭典 (Merriam-Webster)'
+              : normalizedSource === 'ai'
+              ? 'Gemini AI 智能解析'
+              : '雙語辭典備援查詢')
         );
 
         const existingDefsForTerm = existingTermsMap.get(cleanTerm.toLowerCase()) || [];
@@ -421,6 +433,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     } finally {
       if (lookupAbortRef.current === controller) {
         setIsAllMeaningsLoading(false);
+        setLoadingMode(null);
       }
     }
   };
@@ -600,6 +613,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
       const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
       const apiKey = propApiKey || currentSettings?.geminiApiKey;
+      const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
       // Parallel lookup in chunks of 5 with progress feedback
       const parsedItems: ParsedWordItem[] = [];
@@ -613,9 +627,10 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
-                  ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
+                  ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+                  ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
                 },
-                body: JSON.stringify({ word: t, apiKey })
+                body: JSON.stringify({ word: t, apiKey, mwApiKey })
               });
               if (res.ok) {
                 const data = await res.json();
@@ -845,28 +860,32 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       onClick={() => handleLookupAllMeanings()}
                       disabled={isAllMeaningsLoading}
                       className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300/80 dark:border-emerald-800 transition active:scale-95 cursor-pointer disabled:opacity-50"
-                      title="優先從劍橋字典 (Cambridge Dictionary) 抓取多種解釋，若遇防爬擋截或無收錄則由 AI 參照劍橋辭典標準生成"
+                      title="優先透過 Merriam-Webster 韋氏官方字典（Learner's → Collegiate）查詢權威釋義，若未收錄則自動由 Gemini AI 補全"
                     >
                       {isAllMeaningsLoading ? (
                         <>
                           <Sparkles className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
-                          <span>正在檢索劍橋字典 / AI 備援...</span>
+                          <span>
+                            {loadingMode === 'ai'
+                              ? '正在使用 Gemini AI 深度解析...'
+                              : '正在檢索韋氏辭典...'}
+                          </span>
                         </>
                       ) : (
                         <>
                           <span className="text-sm">🏛️</span>
-                          <span>查詢多種釋義 (優先劍橋 / AI 備援)</span>
+                          <span>查詢釋義 (韋氏 / AI 備援)</span>
                         </>
                       )}
                     </button>
                     <a
-                      href={`https://dictionary.cambridge.org/dictionary/english-chinese-traditional/${encodeURIComponent(term.trim().toLowerCase())}`}
+                      href={`https://www.merriam-webster.com/dictionary/${encodeURIComponent(term.trim().toLowerCase())}`}
                       target="_blank"
                       rel="noreferrer noopener"
                       className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition active:scale-95"
-                      title="在劍橋辭典官方網站中檢視"
+                      title="在韋氏字典官方網站中檢視"
                     >
-                      <span>劍橋官網 ↗</span>
+                      <span>韋氏官網 ↗</span>
                     </a>
                   </div>
                 )}
@@ -880,7 +899,6 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                   value={term}
                   onChange={(e) => {
                     setTerm(e.target.value);
-                    setCambridgeBlocked(false);
                     setIsInvalidWord(false);
                     setInvalidWordMessage(null);
                     setTypoSuggestions([]);
@@ -1008,25 +1026,25 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
               {lookupSource && (
                 <div
                   className={`mt-2 p-3 rounded-2xl border text-xs flex flex-col gap-1.5 animate-enter ${
-                    lookupSource === 'cambridge'
+                    lookupSource === 'merriam-webster'
                       ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
                       : lookupSource === 'ai'
                       ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200'
                       : 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-base flex-shrink-0">
-                        {lookupSource === 'cambridge' ? '🏛️' : lookupSource === 'ai' ? '✨' : '📖'}
+                        {lookupSource === 'merriam-webster' ? '🏛️' : lookupSource === 'ai' ? '✨' : '📖'}
                       </span>
                       <div className="min-w-0">
                         <span className="font-bold">
                           {lookupSourceLabel ||
-                            (lookupSource === 'cambridge'
-                              ? '自劍橋英漢辭典 (Cambridge Dictionary) 抓取資料'
+                            (lookupSource === 'merriam-webster'
+                              ? '自韋氏權威辭典 (Merriam-Webster Official API) 取得官方詞條'
                               : lookupSource === 'ai'
-                              ? '依劍橋辭典標準 · 由 Gemini AI 智能解析多種釋義'
+                              ? '由 Gemini AI 智能解析多種釋義'
                               : '雙語辭典備援查詢')}
                         </span>
                         <span className="opacity-80 ml-1.5 whitespace-nowrap">
@@ -1034,38 +1052,60 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                    <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap">
                       {term.trim() && (
-                        <a
-                          href={`https://dictionary.cambridge.org/dictionary/english-chinese-traditional/${encodeURIComponent(
-                            term.trim().toLowerCase()
-                          )}`}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className="px-2 py-0.5 rounded-lg text-[10px] font-semibold border border-current opacity-80 hover:opacity-100 transition-opacity flex items-center gap-0.5"
-                          title="在劍橋字典官方網站中開啟"
-                        >
-                          劍橋字典 ↗
-                        </a>
+                        <>
+                          {lookupSource === 'merriam-webster' ? (
+                            <button
+                              type="button"
+                              disabled={isAllMeaningsLoading}
+                              onClick={() => handleLookupAllMeanings(term.trim(), { forceAI: true })}
+                              className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold bg-purple-600/10 hover:bg-purple-600/20 text-purple-700 dark:text-purple-300 border border-purple-500/30 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              title="若覺得韋氏直譯不夠口語，可切換由 Gemini AI 重新整理自然繁中釋義"
+                            >
+                              <span>✨ 改用 AI 重查</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isAllMeaningsLoading}
+                              onClick={() => handleLookupAllMeanings(term.trim(), { forceAI: false })}
+                              className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              title="切回優先檢索韋氏官方字典"
+                            >
+                              <span>🏛️ 改查韋氏辭典</span>
+                            </button>
+                          )}
+                          <a
+                            href={`https://www.merriam-webster.com/dictionary/${encodeURIComponent(
+                              term.trim().toLowerCase()
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="px-2 py-0.5 rounded-lg text-[10px] font-semibold border border-current opacity-80 hover:opacity-100 transition-opacity flex items-center gap-0.5"
+                            title="在韋氏字典官方網站中開啟"
+                          >
+                            韋氏官網 ↗
+                          </a>
+                        </>
                       )}
                       <span
                         className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                          lookupSource === 'cambridge'
+                          lookupSource === 'merriam-webster'
                             ? 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300'
                             : lookupSource === 'ai'
                             ? 'bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-300'
                             : 'bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300'
                         }`}
                       >
-                        {lookupSource === 'cambridge' ? '權威劍橋辭典' : lookupSource === 'ai' ? 'AI 依劍橋標準' : '雙語辭典'}
+                        {lookupSource === 'merriam-webster'
+                          ? '韋氏官方辭典'
+                          : lookupSource === 'ai'
+                          ? 'Gemini AI 解析'
+                          : '雙語辭典'}
                       </span>
                     </div>
                   </div>
-                  {cambridgeBlocked && lookupSource !== 'cambridge' && (
-                    <p className="text-[11px] opacity-85 pl-6">
-                      ※ 說明：因劍橋辭典官網啟用了防爬蟲保護（HTTP 403 / Cloudflare 驗證），後端無法直接自動抓取其網頁，已自動改用上方備援來源解析；若需查看劍橋原文，可點擊右側「劍橋字典 ↗」於瀏覽器開啟。
-                    </p>
-                  )}
                 </div>
               )}
 
@@ -1286,7 +1326,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
                   <div>
                     <label className="block text-[10px] font-bold text-slate-400 mb-1">
-                      英英釋義 (選填 / 劍橋・AI 自動填寫)
+                      英英釋義 (選填 / 韋氏辭典・AI 自動填寫)
                     </label>
                     <input
                       type="text"

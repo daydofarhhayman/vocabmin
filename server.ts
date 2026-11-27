@@ -1597,6 +1597,8 @@ app.post('/api/ai/article-lookup', async (req, res) => {
   const word = req.body.word || req.body.term;
   const sentence = req.body.sentence || req.body.sentenceContext;
   const cleanWord = (word || '').trim();
+  const mwApiKey = ((req.headers['x-mw-api-key'] as string) || req.body?.mwApiKey || '').trim();
+  const hasMwKey = hasMerriamWebsterConfig(mwApiKey);
   if (!cleanWord) {
     return res.status(400).json({ error: 'Word is required' });
   }
@@ -1608,8 +1610,9 @@ app.post('/api/ai/article-lookup', async (req, res) => {
 
   if (!forceRefresh && wordLookupCache.has(cacheKey)) {
     const cached = wordLookupCache.get(cacheKey);
+    const shouldUpgradeToMw = hasMwKey && cached?.source !== 'merriam-webster';
     // Ensure cached entry is strictly valid (def is genuine Chinese, not English or 【word】 placeholder)
-    if (cached && isValidChineseDef(cached.def, cleanWord) && cached.defEn) {
+    if (cached && !shouldUpgradeToMw && isValidChineseDef(cached.def, cleanWord) && cached.defEn) {
       return res.json({
         ...cached,
         term: cleanWord,
@@ -1620,7 +1623,60 @@ app.post('/api/ai/article-lookup', async (req, res) => {
     }
   }
 
-  // 1. FIRST PRIORITY: Authentic Cambridge Dictionary (優先查詢劍橋英漢辭典，若遭防爬阻擋或無收錄再交由 AI 生成)
+  // 1A. FIRST PRIORITY: Official Merriam-Webster Dictionary API (Learner's -> Collegiate cascade)
+  if (hasMwKey) {
+    try {
+      const mwParsed = await fetchMerriamWebsterMeanings(cleanWord, mwApiKey);
+      if (mwParsed && mwParsed.meanings && mwParsed.meanings.length > 0) {
+        const primary = mwParsed.meanings[0];
+        const isInflected = mwParsed.isInflected && !!mwParsed.baseForm;
+        let ex = primary.ex || '';
+        let exZh = primary.exZh || '';
+        if (!ex) {
+          ex =
+            cleanSentence && cleanSentence.length <= 160
+              ? cleanSentence
+              : `Authentic usage of "${cleanWord}".`;
+          if (cleanSentence && cleanSentence.length <= 160) {
+            exZh = await translateEnSegmentToZhTw(ex);
+          }
+        }
+        const editionLabel =
+          mwParsed.dictionaryEdition === 'collegiate'
+            ? '韋氏大學辭典 (Collegiate)'
+            : "韋氏學習者辭典 (Learner's)";
+        const mwPayload = {
+          term: cleanWord,
+          status: isInflected ? 'inflected' : 'valid',
+          baseForm: isInflected ? mwParsed.baseForm : undefined,
+          inflectionType: isInflected ? mwParsed.inflectionType : undefined,
+          pos: primary.pos || 'n.',
+          def: primary.def,
+          defEn: primary.defEn || '',
+          phonetic: mwParsed.phonetic || '',
+          ex,
+          exZh,
+          meanings: mwParsed.meanings,
+          source: 'merriam-webster',
+          cambridgeBlocked: false,
+          sourceLabel: isInflected
+            ? `${editionLabel} (偵測為「${mwParsed.baseForm}」之變形)`
+            : editionLabel
+        };
+        if (isValidChineseDef(mwPayload.def, cleanWord)) {
+          setCacheWithLimit(wordLookupCache, cacheKey, mwPayload);
+        }
+        return res.json({
+          ...mwPayload,
+          fromCache: false
+        });
+      }
+    } catch (mwErr: any) {
+      console.warn('Article lookup Merriam-Webster step skipped:', mwErr?.message || mwErr);
+    }
+  }
+
+  // 1B. Authentic Cambridge Dictionary (優先查詢劍橋英漢辭典，若遭防爬阻擋或無收錄再交由 AI 生成)
   let cambridgeBlocked = false;
   try {
     const cambridgeParsed = await fetchCambridgeMeanings(cleanWord);
@@ -2324,6 +2380,338 @@ function parseCambridgeHtmlDirect(cleanWord: string, html: string): CambridgePar
   };
 }
 
+export interface MerriamWebsterParsedResult {
+  status: 'valid' | 'inflected' | 'typo';
+  meanings: any[];
+  suggestions?: string[];
+  headerWord?: string;
+  isInflected: boolean;
+  baseForm?: string;
+  inflectionType?: string;
+  phonetic?: string;
+  dictionaryEdition?: 'learners' | 'collegiate';
+}
+
+const mwMeaningsCache = new Map<string, MerriamWebsterParsedResult>();
+const mwKeyRefTypeCache = new Map<string, 'learners' | 'collegiate'>();
+
+function hasMerriamWebsterConfig(customMwApiKey?: string): boolean {
+  return Boolean(
+    (customMwApiKey || '').trim() ||
+      (process.env.MERRIAM_WEBSTER_LEARNERS_KEY || '').trim() ||
+      (process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY || '').trim() ||
+      (process.env.MERRIAM_WEBSTER_API_KEY || '').trim()
+  );
+}
+
+function cleanMwMarkup(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\{bc\}/g, ': ')
+    .replace(/\{ldquo\}|\{rdquo\}/g, '"')
+    .replace(/\{(?:it|\/it|wi|\/wi|b|\/b|sc|\/sc|inf|\/inf|sup|\/sup|phrase|\/phrase|qword|\/qword|parahw|\/parahw|dx|\/dx|dx_def|\/dx_def|dx_ety|\/dx_ety|ma|\/ma)\}/g, '')
+    .replace(/\{(?:a_link|d_link|i_link|et_link|dxt|sx)\|([^|}]+)(?:\|[^}]*)?\}/g, '$1')
+    .replace(/\{[^}]+\}/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[:;\s]+/, '')
+    .trim();
+}
+
+async function translateEnSegmentToZhTw(text: string): Promise<string> {
+  const clean = (text || '').trim();
+  if (!clean) return '';
+  try {
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=${encodeURIComponent(clean)}`,
+      { signal: AbortSignal.timeout(2500) }
+    );
+    if (!res.ok) return '';
+    const data = await res.json();
+    if (!Array.isArray(data?.[0])) return '';
+    return data[0].map((seg: any) => seg?.[0] || '').join('').trim();
+  } catch {
+    return '';
+  }
+}
+
+function collectMwDtPairs(sseq: any, out: Array<{ defEn: string; ex: string }>): void {
+  if (!Array.isArray(sseq)) return;
+  for (const seqGroup of sseq) {
+    if (!Array.isArray(seqGroup)) continue;
+    for (const seqItem of seqGroup) {
+      if (!Array.isArray(seqItem) || seqItem.length < 2) continue;
+      const [itemType, itemBody] = seqItem;
+      const senseData = itemType === 'bs' ? itemBody?.sense : itemType === 'sense' ? itemBody : null;
+      if (senseData && Array.isArray(senseData.dt)) {
+        let defEn = '';
+        let ex = '';
+        for (const dtItem of senseData.dt) {
+          if (!Array.isArray(dtItem)) continue;
+          if (dtItem[0] === 'text' && typeof dtItem[1] === 'string' && !defEn) {
+            defEn = cleanMwMarkup(dtItem[1]);
+          } else if (dtItem[0] === 'vis' && Array.isArray(dtItem[1]) && dtItem[1][0]?.t && !ex) {
+            ex = cleanMwMarkup(dtItem[1][0].t);
+          }
+        }
+        if (defEn && defEn.length >= 2) {
+          out.push({ defEn, ex });
+        }
+      }
+      if (senseData?.sdsense?.dt && Array.isArray(senseData.sdsense.dt)) {
+        let sdDef = '';
+        let sdEx = '';
+        for (const dtItem of senseData.sdsense.dt) {
+          if (!Array.isArray(dtItem)) continue;
+          if (dtItem[0] === 'text' && typeof dtItem[1] === 'string' && !sdDef) {
+            sdDef = cleanMwMarkup(dtItem[1]);
+          } else if (dtItem[0] === 'vis' && Array.isArray(dtItem[1]) && dtItem[1][0]?.t && !sdEx) {
+            sdEx = cleanMwMarkup(dtItem[1][0].t);
+          }
+        }
+        if (sdDef && sdDef.length >= 2) {
+          out.push({ defEn: sdDef, ex: sdEx });
+        }
+      }
+    }
+  }
+}
+
+function mapMwCxlToChinese(cxl: string, cleanWord: string): string {
+  const lower = (cxl || '').toLowerCase();
+  if (lower.includes('past')) return '動詞過去式 / 過去分詞';
+  if (lower.includes('present')) return '動詞現在分詞 / 動名詞';
+  if (lower.includes('plural')) return '名詞複數 (Plural)';
+  if (lower.includes('comparative')) return '形容詞/副詞比較級 (Comparative)';
+  if (lower.includes('superlative')) return '形容詞/副詞最高級 (Superlative)';
+  return detectRuleInflection(cleanWord)?.type || '單字變形';
+}
+
+// Fetch authentic definitions via official Merriam-Webster Dictionary API v3 (supports Learner's -> Collegiate cascade)
+async function fetchMerriamWebsterMeanings(
+  word: string,
+  mwApiKey?: string,
+  followRefDepth: number = 0
+): Promise<MerriamWebsterParsedResult | null> {
+  const customKey = (mwApiKey || '').trim();
+  const cleanWord = word.trim().toLowerCase();
+  if (!cleanWord || !/^[a-zA-Z\s'-]+$/.test(cleanWord)) return null;
+
+  const attempts: Array<{ refType: 'learners' | 'collegiate'; key: string }> = [];
+  const seenAttempt = new Set<string>();
+  const pushAttempt = (refType: 'learners' | 'collegiate', k?: string) => {
+    const cleanK = (k || '').trim();
+    if (!cleanK) return;
+    const token = `${refType}:${cleanK}`;
+    if (seenAttempt.has(token)) return;
+    seenAttempt.add(token);
+    attempts.push({ refType, key: cleanK });
+  };
+
+  if (customKey) {
+    const keySig = `${customKey.slice(0, 4)}:${customKey.slice(-4)}:${customKey.length}`;
+    const preferredRef = mwKeyRefTypeCache.get(keySig);
+    if (preferredRef) {
+      pushAttempt(preferredRef, customKey);
+    } else {
+      pushAttempt('learners', customKey);
+      pushAttempt('collegiate', customKey);
+    }
+  }
+  pushAttempt('learners', process.env.MERRIAM_WEBSTER_LEARNERS_KEY);
+  pushAttempt('collegiate', process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY || process.env.MERRIAM_WEBSTER_API_KEY);
+
+  if (attempts.length === 0) return null;
+
+  const cacheKey = `${cleanWord}::${customKey ? 'custom' : 'env'}`;
+  if (mwMeaningsCache.has(cacheKey)) {
+    return mwMeaningsCache.get(cacheKey)!;
+  }
+
+  let apiData: any = null;
+  let matchedEdition: 'learners' | 'collegiate' | undefined;
+  let fallbackSuggestions: string[] = [];
+
+  for (const { refType, key } of attempts) {
+    try {
+      const url = `https://www.dictionaryapi.com/api/v3/references/${refType}/json/${encodeURIComponent(cleanWord)}?key=${encodeURIComponent(key)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      const rawText = await res.text();
+      if (!res.ok || !rawText.trim().startsWith('[')) {
+        // Non-array response indicates invalid key or wrong reference product; try the next product endpoint
+        continue;
+      }
+      const parsed = JSON.parse(rawText);
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        continue;
+      }
+
+      if (key === customKey) {
+        const keySig = `${customKey.slice(0, 4)}:${customKey.slice(-4)}:${customKey.length}`;
+        mwKeyRefTypeCache.set(keySig, refType);
+      }
+
+      // If this edition only returned spelling suggestions (strings), save them and still check the next edition (e.g. Collegiate)
+      if (typeof parsed[0] === 'string') {
+        if (fallbackSuggestions.length === 0) {
+          fallbackSuggestions = parsed
+            .filter((s: any) => typeof s === 'string' && /^[a-zA-Z\s'-]+$/.test(s))
+            .slice(0, 4);
+        }
+        continue;
+      }
+
+      if (typeof parsed[0] === 'object') {
+        apiData = parsed;
+        matchedEdition = refType;
+        break;
+      }
+    } catch (err: any) {
+      console.warn(`Merriam-Webster (${refType}) lookup error for "${cleanWord}":`, err?.message || err);
+    }
+  }
+
+  if (!Array.isArray(apiData) || apiData.length === 0) {
+    if (fallbackSuggestions.length > 0) {
+      const typoResult: MerriamWebsterParsedResult = {
+        status: 'typo',
+        suggestions: fallbackSuggestions,
+        meanings: [],
+        isInflected: false
+      };
+      setCacheWithLimit(mwMeaningsCache, cacheKey, typoResult);
+      return typoResult;
+    }
+    return null;
+  }
+
+  let headerWord = '';
+  let phonetic = '';
+  let baseForm: string | undefined;
+  let inflectionType: string | undefined;
+  const rawSenses: Array<{ pos: string; defEn: string; ex: string }> = [];
+
+  for (const entry of apiData) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawId = String(entry.meta?.id || '').replace(/:\d+$/, '').trim();
+    const rawHw = String(entry.hwi?.hw || '').replace(/\*/g, '').trim();
+    const entryWord = (rawId || rawHw).toLowerCase();
+
+    if (!headerWord && entryWord) {
+      headerWord = entryWord;
+    }
+    if (!phonetic && Array.isArray(entry.hwi?.prs) && entry.hwi.prs.length > 0) {
+      const rawPron = String(entry.hwi.prs[0]?.ipa || entry.hwi.prs[0]?.mw || '').trim();
+      if (rawPron) {
+        phonetic = rawPron.startsWith('/') ? rawPron : `/${rawPron}/`;
+      }
+    }
+
+    if (Array.isArray(entry.cxs) && entry.cxs[0]?.cxtis?.[0]?.cxt && !baseForm) {
+      const targetBase = cleanMwMarkup(String(entry.cxs[0].cxtis[0].cxt)).replace(/:\d+$/, '').toLowerCase();
+      if (targetBase && targetBase !== cleanWord) {
+        baseForm = targetBase;
+        inflectionType = mapMwCxlToChinese(String(entry.cxs[0].cxl || ''), cleanWord);
+      }
+    }
+
+    const pos = normalizeCambridgePosTag(String(entry.fl || 'noun'));
+    const entrySenses: Array<{ defEn: string; ex: string }> = [];
+    if (Array.isArray(entry.def)) {
+      for (const defSection of entry.def) {
+        collectMwDtPairs(defSection?.sseq, entrySenses);
+      }
+    }
+    if (entrySenses.length === 0 && Array.isArray(entry.shortdef)) {
+      for (const sd of entry.shortdef) {
+        const cleanSd = cleanMwMarkup(String(sd || ''));
+        if (cleanSd) entrySenses.push({ defEn: cleanSd, ex: '' });
+      }
+    }
+
+    for (const item of entrySenses) {
+      if (!rawSenses.some((s) => s.pos === pos && s.defEn === item.defEn)) {
+        rawSenses.push({ pos, defEn: item.defEn, ex: item.ex });
+      }
+      if (rawSenses.length >= 5) break;
+    }
+    if (rawSenses.length >= 5) break;
+  }
+
+  if (rawSenses.length === 0) {
+    if (baseForm && baseForm !== cleanWord && followRefDepth === 0) {
+      const refResult = await fetchMerriamWebsterMeanings(baseForm, mwApiKey, 1);
+      if (refResult && refResult.meanings.length > 0) {
+        const linkedResult: MerriamWebsterParsedResult = {
+          ...refResult,
+          status: 'inflected',
+          isInflected: true,
+          baseForm,
+          inflectionType: inflectionType || refResult.inflectionType || '單字變形',
+          phonetic: phonetic || refResult.phonetic,
+          dictionaryEdition: refResult.dictionaryEdition || matchedEdition
+        };
+        setCacheWithLimit(mwMeaningsCache, cacheKey, linkedResult);
+        return linkedResult;
+      }
+    }
+    return null;
+  }
+
+  if (!baseForm && headerWord && headerWord !== cleanWord && !headerWord.includes(' ')) {
+    baseForm = headerWord;
+    inflectionType = detectRuleInflection(cleanWord)?.type || '單字變形';
+  } else if (!baseForm) {
+    const ruleMatch = detectRuleInflection(cleanWord);
+    if (ruleMatch) {
+      baseForm = ruleMatch.base;
+      inflectionType = ruleMatch.type;
+    }
+  }
+
+  // Translate authoritative English definitions and real dictionary examples into Traditional Chinese in parallel
+  const meanings = await Promise.all(
+    rawSenses.map(async (sense) => {
+      const [defZhRaw, exZhRaw] = await Promise.all([
+        translateEnSegmentToZhTw(sense.defEn),
+        sense.ex ? translateEnSegmentToZhTw(sense.ex) : Promise.resolve('')
+      ]);
+      const def = isValidChineseDef(defZhRaw, cleanWord) ? defZhRaw : '';
+      return {
+        pos: sense.pos,
+        def,
+        defEn: sense.defEn,
+        ex: sense.ex || '',
+        exZh: exZhRaw || ''
+      };
+    })
+  );
+
+  // Filter to entries with valid Traditional Chinese definitions; if Google Translate failed on all, enrich fallback definition once
+  let validMeanings = meanings.filter((m) => m.def && isValidChineseDef(m.def, cleanWord));
+  if (validMeanings.length === 0) {
+    const headZh = await translateEnSegmentToZhTw(baseForm || cleanWord);
+    if (isValidChineseDef(headZh, cleanWord)) {
+      validMeanings = meanings.map((m) => ({ ...m, def: headZh }));
+    }
+  }
+
+  if (validMeanings.length === 0) return null;
+
+  const isInflected = !!(baseForm && baseForm !== cleanWord);
+  const result: MerriamWebsterParsedResult = {
+    status: isInflected ? 'inflected' : 'valid',
+    meanings: validMeanings,
+    headerWord: baseForm || headerWord || cleanWord,
+    isInflected,
+    baseForm: isInflected ? baseForm : undefined,
+    inflectionType: isInflected ? inflectionType : undefined,
+    phonetic: phonetic || undefined,
+    dictionaryEdition: matchedEdition
+  };
+  setCacheWithLimit(mwMeaningsCache, cacheKey, result);
+  return result;
+}
+
 // Fetch authentic definitions directly from Cambridge HTML (fast 3.5s) and detect Cloudflare/anti-bot HTTP blocks cleanly
 async function fetchCambridgeMeanings(word: string): Promise<CambridgeParsedResult | null> {
   const cleanWord = word.trim().toLowerCase();
@@ -2408,7 +2796,7 @@ export interface WordAllMeaningsPayload {
   phonetic?: string;
   suggestions?: string[];
   meanings: any[];
-  source: 'cambridge' | 'ai' | 'dictionary' | 'validator' | 'fallback';
+  source: 'merriam-webster' | 'cambridge' | 'ai' | 'dictionary' | 'validator' | 'fallback';
   sourceLabel: string;
   cambridgeBlocked?: boolean;
   message?: string;
@@ -2417,20 +2805,24 @@ export interface WordAllMeaningsPayload {
 // Cache for all meanings of words (polysemy / 一詞多義 & validation status)
 const wordAllMeaningsCache = new Map<string, WordAllMeaningsPayload>();
 
-// API: Polysemous word lookup with 4-layer validation & inflection recognition
-// Priority 1: Cambridge Dictionary (劍橋權威字典) -> Priority 2: Gemini AI (嚴格防偽驗證) -> Priority 3: Datamuse & Google Dictionary Fallback
+// API: Polysemous word lookup with multi-layer validation & inflection recognition
+// Priority 1: Official Merriam-Webster Dictionary API (Learner's -> Collegiate cascade) -> Priority 2: Gemini AI -> Priority 3: Datamuse & Google Dictionary Fallback
 app.post('/api/ai/word-all-meanings', async (req, res) => {
   const word = req.body.word || req.body.term;
   const cleanWord = (word || '').trim();
   const forceRefresh = !!req.body.forceRefresh;
+  const forceAI = !!req.body.forceAI;
+  const mwApiKey = ((req.headers['x-mw-api-key'] as string) || req.body?.mwApiKey || '').trim();
+  const hasMwKey = hasMerriamWebsterConfig(mwApiKey);
 
   if (!cleanWord) {
     return res.status(400).json({ error: 'Word is required' });
   }
 
   const cacheKey = cleanWord.toLowerCase();
-  if (!forceRefresh && wordAllMeaningsCache.has(cacheKey)) {
+  if (!forceAI && !forceRefresh && wordAllMeaningsCache.has(cacheKey)) {
     const cached = wordAllMeaningsCache.get(cacheKey)!;
+    const shouldUpgradeToMw = hasMwKey && cached.source !== 'merriam-webster';
     const isCorrupted = cached.meanings?.some(
       (m: any) =>
         m.def?.includes('英語文法') ||
@@ -2438,7 +2830,7 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
         m.defEn?.includes('{{') ||
         m.def?.includes('西班牙語')
     );
-    if (!isCorrupted) {
+    if (!isCorrupted && !shouldUpgradeToMw) {
       return res.json({
         ...cached,
         term: cleanWord,
@@ -2446,47 +2838,70 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
       });
     } else {
       wordAllMeaningsCache.delete(cacheKey);
-      cambridgeMeaningsCache.delete(cacheKey);
     }
   }
 
-  // 1. FIRST PRIORITY: Authentic Cambridge Dictionary (優先從劍橋字典中抓資料與變形資訊)
-  let cambridgeBlocked = false;
-  try {
-    const cambridgeParsed = await fetchCambridgeMeanings(cleanWord);
-    cambridgeBlocked = !!cambridgeParsed?.blockedByBotProtection;
-    if (cambridgeParsed && cambridgeParsed.meanings.length > 0) {
-      const isInflected = cambridgeParsed.isInflected && !!cambridgeParsed.baseForm;
-      const payload: WordAllMeaningsPayload = {
-        term: cleanWord,
-        status: isInflected ? 'inflected' : 'valid',
-        baseForm: isInflected ? cambridgeParsed.baseForm : undefined,
-        inflectionType: isInflected ? cambridgeParsed.inflectionType : undefined,
-        phonetic: cambridgeParsed.phonetic || undefined,
-        suggestions: [],
-        meanings: cambridgeParsed.meanings,
-        source: 'cambridge',
-        sourceLabel: isInflected
-          ? `劍橋英漢辭典 (偵測為「${cambridgeParsed.baseForm}」之變形)`
-          : '劍橋英漢辭典 (Cambridge Dictionary)'
-      };
-      setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
-      return res.json({
-        ...payload,
-        fromCache: false
-      });
+  // 1. FIRST PRIORITY: Official Merriam-Webster Dictionary API (Learner's -> Collegiate cascade)
+  if (!forceAI && hasMwKey) {
+    try {
+      const mwParsed = await fetchMerriamWebsterMeanings(cleanWord, mwApiKey);
+      if (mwParsed) {
+        if (mwParsed.status === 'typo' && mwParsed.suggestions && mwParsed.suggestions.length > 0) {
+          const payload: WordAllMeaningsPayload = {
+            term: cleanWord,
+            status: 'typo',
+            suggestions: mwParsed.suggestions,
+            meanings: [],
+            source: 'merriam-webster',
+            cambridgeBlocked: false,
+            sourceLabel: '韋氏辭典拼寫建議 (Merriam-Webster)'
+          };
+          setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+          return res.json({ ...payload, fromCache: false });
+        }
+
+        if (mwParsed.meanings && mwParsed.meanings.length > 0) {
+          const isInflected = mwParsed.isInflected && !!mwParsed.baseForm;
+          const editionLabel =
+            mwParsed.dictionaryEdition === 'collegiate'
+              ? '韋氏大學辭典 (Collegiate)'
+              : "韋氏學習者辭典 (Learner's)";
+          const payload: WordAllMeaningsPayload = {
+            term: cleanWord,
+            status: isInflected ? 'inflected' : 'valid',
+            baseForm: isInflected ? mwParsed.baseForm : undefined,
+            inflectionType: isInflected ? mwParsed.inflectionType : undefined,
+            phonetic: mwParsed.phonetic || undefined,
+            suggestions: [],
+            meanings: mwParsed.meanings,
+            source: 'merriam-webster',
+            cambridgeBlocked: false,
+            sourceLabel: isInflected
+              ? `${editionLabel} (偵測為「${mwParsed.baseForm}」之變形)`
+              : editionLabel
+          };
+          setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+          return res.json({ ...payload, fromCache: false });
+        }
+      }
+    } catch (mwErr: any) {
+      console.warn('Merriam-Webster lookup error, falling back to AI/validator:', mwErr?.message || mwErr);
     }
-  } catch (cambridgeErr: any) {
-    console.warn('Cambridge lookup error, falling back to AI/validator:', cambridgeErr?.message || cambridgeErr);
   }
 
-  // 2. SECOND PRIORITY: Gemini AI with Strict Anti-Hallucination & Spell Interception (劍橋無收錄才使用 AI)
+  // 2. SECOND PRIORITY: Gemini AI (手動切換 AI 模式或韋氏辭典未收錄時自動備援)
   const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
+
+  if (forceAI && !ai) {
+    return res.status(400).json({
+      error: '尚未設定 Google Gemini API Key，無法使用 AI 模式重查。請先於「設定 > 進階選項」或 .env 填入 Gemini API Key。'
+    });
+  }
 
   if (ai) {
     try {
       const prompt = `You are an expert bilingual lexicographer, lemmatizer, and spelling checker (Traditional Chinese / English).
-Align your definitions, parts of speech, and usage closely with authentic Cambridge English-Chinese Dictionary (劍橋英漢辭典) and Oxford Learner's Dictionary standards.
+Align your definitions, parts of speech, and usage closely with authentic Merriam-Webster Learner's Dictionary and Oxford Learner's Dictionary standards.
 Carefully evaluate the user input: "${cleanWord}".
 
 Strictly categorize this input into one of 4 states:
@@ -2510,7 +2925,7 @@ CRITICAL INTEGRITY & ANTI-HALLUCINATION RULES:
   * "suggestions": MUST BE an empty array [].
 - If status is "valid":
   * "meanings": Extract 1-5 authentic, distinct definitions with Traditional Chinese "def", English "defEn", part of speech "pos", and natural example "ex".
-  * 🚨 FIDELITY TO CAMBRIDGE DICTIONARY: Strictly follow authentic Cambridge English-Chinese Dictionary headwords. If a word only has 1 primary definition in Cambridge (e.g. "identity" strictly has only 1 definition: "身分；本身；特性"), do NOT artificially invent or split extra meanings! Only return multiple meanings when the Cambridge English-Chinese dictionary legitimately has multiple distinct entries.
+  * 🚨 FIDELITY TO STANDARD DICTIONARY: Follow authentic learner dictionary headwords. Do NOT artificially invent or split extra meanings if a word has only 1 primary definition.
   * "suggestions": MUST BE an empty array [].
 
 Return a JSON object conforming to the schema.`;
@@ -2572,7 +2987,7 @@ Return a JSON object conforming to the schema.`;
           sourceLabel: '查無此單字',
           message: `查無「${cleanWord}」之英文單字，可能包含拼寫錯誤或無意義字母組合。`
         };
-        setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
         return res.json({ ...payload, fromCache: false });
       }
 
@@ -2588,7 +3003,7 @@ Return a JSON object conforming to the schema.`;
           source: 'ai',
           sourceLabel: '拼寫建議 (Did you mean)'
         };
-        setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
         return res.json({ ...payload, fromCache: false });
       }
 
@@ -2598,20 +3013,23 @@ Return a JSON object conforming to the schema.`;
               (m: any) => m.def && m.def.toLowerCase() !== cleanWord.toLowerCase()
             )
           : [];
+        const resolvedBase = (parsed.baseForm || cleanWord).toLowerCase().trim();
         const payload: WordAllMeaningsPayload = {
           term: cleanWord,
           status: 'inflected',
-          baseForm: (parsed.baseForm || '').toLowerCase().trim() || cleanWord,
+          baseForm: resolvedBase,
           inflectionType: parsed.inflectionType || '單字變形',
           suggestions: [],
           meanings: validMeanings,
           source: 'ai',
-          cambridgeBlocked,
-          sourceLabel: cambridgeBlocked
-            ? `劍橋官網防爬蟲攔截 (HTTP 403) · 已由 Gemini AI 解析「${(parsed.baseForm || cleanWord).toLowerCase()}」`
-            : `Gemini AI 智能解析 (偵測為「${(parsed.baseForm || cleanWord).toLowerCase()}」之變形)`
+          cambridgeBlocked: false,
+          sourceLabel: forceAI
+            ? `Gemini AI 深度解析（手動切換 AI 模式 · 偵測「${resolvedBase}」之變形）`
+            : hasMwKey
+            ? `Gemini AI 智能解析（韋氏辭典未收錄 · 偵測「${resolvedBase}」之變形）`
+            : `Gemini AI 智能解析（偵測為「${resolvedBase}」之變形）`
         };
-        setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
         return res.json({ ...payload, fromCache: false });
       }
 
@@ -2627,12 +3045,14 @@ Return a JSON object conforming to the schema.`;
             suggestions: [],
             meanings: validMeanings,
             source: 'ai',
-            cambridgeBlocked,
-            sourceLabel: cambridgeBlocked
-              ? '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由 Gemini AI 參照劍橋標準解析'
-              : 'Gemini AI 智能解析 (參照劍橋辭典標準)'
+            cambridgeBlocked: false,
+            sourceLabel: forceAI
+              ? 'Gemini AI 深度解析（手動切換 AI 模式）'
+              : hasMwKey
+              ? 'Gemini AI 智能解析（韋氏辭典未收錄 · AI 自動備援）'
+              : 'Gemini AI 智能解析'
           };
-          setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+          if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
           return res.json({ ...payload, fromCache: false });
         }
       }
@@ -2758,10 +3178,8 @@ Return a JSON object conforming to the schema.`;
         suggestions: [],
         meanings: fallbackMeanings,
         source: 'dictionary',
-        cambridgeBlocked,
-        sourceLabel: cambridgeBlocked
-          ? '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由雙語辭典備援'
-          : '雙語辭典備援 (Google Dictionary)'
+        cambridgeBlocked: false,
+        sourceLabel: '雙語辭典備援 (Google Dictionary)'
       };
       setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
       return res.json({

@@ -76,6 +76,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 'normal',
   appNickname: 'VocabMin',
   geminiApiKey: '',
+  merriamWebsterApiKey: '',
   customCategories: DEFAULT_CATEGORIES
 };
 
@@ -590,7 +591,9 @@ export class StorageService {
         cloudSettings = {
           ...DEFAULT_SETTINGS,
           ...remote,
-          geminiApiKey: localSettings.geminiApiKey || remote.geminiApiKey || ''
+          geminiApiKey: localSettings.geminiApiKey || remote.geminiApiKey || '',
+          merriamWebsterApiKey:
+            localSettings.merriamWebsterApiKey || (remote as any).merriamWebsterApiKey || ''
         } as AppSettings;
       } else {
         cloudSettings = localSettings;
@@ -712,8 +715,8 @@ export class StorageService {
     }
 
     try {
-      // 1. Settings & Stats & Meta (Clean JSON to eliminate undefined values; never upload geminiApiKey)
-      const { geminiApiKey: _omitKey, ...cloudSafeSettings } = settings;
+      // 1. Settings & Stats & Meta (Clean JSON to eliminate undefined values; never upload private API keys)
+      const { geminiApiKey: _omitKey, merriamWebsterApiKey: _omitMwKey, ...cloudSafeSettings } = settings;
       const cleanSettings = JSON.parse(JSON.stringify(cloudSafeSettings));
       const cleanStats = JSON.parse(JSON.stringify(stats));
       await setDoc(doc(firestoreDb, 'users', uid, 'data', 'settings'), { ...cleanSettings, geminiApiKey: deleteField() }, { merge: true });
@@ -1340,7 +1343,7 @@ export class StorageService {
     const uid = this.getResolvedUid(fallbackUid);
     if (!uid || !firestoreDb) return;
     try {
-      const { geminiApiKey: _omitKey, ...cloudSafeSettings } = settings;
+      const { geminiApiKey: _omitKey, merriamWebsterApiKey: _omitMwKey, ...cloudSafeSettings } = settings;
       const clean = JSON.parse(JSON.stringify(cloudSafeSettings));
       await setDoc(doc(firestoreDb, 'users', uid, 'data', 'settings'), { ...clean, geminiApiKey: deleteField() }, { merge: true });
     } catch (e) {
@@ -1389,7 +1392,7 @@ export class StorageService {
     articles?: Article[],
     homeConfig?: any
   ): void {
-    const { geminiApiKey: _omitKey, ...exportSafeSettings } = settings;
+    const { geminiApiKey: _omitKey, merriamWebsterApiKey: _omitMwKey, ...exportSafeSettings } = settings;
     const backup = {
       vocab_data: words,
       vocab_stats: stats,

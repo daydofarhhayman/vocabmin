@@ -72,6 +72,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
 
     const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
     const apiKey = propApiKey || currentSettings?.geminiApiKey;
+    const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
     setIsAiLoading(true);
     setEditFeedback(null);
@@ -80,12 +81,14 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+          ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
         },
         body: JSON.stringify({
           word: cleanTerm,
           sentence: definitions[0]?.ex || '',
-          apiKey
+          apiKey,
+          mwApiKey
         })
       });
 
@@ -134,6 +137,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
 
     const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
     const apiKey = propApiKey || currentSettings?.geminiApiKey;
+    const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
     setIsAiFetchMeaningsLoading(true);
     setEditFeedback(null);
@@ -142,11 +146,13 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+          ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
         },
         body: JSON.stringify({
           term: cleanTerm,
-          apiKey
+          apiKey,
+          mwApiKey
         })
       });
 

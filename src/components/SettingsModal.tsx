@@ -73,19 +73,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isEditingApiKey, setIsEditingApiKey] = useState(false);
   const [draftApiKey, setDraftApiKey] = useState(settings.geminiApiKey || '');
+  const [isEditingMwApiKey, setIsEditingMwApiKey] = useState(false);
+  const [draftMwApiKey, setDraftMwApiKey] = useState(settings.merriamWebsterApiKey || '');
 
   useEffect(() => {
     if (!isOpen) {
       setShowAdvanced(false);
       setIsEditingApiKey(false);
+      setIsEditingMwApiKey(false);
     }
     setDraftApiKey(settings.geminiApiKey || '');
-  }, [isOpen, settings.geminiApiKey]);
+    setDraftMwApiKey(settings.merriamWebsterApiKey || '');
+  }, [isOpen, settings.geminiApiKey, settings.merriamWebsterApiKey]);
 
   if (!isOpen) return null;
 
   const maskedKey = settings.geminiApiKey
     ? `${settings.geminiApiKey.slice(0, 6)}${'•'.repeat(Math.max(8, Math.min(18, settings.geminiApiKey.length - 10)))}${settings.geminiApiKey.slice(-4)}`
+    : '';
+  const maskedMwKey = settings.merriamWebsterApiKey
+    ? `${settings.merriamWebsterApiKey.slice(0, 6)}${'•'.repeat(Math.max(8, Math.min(16, settings.merriamWebsterApiKey.length - 10)))}${settings.merriamWebsterApiKey.slice(-4)}`
     : '';
 
   return (
@@ -734,6 +741,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             setIsEditingApiKey(false);
                           }}
                           className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer"
+                        >
+                          儲存並鎖定
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 5-3. Merriam-Webster 韋氏字典 API Key (官方權威字典免封鎖通道) */}
+                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Merriam-Webster 韋氏字典 API Key 配置（選填）</span>
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 flex-shrink-0">
+                      {settings.merriamWebsterApiKey ? '✅ 已啟用韋氏官方字典' : '未配置（每日 1,000 次免費）'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    申請韋氏官方免費開發者金鑰後，系統查字將優先直連韋氏官方 API（不受反爬蟲 403 攔截影響），支援 Collegiate 或 Learner&apos;s 字典金鑰，且僅保存於本機瀏覽器。
+                    <a
+                      href="https://dictionaryapi.com/register/index"
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline ml-1"
+                    >
+                      免費申請官方 Key ↗
+                    </a>
+                  </p>
+
+                  {!isEditingMwApiKey ? (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Lock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                        <span className="text-xs font-mono text-slate-600 dark:text-slate-300 truncate">
+                          {settings.merriamWebsterApiKey ? maskedMwKey : '尚未設定 Merriam-Webster API Key'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftMwApiKey(settings.merriamWebsterApiKey || '');
+                          setIsEditingMwApiKey(true);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-bold transition flex items-center gap-1 flex-shrink-0 cursor-pointer"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>解鎖修改</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 pt-1">
+                      <input
+                        type="password"
+                        value={draftMwApiKey}
+                        onChange={(e) => setDraftMwApiKey(e.target.value)}
+                        placeholder="貼上您的 Merriam-Webster API Key (xxxxxxxx-xxxx-...)"
+                        autoComplete="off"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-emerald-300 dark:border-emerald-600 text-xs font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        {settings.merriamWebsterApiKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm('確定要清除目前已儲存的 Merriam-Webster API Key 嗎？')) {
+                                onUpdateSettings({ merriamWebsterApiKey: '' });
+                                setDraftMwApiKey('');
+                                setIsEditingMwApiKey(false);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold hover:bg-rose-100 transition mr-auto cursor-pointer"
+                          >
+                            清除金鑰
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftMwApiKey(settings.merriamWebsterApiKey || '');
+                            setIsEditingMwApiKey(false);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateSettings({ merriamWebsterApiKey: draftMwApiKey.trim() });
+                            setIsEditingMwApiKey(false);
+                          }}
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer"
                         >
                           儲存並鎖定
                         </button>

@@ -191,6 +191,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   onRequestConfirm
 }) => {
   const effectiveApiKey = appSettings?.geminiApiKey || storage.getLocalSettings(userUid)?.geminiApiKey;
+  const effectiveMwApiKey =
+    appSettings?.merriamWebsterApiKey || storage.getLocalSettings(userUid)?.merriamWebsterApiKey;
 
   // State: Articles List & Active Article
   const [articles, setArticles] = useState<Article[]>(() => externalArticles || storage.getLocalArticles(userUid));
@@ -637,13 +639,15 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
+          ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {}),
+          ...(effectiveMwApiKey ? { 'x-mw-api-key': effectiveMwApiKey } : {})
         },
         body: JSON.stringify({
           word: cleanTerm,
           sentence: sentenceContext,
           forceRefresh,
-          apiKey: effectiveApiKey
+          apiKey: effectiveApiKey,
+          mwApiKey: effectiveMwApiKey
         })
       });
 
@@ -717,13 +721,15 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
+          ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {}),
+          ...(effectiveMwApiKey ? { 'x-mw-api-key': effectiveMwApiKey } : {})
         },
         body: JSON.stringify({
           word: cleanTerm,
           sentence: inspectedWord.sentenceContext,
           forceRefresh: true,
-          apiKey: effectiveApiKey
+          apiKey: effectiveApiKey,
+          mwApiKey: effectiveMwApiKey
         })
       });
 

@@ -78,7 +78,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
   // AI Discover Polysemy / other meanings state
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [aiDiscoveredMeanings, setAiDiscoveredMeanings] = useState<DiscoveredMeaning[]>([]);
-  const [discoveredSource, setDiscoveredSource] = useState<'cambridge' | 'ai' | null>(null);
+  const [discoveredSource, setDiscoveredSource] = useState<'merriam-webster' | 'cambridge' | 'ai' | null>(null);
   const [aiQueried, setAiQueried] = useState(false);
   const [addedAiIndices, setAddedAiIndices] = useState<Record<number, boolean>>({});
 
@@ -207,17 +207,20 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
 
     const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
     const apiKey = currentSettings?.geminiApiKey;
+    const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
     try {
       const res = await fetch('/api/ai/word-all-meanings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+          ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
         },
         body: JSON.stringify({
           term: group.term,
-          apiKey
+          apiKey,
+          mwApiKey
         })
       });
 
@@ -225,7 +228,13 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
       const data = await res.json();
 
       if (Array.isArray(data.meanings)) {
-        setDiscoveredSource(data.source === 'cambridge' ? 'cambridge' : 'ai');
+        setDiscoveredSource(
+          data.source === 'merriam-webster'
+            ? 'merriam-webster'
+            : data.source === 'cambridge'
+            ? 'cambridge'
+            : 'ai'
+        );
         // Filter out definitions that the user already has in group.entries or contain template junk
         const existingDefs = group.entries.map((e) => ({
           pos: (e.pos || '').trim().toLowerCase(),
@@ -567,13 +576,15 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
               <div className="mb-4 p-4 rounded-2xl bg-purple-50/60 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-900/60 space-y-3 animate-enter">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
-                    {discoveredSource === 'cambridge' ? (
+                    {discoveredSource === 'merriam-webster' || discoveredSource === 'cambridge' ? (
                       <span className="text-sm">🏛️</span>
                     ) : (
                       <Sparkles className="w-3.5 h-3.5 text-purple-600" />
                     )}
                     <span>
-                      {discoveredSource === 'cambridge'
+                      {discoveredSource === 'merriam-webster'
+                        ? '韋氏權威辭典 (Merriam-Webster) 探測到此單字的其他常用釋義：'
+                        : discoveredSource === 'cambridge'
                         ? '劍橋字典 (Cambridge) 探測到此單字的其他常用釋義：'
                         : 'AI 智能解析此單字的其他常用釋義：'}
                     </span>
@@ -589,7 +600,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                 {isAiLoading ? (
                   <div className="py-4 text-center text-xs text-purple-600 dark:text-purple-400 flex items-center justify-center gap-2">
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>正在優先檢索劍橋字典（若無則啟用 AI 生成）...</span>
+                    <span>正在優先檢索權威字典（若無則啟用 AI 生成）...</span>
                   </div>
                 ) : aiDiscoveredMeanings.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 py-1">

@@ -1361,11 +1361,16 @@ export default function App() {
           storage.saveLocalStats(mergedStats, user?.uid);
         }
         if (data.settings && typeof data.settings === 'object') {
-          const { geminiApiKey: importedKey, ...restSettings } = data.settings;
+          const {
+            geminiApiKey: importedKey,
+            merriamWebsterApiKey: importedMwKey,
+            ...restSettings
+          } = data.settings;
           mergedSettingsData = {
             ...settings,
             ...restSettings,
-            geminiApiKey: settings.geminiApiKey || importedKey || ''
+            geminiApiKey: settings.geminiApiKey || importedKey || '',
+            merriamWebsterApiKey: settings.merriamWebsterApiKey || importedMwKey || ''
           };
           setSettings(mergedSettingsData);
           storage.saveLocalSettings(mergedSettingsData, user?.uid);
