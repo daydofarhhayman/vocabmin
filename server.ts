@@ -3447,26 +3447,27 @@ Return a JSON object conforming to the schema.`;
       }
     }
 
+    const fallbackPhonetic = await fetchFreeDictionaryPhonetic(cleanWord);
     if (fallbackMeanings.length > 0) {
       const payload: WordAllMeaningsPayload = {
         term: cleanWord,
         status: ruleInflection ? 'inflected' : 'valid',
         baseForm: ruleInflection?.base,
         inflectionType: ruleInflection?.type,
+        phonetic: fallbackPhonetic || undefined,
         suggestions: [],
         meanings: fallbackMeanings,
         source: 'dictionary',
         cambridgeBlocked: false,
         sourceLabel: '雙語辭典備援 (Google Dictionary)'
       };
-      setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+      setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, LONG_CACHE_TTL_MS);
       return res.json({
         ...payload,
         fromCache: false
       });
     }
 
-    const fallbackPhonetic = await fetchFreeDictionaryPhonetic(cleanWord);
     // Never return fake/raw string as definition
     const payload: WordAllMeaningsPayload = {
       term: cleanWord,

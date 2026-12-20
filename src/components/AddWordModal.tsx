@@ -16,7 +16,8 @@ import {
   Compass,
   HeartHandshake,
   BookOpen,
-  ListPlus
+  ListPlus,
+  Search
 } from 'lucide-react';
 import { POS, Word } from '../types';
 import { TRANSLATIONS } from '../utils/translations';
@@ -199,6 +200,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   ]);
   const [lookupSource, setLookupSource] = useState<'merriam-webster' | 'ai' | 'dictionary' | null>(null);
   const [lookupSourceLabel, setLookupSourceLabel] = useState<string | null>(null);
+  const [lastLookedUpTerm, setLastLookedUpTerm] = useState<string>('');
   const [loadingMode, setLoadingMode] = useState<'dict' | 'ai' | null>(null);
   const [candidateSuggestions, setCandidateSuggestions] = useState<string[]>([]);
   const [detectedClipboard, setDetectedClipboard] = useState<string | null>(null);
@@ -274,6 +276,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
   // Pre-fill initialTerm if passed (e.g. from search click)
   useEffect(() => {
+    if (!isOpen) return;
     if (typeof initialTerm === 'string' && initialTerm.trim()) {
       const clean = initialTerm.trim().slice(0, 120);
       setTerm(clean);
@@ -283,7 +286,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         handleLookupWord(clean);
       }
     }
-  }, [initialTerm]);
+  }, [isOpen, initialTerm]);
 
   // Check clipboard on modal open
   useEffect(() => {
@@ -374,6 +377,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     setLoadingMode(useForceAI ? 'ai' : 'dict');
     setLookupSource(null);
     setLookupSourceLabel(null);
+    setLastLookedUpTerm('');
     setLookupPhonetic('');
     setInflectionInfo(null);
     setTypoSuggestions([]);
@@ -475,6 +479,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
             ? data.source
             : 'dictionary';
         setLookupSource(normalizedSource);
+        setLastLookedUpTerm(cleanTerm.toLowerCase());
         setLookupSourceLabel(
           data.sourceLabel ||
             (normalizedSource === 'merriam-webster'
@@ -649,6 +654,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     setDefinitions([{ pos: 'n.', def: '', ex: '', selected: true }]);
     setLookupSource(null);
     setLookupSourceLabel(null);
+    setLastLookedUpTerm('');
     setLookupPhonetic('');
     setCandidateSuggestions([]);
     onClose();
@@ -1074,110 +1080,122 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
           <form onSubmit={handleSaveSingle} className="flex-1 overflow-y-auto custom-scrollbar space-y-4 pr-1">
             {/* Word Input Area */}
             <div>
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
                 <label className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">
                   {t.lbl_word} <span className="text-rose-500">*</span>
                 </label>
 
                 {term.trim() && (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => handleLookupAllMeanings()}
-                      disabled={isAllMeaningsLoading}
-                      className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300/80 dark:border-emerald-800 transition active:scale-95 cursor-pointer disabled:opacity-50"
-                      title={
-                        mwAvailable
-                          ? "優先透過 Merriam-Webster 韋氏官方字典查詢權威釋義，若未收錄則自動由 Gemini AI 補全"
-                          : "查詢單字詞性、音標、繁中與英英釋義及例句"
-                      }
-                    >
-                      {isAllMeaningsLoading ? (
-                        <>
-                          <Sparkles className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
-                          <span>
-                            {loadingMode === 'ai'
-                              ? '正在使用 Gemini AI 解析...'
-                              : mwAvailable
-                              ? '正在檢索韋氏辭典...'
-                              : '正在查詢單字釋義...'}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="text-sm">{mwAvailable ? '🏛️' : '🔍'}</span>
-                          <span>{mwAvailable ? '查詢釋義 (韋氏 / AI 備援)' : '查詢單字釋義'}</span>
-                        </>
-                      )}
-                    </button>
-                    <a
-                      href={`https://www.merriam-webster.com/dictionary/${encodeURIComponent(term.trim().toLowerCase())}`}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition active:scale-95"
-                      title="在韋氏字典官方網站中檢視"
-                    >
-                      <span>韋氏官網 ↗</span>
-                    </a>
-                  </div>
+                  <a
+                    href={`https://www.merriam-webster.com/dictionary/${encodeURIComponent(term.trim().toLowerCase())}`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 transition active:scale-95"
+                    title="在韋氏字典官方網站中檢視"
+                  >
+                    <span>韋氏官網 ↗</span>
+                  </a>
                 )}
               </div>
 
-              <div className="relative flex items-center">
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  maxLength={120}
-                  value={term}
-                  onChange={(e) => {
-                    setTerm(e.target.value);
-                    setIsInvalidWord(false);
-                    setInvalidWordMessage(null);
-                    setTypoSuggestions([]);
-                    setInflectionInfo(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      if (term.trim() && (!definitions.length || !definitions[0].def.trim())) {
-                        e.preventDefault();
-                        handleLookupAllMeanings(term.trim());
+              <div className="flex items-stretch gap-2">
+                <div className="relative flex items-center flex-1 min-w-0">
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    maxLength={120}
+                    value={term}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setTerm(nextVal);
+                      setIsInvalidWord(false);
+                      setInvalidWordMessage(null);
+                      setTypoSuggestions([]);
+                      setInflectionInfo(null);
+                      if (
+                        lastLookedUpTerm &&
+                        nextVal.trim().toLowerCase() !== lastLookedUpTerm
+                      ) {
+                        setLookupSource(null);
+                        setLookupSourceLabel(null);
+                        setLookupPhonetic('');
+                        setLastLookedUpTerm('');
+                        setDefinitions([{ pos: 'n.', def: '', ex: '', selected: true }]);
                       }
-                    }
-                  }}
-                  placeholder="例如：epiphany, resilient, present, run..."
-                  className={`w-full p-3.5 ${
-                    term.trim() ? 'pr-20' : 'pr-12'
-                  } rounded-2xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 font-bold text-base outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-800 dark:text-white`}
-                />
-                <div className="absolute right-2.5 flex items-center gap-1">
-                  {term.trim() && (
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        const clean = term.trim();
+                        const needsLookup =
+                          !lastLookedUpTerm ||
+                          lastLookedUpTerm !== clean.toLowerCase() ||
+                          !definitions.some((d) => d.def.trim());
+                        if (clean && needsLookup) {
+                          e.preventDefault();
+                          handleLookupAllMeanings(clean);
+                        }
+                      }
+                    }}
+                    placeholder="輸入英文單字按 Enter 或點「查單字」立即查詢（如 epiphany）..."
+                    className={`w-full p-3.5 ${
+                      term.trim() ? 'pr-20' : 'pr-12'
+                    } rounded-2xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 font-bold text-base outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-800 dark:text-white`}
+                  />
+                  <div className="absolute right-2.5 flex items-center gap-1">
+                    {term.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => tts.speak(term)}
+                        className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition cursor-pointer"
+                        title="朗讀試聽發音"
+                      >
+                        <Volume2 className="w-5 h-5" />
+                      </button>
+                    )}
+                    {/* 橘色貼上剪貼簿圖標 */}
                     <button
                       type="button"
-                      onClick={() => tts.speak(term)}
-                      className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl transition cursor-pointer"
-                      title="朗讀試聽發音"
+                      onClick={() => handleApplyClipboard()}
+                      className="p-1.5 text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-xl transition cursor-pointer active:scale-95 relative"
+                      title={
+                        detectedClipboard
+                          ? `貼上剪貼簿內容「${detectedClipboard}」`
+                          : '貼上剪貼簿內容'
+                      }
                     >
-                      <Volume2 className="w-5 h-5" />
+                      <ClipboardPaste className="w-5 h-5" />
+                      {detectedClipboard && (
+                        <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-800 animate-pulse" />
+                      )}
                     </button>
-                  )}
-                  {/* 橘色貼上剪貼簿圖標 */}
-                  <button
-                    type="button"
-                    onClick={() => handleApplyClipboard()}
-                    className="p-1.5 text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-xl transition cursor-pointer active:scale-95 relative"
-                    title={
-                      detectedClipboard
-                        ? `貼上剪貼簿內容「${detectedClipboard}」`
-                        : '貼上剪貼簿內容'
-                    }
-                  >
-                    <ClipboardPaste className="w-5 h-5" />
-                    {detectedClipboard && (
-                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-800 animate-pulse" />
-                    )}
-                  </button>
+                  </div>
                 </div>
+
+                {/* Always-visible Direct Lookup Button */}
+                <button
+                  type="button"
+                  onClick={() => handleLookupAllMeanings()}
+                  disabled={!term.trim() || isAllMeaningsLoading}
+                  className="shrink-0 px-4 sm:px-5 rounded-2xl text-xs sm:text-sm font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500 shadow-md shadow-emerald-600/20 flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus:ring-2 focus:ring-emerald-500/40 outline-none"
+                  title={
+                    mwAvailable
+                      ? "優先透過 Merriam-Webster 韋氏官方字典查詢權威釋義，若未收錄則自動由 Gemini AI 補全"
+                      : "直接查詢單字詞性、音標、繁中與英英釋義及例句"
+                  }
+                >
+                  {isAllMeaningsLoading ? (
+                    <>
+                      <Sparkles className="w-4 h-4 animate-spin" />
+                      <span>查詢中...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Search className="w-4 h-4" />
+                      <span>查單字</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               {isAllMeaningsLoading && (
@@ -1274,15 +1292,15 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                 </div>
               )}
 
-              {/* Lookup Source Banner */}
+              {/* Instant Lookup Preview Card (釋義、音標、例句 + 一鍵加入單字庫) */}
               {lookupSource && (
                 <div
-                  className={`mt-2 p-3 rounded-2xl border text-xs flex flex-col gap-1.5 animate-enter ${
+                  className={`mt-2.5 p-3.5 rounded-2xl border text-xs flex flex-col gap-2.5 animate-enter ${
                     lookupSource === 'merriam-webster'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
                       : lookupSource === 'ai'
-                      ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200'
-                      : 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200'
+                      ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-950 dark:text-purple-100'
+                      : 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-950 dark:text-blue-100'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1291,22 +1309,36 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                         {lookupSource === 'merriam-webster' ? '🏛️' : lookupSource === 'ai' ? '✨' : '📖'}
                       </span>
                       <div className="min-w-0">
-                        <span className="font-bold">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-black text-sm tracking-tight">
+                            {truncateForDisplay(term.trim())}
+                          </span>
+                          {lookupPhonetic && (
+                            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/60 border border-current/20">
+                              {lookupPhonetic}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => tts.speak(term.trim())}
+                            className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer"
+                            title="朗讀發音"
+                            aria-label="朗讀發音"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="text-[11px] opacity-80 mt-0.5">
                           {lookupSourceLabel ||
                             (lookupSource === 'merriam-webster'
                               ? '自韋氏權威辭典 (Merriam-Webster Official API) 取得官方詞條'
                               : lookupSource === 'ai'
                               ? '由 Gemini AI 智能解析多種釋義'
                               : '雙語辭典備援查詢')}
-                        </span>
-                        {lookupPhonetic && (
-                          <span className="ml-1.5 font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/70 dark:bg-slate-900/50 border border-current/20">
-                            {lookupPhonetic}
+                          <span className="ml-1.5 whitespace-nowrap">
+                            ・共 {definitions.length} 種釋義
                           </span>
-                        )}
-                        <span className="opacity-80 ml-1.5 whitespace-nowrap">
-                          ・共為您整理 {definitions.length} 種釋義
-                        </span>
+                        </div>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 flex-shrink-0 flex-wrap">
@@ -1363,6 +1395,51 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {/* Quick Summary of Definitions + Example Sentence + One-Click Add */}
+                  {definitions.some((d) => d.def.trim()) && (
+                    <div className="pt-2 border-t border-current/15 space-y-2">
+                      <div className="space-y-1">
+                        {definitions.slice(0, 3).map((d, i) => (
+                          <div key={d.id || i} className="flex items-start gap-1.5 leading-snug">
+                            <span className="px-1.5 py-0.5 rounded bg-white/75 dark:bg-slate-900/50 font-mono text-[10px] font-bold shrink-0">
+                              {d.pos}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="font-bold">{d.def}</span>
+                              {d.defEn && (
+                                <span className="ml-1.5 text-[11px] opacity-75">{d.defEn}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {definitions.length > 3 && (
+                          <p className="text-[11px] opacity-75 pl-1">
+                            另有 {definitions.length - 3} 項釋義（可於下方逐項勾選或編輯）
+                          </p>
+                        )}
+                      </div>
+                      {definitions.find((d) => d.ex?.trim())?.ex && (
+                        <p className="text-[11px] italic opacity-85 bg-white/60 dark:bg-slate-900/40 rounded-xl px-2.5 py-1.5 border border-current/10">
+                          "{definitions.find((d) => d.ex?.trim())?.ex}"
+                        </p>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={
+                          definitions.filter((d) => d.selected !== false && d.def.trim().length > 0).length === 0
+                        }
+                        className="w-full py-2 rounded-xl vm-btn-primary text-xs font-extrabold disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>
+                          {definitions.filter((d) => d.selected !== false && d.def.trim().length > 0).length > 1
+                            ? `一鍵加入所選 ${definitions.filter((d) => d.selected !== false && d.def.trim().length > 0).length} 項釋義至單字庫`
+                            : '一鍵加入單字庫'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

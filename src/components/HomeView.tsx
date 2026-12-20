@@ -1297,6 +1297,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               if (searchResults.length > 0) {
                                 onSelectWord(searchResults[0]);
                                 setSearchTerm('');
+                              } else {
+                                const q = searchTerm.trim();
+                                if (q && !/[\u4e00-\u9fa5]/.test(q)) {
+                                  setSearchTerm('');
+                                  onOpenAdd(q);
+                                }
                               }
                             }
                           }}
@@ -1387,9 +1393,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       {/* Add Word Action Button */}
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => !isEditMode && onOpenAdd()}
+                          onClick={() => {
+                            if (isEditMode) return;
+                            const q = searchTerm.trim();
+                            if (q && !/[\u4e00-\u9fa5]/.test(q)) {
+                              setSearchTerm('');
+                              onOpenAdd(q);
+                            } else {
+                              onOpenAdd();
+                            }
+                          }}
                           className={`px-4 py-3 bg-gradient-to-r ${currentTheme.primaryGradient} active:scale-95 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm transition whitespace-nowrap`}
-                          title="單筆手動新增單字"
+                          title="查單字或單筆手動新增單字"
                         >
                           <Plus className="w-4 h-4" />
                           <span>新增單字</span>
