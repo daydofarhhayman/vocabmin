@@ -2,7 +2,7 @@
  * Pure helper utilities shared between server.ts and local unit tests.
  * Kept free of side effects so they can be imported directly without starting Express.
  */
-import { buildClozeRegex } from './cloze';
+import { buildClozeRegex } from './cloze.ts';
 
 export function parseJsonSafe<T = any>(rawText?: string | null): T | null {
   if (typeof rawText !== 'string') return null;
