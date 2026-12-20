@@ -12,7 +12,6 @@ class TTSService {
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private activeOnCancel: (() => void) | null = null;
   private voices: SpeechSynthesisVoice[] = [];
-  private voiceLoaded: boolean = false;
   private listeners: (() => void)[] = [];
 
   constructor() {
@@ -45,7 +44,6 @@ class TTSService {
   private loadVoices() {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     this.voices = window.speechSynthesis.getVoices();
-    this.voiceLoaded = this.voices.length > 0;
   }
 
   public getAvailableEnglishVoices(): SpeechSynthesisVoice[] {

@@ -8,6 +8,8 @@ export interface Word {
   defEn?: string; // English definition (英英釋義)
   ex?: string;
   category?: string; // 自訂分類，預設空或 '未分類'
+  phonetic?: string; // IPA 音標（本機側邊欄保存，避免觸發舊版 Firestore hasOnly 限制）
+  isStarred?: boolean; // 收藏星號（本機側邊欄保存，避免觸發舊版 Firestore hasOnly 限制）
   level: number; // 0: New, 1: Learning, 2: Familiar, 3: Mastered
   interval: number; // Days until next review
   easeFactor: number; // SM-2 ease factor (default 2.5)
@@ -24,6 +26,8 @@ export interface WordGroup {
   nextReview: number;
   lastReview: number;
   category?: string; // 單字所屬分類
+  phonetic?: string; // IPA 音標
+  isStarred?: boolean; // 收藏星號
 }
 
 export interface DayStat {
@@ -168,46 +172,11 @@ export interface ReaderSettings {
   hideLookupTip?: boolean;
 }
 
-export type QuizType = 'meaning' | 'spelling' | 'listening';
-
-export interface QuizQuestion {
-  id: string;
-  word: Word;
-  type: QuizType;
-  prompt: string;
-  correctAnswer: string;
-  options?: string[]; // for multiple choice
-}
-
-export interface QuizResult {
-  total: number;
-  correctCount: number;
-  wrongWords: Word[];
-}
-
-export type WordValidationStatus = 'valid' | 'inflected' | 'typo' | 'invalid';
-
-export interface WordAllMeaningsResult {
-  term: string;
-  status: WordValidationStatus;
-  baseForm?: string;
-  inflectionType?: string;
-  suggestions?: string[];
-  meanings: Array<{
-    pos: string;
-    def: string;
-    defEn?: string;
-    ex?: string;
-  }>;
-  source: 'cambridge' | 'ai' | 'dictionary' | 'validator' | 'fallback';
-  sourceLabel: string;
-  fromCache?: boolean;
-  message?: string;
-}
-
 export interface CloudSyncResult {
   success: boolean;
   wordCount: number;
   error?: string;
   code?: string;
+  conflict?: boolean;
+  lastSyncedAt?: number;
 }

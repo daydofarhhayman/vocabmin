@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   CheckCircle,
   ArrowRight,
-  Trophy,
   Check,
   XCircle,
   RotateCcw,
@@ -15,26 +14,24 @@ import {
   Sparkles,
   CheckSquare,
   Square,
-  Flame,
   HelpCircle,
   Layers,
   Tag
 } from 'lucide-react';
 import { Word, AppSettings } from '../types';
-import { TRANSLATIONS } from '../utils/translations';
 import { tts } from '../services/tts';
 import { calculateNextReview } from '../services/srs';
 import {
   getWordDisplayDef,
-  getWordSecondaryDef,
   generateSafeQuizOptions,
   checkPolysemyAnswerMatch
 } from '../utils/wordLang';
-import { getAllWordCategories } from '../services/storage';
+import { getAllWordCategories, storage } from '../services/storage';
+import { generateClozeData as buildClozeData, isClozeAnswerCorrect } from '../utils/cloze';
 import confetti from 'canvas-confetti';
 
 export interface ActiveStudyQuestion {
-  mode: 'choice' | 'cloze';
+  mode: 'choice' | 'cloze' | 'speedQuiz';
   currentIndex: number;
   totalQuestions: number;
   term: string;
@@ -85,6 +82,8 @@ interface ReviewQuestion {
   clozeSentence: string;
   firstLetter: string;
   blankLength: number;
+  matchedForm: string;
+  acceptableAnswers: string[];
 }
 
 export const StudyHubView: React.FC<StudyHubViewProps> = ({
@@ -98,10 +97,22 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   onActiveStudyQuestionChange,
   onBack
 }) => {
-  const t = TRANSLATIONS[settings.lang];
-
   // 1. Setup State: Mode ('choice' = 選擇題, 'cloze' = 例句挖空填充題)
   const [reviewMode, setReviewMode] = useState<'choice' | 'cloze'>(initialMode);
+  const autoAdvanceStorageKey = `vocabmin_auto_advance_${storage.getCurrentUser()?.uid || 'guest'}`;
+  const [autoAdvanceOnCorrect, setAutoAdvanceOnCorrect] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(autoAdvanceStorageKey) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggleAutoAdvance = (checked: boolean) => {
+    setAutoAdvanceOnCorrect(checked);
+    try {
+      localStorage.setItem(autoAdvanceStorageKey, checked ? '1' : '0');
+    } catch {}
+  };
 
   // 2. Proficiency Level Filter Checkboxes (0: 陌生, 1: 學習中, 2: 熟悉, 3: 精通)
   // Default to [0, 1] to focus on unfamiliar words, but user can freely toggle any
@@ -154,6 +165,12 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   // 3. Session Active State
   const [isSessionActive, setIsSessionActive] = useState<boolean>(false);
   const [isSessionFinished, setIsSessionFinished] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isSessionActive && !isSessionFinished) {
+      setReviewMode(initialMode);
+    }
+  }, [initialMode]);
 
   // 4. Questions & Progression
   const [questions, setQuestions] = useState<ReviewQuestion[]>([]);
@@ -243,62 +260,16 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
     setSelectedLevels([0, 1]);
   };
 
-  // Helper: Generate Cloze Sentence with first letter hint
+  // Helper: Generate leak-proof, inflection-aware Cloze Sentence using shared utility
   const generateClozeData = useCallback((word: Word) => {
-    const term = word.term.trim();
-    const firstLetter = term.charAt(0);
-    const blankLength = Math.max(2, term.length - 1);
-    const blanks = '_'.repeat(blankLength);
-
-    let rawSentence = word.ex ? word.ex.trim() : '';
-
-    // If no existing example sentence, generate a natural sentence based on POS
-    if (!rawSentence) {
-      switch (word.pos) {
-        case 'v.':
-          rawSentence = `It is important to ${term} all procedures carefully.`;
-          break;
-        case 'n.':
-          rawSentence = `The ${term} played a key role in the project's success.`;
-          break;
-        case 'adj.':
-          rawSentence = `The results were extremely ${term} and exceeded our expectations.`;
-          break;
-        case 'adv.':
-          rawSentence = `The speaker explained the topic ${term} to the entire audience.`;
-          break;
-        case 'phr.':
-          rawSentence = `We must remember to ${term} when working under pressure.`;
-          break;
-        default:
-          rawSentence = `Please pay attention to the term ${term} in this context.`;
-          break;
-      }
-    }
-
-    // Replace term in rawSentence while keeping case and punctuation
-    // Create regex matching term with optional suffixes (s, ed, ing, d, es)
-    const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b(${escapedTerm}[a-z]*)\\b`, 'i');
-
-    let clozeSentence = '';
-    const match = rawSentence.match(regex);
-
-    if (match && match[0]) {
-      const matchedWord = match[0];
-      const matchFirst = matchedWord.charAt(0);
-      const matchRestBlanks = '_'.repeat(Math.max(2, matchedWord.length - 1));
-      clozeSentence = rawSentence.replace(regex, `${matchFirst}${matchRestBlanks}`);
-    } else {
-      // Fallback: append cloze prompt
-      clozeSentence = `${rawSentence} [Target: ${firstLetter}${blanks}]`;
-    }
-
+    const { clozeSentence, fullSentence, matchedForm, acceptableAnswers } = buildClozeData(word);
     return {
-      fullSentence: rawSentence,
+      fullSentence,
       clozeSentence,
-      firstLetter,
-      blankLength
+      firstLetter: matchedForm.charAt(0),
+      blankLength: matchedForm.length,
+      matchedForm,
+      acceptableAnswers
     };
   }, []);
 
@@ -331,7 +302,9 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
         fullSentence: clozeData.fullSentence,
         clozeSentence: clozeData.clozeSentence,
         firstLetter: clozeData.firstLetter,
-        blankLength: clozeData.blankLength
+        blankLength: clozeData.blankLength,
+        matchedForm: clozeData.matchedForm,
+        acceptableAnswers: clozeData.acceptableAnswers
       };
     });
 
@@ -375,19 +348,20 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
 
   const currentQ = questions[currentIndex];
 
-  // Inform parent / Floating AI Assistant about the active question on screen
+  // Inform parent / Floating AI Assistant about the active question on screen (anti-spoiler when unanswered)
   useEffect(() => {
     if (isSessionActive && currentQ && !isSessionFinished) {
+      const isCloze = reviewMode === 'cloze';
       onActiveStudyQuestionChange?.({
         mode: reviewMode,
         currentIndex: currentIndex + 1,
         totalQuestions: questions.length,
-        term: currentQ.word.term,
+        term: !isAnswered && isCloze ? '[已隱藏]' : currentQ.word.term,
         pos: currentQ.word.pos,
-        def: currentQ.word.def,
-        defEn: currentQ.word.defEn,
-        sentence: currentQ.fullSentence || currentQ.word.ex,
-        options: currentQ.options,
+        def: isAnswered ? currentQ.word.def : '',
+        defEn: isAnswered ? currentQ.word.defEn : undefined,
+        sentence: !isAnswered && isCloze ? currentQ.clozeSentence : (currentQ.fullSentence || currentQ.word.ex),
+        options: !isAnswered && isCloze ? [] : currentQ.options,
         isAnswered,
         userAnswer: reviewMode === 'choice' ? (selectedOption !== null ? currentQ.options[selectedOption] : null) : typedInput,
         isCorrect: lastFeedback?.isCorrect
@@ -406,6 +380,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
     selectedOption,
     typedInput,
     lastFeedback,
+    settings.lang,
     onActiveStudyQuestionChange
   ]);
 
@@ -440,36 +415,36 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
         rating = 2; // Count as Good recall
         speedTag = `💡 正確！認可本單字另一收錄釋義 [${secondaryMatch.pos}] ${secondaryMatch.def}`;
       } else {
-        // Correct answer: Derive rating from timeSpent
+        // Correct answer: Derive rating from timeSpent (relaxed, humane thresholds)
         if (reviewMode === 'choice') {
           // Multiple Choice Thresholds:
-          // < 2.5s: Instant recall (Easy / Rating 3)
-          // 2.5s ~ 5.5s: Good recall (Good / Rating 2)
-          // > 5.5s: Struggle / hesitation (Hard / Rating 1)
-          if (timeSpent < 2.5) {
+          // < 3.5s: Instant recall (Easy / Rating 3)
+          // 3.5s ~ 10.0s: Good recall (Good / Rating 2)
+          // > 10.0s: Struggle / hesitation (Hard / Rating 1)
+          if (timeSpent < 3.5) {
             rating = 3;
             speedTag = `⚡ 秒殺反應 (${timeSpent}s) · 熟練度大幅提升`;
-          } else if (timeSpent <= 5.5) {
+          } else if (timeSpent <= 10.0) {
             rating = 2;
             speedTag = `👍 反應流暢 (${timeSpent}s) · 熟練度穩定升級`;
           } else {
             rating = 1;
-            speedTag = `💡 思考較久 (${timeSpent}s) · 判定為猶豫作答`;
+            speedTag = `💡 思考較久 (${timeSpent}s) · 建議再次鞏固`;
           }
         } else {
           // Cloze (Typing) Thresholds:
-          // < 4.0s: Super fast typing & recall (Easy / Rating 3)
-          // 4.0s ~ 9.0s: Normal fluent typing (Good / Rating 2)
-          // > 9.0s: Slow / hesitant typing (Hard / Rating 1)
-          if (timeSpent < 4.0) {
+          // < 5.0s: Super fast typing & recall (Easy / Rating 3)
+          // 5.0s ~ 15.0s: Normal fluent typing (Good / Rating 2)
+          // > 15.0s: Slow / hesitant typing (Hard / Rating 1)
+          if (timeSpent < 5.0) {
             rating = 3;
             speedTag = `⚡ 極速拼寫 (${timeSpent}s) · 熟練度大幅提升`;
-          } else if (timeSpent <= 9.0) {
+          } else if (timeSpent <= 15.0) {
             rating = 2;
             speedTag = `👍 拼寫流暢 (${timeSpent}s) · 熟練度穩定升級`;
           } else {
             rating = 1;
-            speedTag = `💡 猶豫較久 (${timeSpent}s) · 判定為略有生疏`;
+            speedTag = `💡 思考較久 (${timeSpent}s) · 建議再次鞏固`;
           }
         }
       }
@@ -517,14 +492,14 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
       const nextRecords = [...sessionRecords, record];
       setSessionRecords(nextRecords);
 
-      // If correct and user doesn't click next, auto-advance after 1.8s
-      if (isCorrect) {
+      // Optional auto-advance ONLY when user explicitly enables it
+      if (isCorrect && autoAdvanceOnCorrect) {
         autoNextTimerRef.current = setTimeout(() => {
           handleNextQuestion(nextRecords);
         }, 1800);
       }
     },
-    [currentQ, isAnswered, startTime, reviewMode, onUpdateWordReview, sessionRecords, currentIndex, questions.length]
+    [currentQ, isAnswered, startTime, reviewMode, autoAdvanceOnCorrect, onUpdateWordReview, sessionRecords, currentIndex, questions.length]
   );
 
   // Handle Option Click (Choice Mode)
@@ -549,16 +524,12 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
     evaluateAnswer(isCorrect, chosenText, secondaryMatch);
   };
 
-  // Handle Cloze Submit
+  // Handle Cloze Submit (accepts both exact sentence inflection and stored base form)
   const handleClozeSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (isAnswered || !currentQ) return;
 
-    const cleanInput = typedInput.trim().toLowerCase();
-    const correctTerm = currentQ.word.term.trim().toLowerCase();
-
-    // Check exact match (or handles minor variations)
-    const isCorrect = cleanInput === correctTerm;
+    const isCorrect = isClozeAnswerCorrect(typedInput, currentQ.acceptableAnswers);
     evaluateAnswer(isCorrect, typedInput);
   };
 
@@ -653,7 +624,9 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
         fullSentence: clozeData.fullSentence,
         clozeSentence: clozeData.clozeSentence,
         firstLetter: clozeData.firstLetter,
-        blankLength: clozeData.blankLength
+        blankLength: clozeData.blankLength,
+        matchedForm: clozeData.matchedForm,
+        acceptableAnswers: clozeData.acceptableAnswers
       };
     });
 
@@ -1007,12 +980,28 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               <span>作答時間自適應熟練度推算法：</span>
             </div>
             <p className="leading-relaxed">
-              • <strong>極速秒殺</strong> (選擇題 &lt;2.5s / 填空 &lt;4.0s)：提取反射迅速，直接判定為 Easy，熟練度升為精通，大幅延長複習間隔。<br />
-              • <strong>流暢提取</strong> (選擇題 2.5~5.5s / 填空 4~9s)：思維平穩，判定為 Good，熟練度正常升級。<br />
-              • <strong>猶豫遲疑</strong> (超過基準)：思考時間較久，判定為 Hard，縮短下次間隔以鞏固記憶。<br />
+              • <strong>極速秒殺</strong> (選擇題 &lt;3.5s / 填空 &lt;5.0s)：提取反射迅速，判定為 Easy，熟練度快速升級。<br />
+              • <strong>流暢提取</strong> (選擇題 3.5~10.0s / 填空 5.0~15.0s)：思維平穩，判定為 Good，熟練度穩定升級。<br />
+              • <strong>思考較久</strong> (超過基準)：判定為 Hard，保留較短複習間隔以協助鞏固。<br />
               • <strong>答錯</strong>：自動重置為陌生 (Level 0)，下次週期立即再次出現。
             </p>
           </div>
+
+          {/* Optional Auto-Advance Toggle (stored in user-scoped localStorage) */}
+          <label className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/70 dark:border-slate-700/70 text-xs cursor-pointer select-none">
+            <div>
+              <span className="font-bold text-slate-700 dark:text-slate-200">答對後自動跳下一題</span>
+              <span className="block text-[11px] text-slate-400">
+                預設為手動點擊下一題（與首頁速測一致，方便完整閱讀解析）
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoAdvanceOnCorrect}
+              onChange={(e) => handleToggleAutoAdvance(e.target.checked)}
+              className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+            />
+          </label>
 
           {/* Start Button */}
           <button
@@ -1075,10 +1064,15 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                   請選擇該單字正確的解釋
                 </span>
 
-                <div className="flex items-center justify-center gap-2">
+                <div className="flex items-center justify-center gap-2 flex-wrap">
                   <h2 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight">
                     {currentQ.word.term}
                   </h2>
+                  {currentQ.word.phonetic && (
+                    <span className="text-sm font-mono text-slate-400 dark:text-slate-400">
+                      {currentQ.word.phonetic}
+                    </span>
+                  )}
                   <button
                     onClick={() => tts.speak(currentQ.word.term)}
                     className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 transition"
@@ -1102,7 +1096,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
 
                 {/* Example sentence context hint for polysemy disambiguation */}
                 {currentQ.word.ex && currentQ.word.ex.trim() && (
-                  <div className="max-w-md mx-auto mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-750/70 border border-slate-200/60 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 italic text-center">
+                  <div className="max-w-md mx-auto mt-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-300 italic text-center">
                     <span className="font-semibold text-slate-400 not-italic mr-1.5">例句情境：</span>
                     "{currentQ.word.ex.trim()}"
                   </div>
@@ -1123,13 +1117,14 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                   if (isAnswered) {
                     if (isPrimaryCorrect) {
                       style =
-                        'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-800 dark:text-emerald-200 font-bold';
+                        'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-800 dark:text-emerald-200 font-bold' +
+                        (isSelected ? ' animate-vm-correct' : '');
                     } else if (isSelected && isSecondaryCorrect) {
                       style =
-                        'bg-teal-50 dark:bg-teal-950/60 border-teal-500 text-teal-800 dark:text-teal-200 font-bold';
+                        'bg-teal-50 dark:bg-teal-950/60 border-teal-500 text-teal-800 dark:text-teal-200 font-bold animate-vm-correct';
                     } else if (isSelected && !isAnyCorrect) {
                       style =
-                        'bg-rose-50 dark:bg-rose-950/60 border-rose-500 text-rose-800 dark:text-rose-200 font-bold';
+                        'bg-rose-50 dark:bg-rose-950/60 border-rose-500 text-rose-800 dark:text-rose-200 font-bold animate-vm-wrong';
                     } else {
                       style = 'opacity-35 border-slate-200 dark:border-slate-700';
                     }
@@ -1212,10 +1207,17 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                       {getWordDisplayDef(currentQ.word, settings.lang)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1 font-mono text-[11px] text-purple-600 dark:text-purple-400 font-bold">
-                    <span>首字母：</span>
+                  <div className="flex items-center gap-1 font-mono text-[11px] text-purple-600 dark:text-purple-400 font-bold flex-wrap justify-end">
+                    <span>提示：保留首字母</span>
                     <span className="uppercase text-sm underline">{currentQ.firstLetter}</span>
-                    <span>({currentQ.word.term.length} 字母)</span>
+                    <span>
+                      （共 {currentQ.matchedForm.replace(/\s+/g, '').length} 字母，填空處需補 {Math.max(0, currentQ.matchedForm.replace(/\s+/g, '').length - currentQ.matchedForm.trim().split(/\s+/).length)} 字母）
+                    </span>
+                    {currentQ.matchedForm.toLowerCase() !== currentQ.word.term.trim().toLowerCase() && (
+                      <span className="font-sans font-medium text-[11px] text-slate-500 dark:text-slate-400">
+                        （原形 {currentQ.word.term.trim().replace(/\s+/g, '').length} 字母，填變化形或原形皆可）
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1394,7 +1396,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                           >
                             <span className="font-mono font-bold">[{om.pos}]</span> {om.def}
                             {isChosenEntry && (
-                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-200/60 dark:bg-teal-850 text-teal-800 dark:text-teal-200 text-[10px]">
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-200/60 dark:bg-teal-900/70 text-teal-800 dark:text-teal-200 text-[11px]">
                                 ✔ 您所選取的釋義 (已認可)
                               </span>
                             )}
@@ -1411,7 +1413,11 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 onClick={handleNextQuestion}
                 className="w-full py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shadow transition active:scale-95 cursor-pointer"
               >
-                <span>下一題 (Enter / 空白鍵)</span>
+                <span>
+                  {lastFeedback.isCorrect && autoAdvanceOnCorrect
+                    ? '下一題 (1.8s 後自動跳轉，點擊立即前進)'
+                    : '下一題 (Enter / 空白鍵)'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -1423,11 +1429,17 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
       {/* VIEW C: SESSION FINISHED SUMMARY DASHBOARD                                  */}
       {/* ========================================================================= */}
       {isSessionFinished && (
-        <div className="bg-white dark:bg-slate-800/90 rounded-3xl p-6 sm:p-8 border border-slate-200/80 dark:border-slate-700/80 shadow-xl max-w-xl mx-auto space-y-6 animate-enter">
-          <div className="text-center space-y-2">
-            <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-950/60 text-amber-500 flex items-center justify-center mx-auto shadow-md">
-              <Trophy className="w-8 h-8" />
-            </div>
+        <div className="vm-card p-6 sm:p-8 max-w-xl mx-auto space-y-6 animate-enter">
+          <div className="text-center space-y-2.5">
+            <img
+              src="/assets/ui/quiz-complete.jpg"
+              alt="複習測驗完成獎盃"
+              width={128}
+              height={128}
+              loading="lazy"
+              decoding="async"
+              className="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl object-cover mx-auto shadow-md ring-1 ring-black/5 dark:ring-white/10 animate-vm-correct"
+            />
             <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">
               複習測驗圓滿完成！
             </h2>

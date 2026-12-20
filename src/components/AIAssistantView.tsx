@@ -34,6 +34,8 @@ import { storage, getAllWordCategories } from '../services/storage';
 import { normalizePos } from '../utils/pos';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { buildAIStudyContextStats } from '../utils/aiContext';
+import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
+import { AILoadingStatus } from './AILoadingStatus';
 
 interface AIAssistantViewProps {
   userUid?: string | null;
@@ -58,6 +60,7 @@ interface AIAssistantViewProps {
   onDeleteArticle?: (titleOrId: string) => any;
   onNavigateToTab?: (tab: ViewTab) => void;
   onUpdateTermCategory?: (term: string, category?: string) => any;
+  onRecordQuizActivity?: () => void;
   onBatchUpdateTermsCategory?: (terms: string[], category?: string) => any;
   onAddCategory?: (cat: string) => any;
   onRenameCategory?: (oldCat: string, newCat: string) => any;
@@ -146,7 +149,7 @@ const DEFAULT_TUTOR_WELCOME: TutorMessage = {
   id: 'welcome-v2',
   role: 'model',
   content:
-    '您好！我是全新升級的 **VocabMin AI 語言學習智囊**。\n\n為了提供您最精準、零幻覺的學習體驗，我現在具備五大專業模組：\n- **💬 智慧家教**：解答任何英文文法、句型結構、翻譯與語感問題\n- **🔬 單字 X 光室**：一鍵拆解字根字首、母語搭配詞、近義詞比較與記憶口訣\n- **✍️ 寫作潤飾門診**：中式英文診斷 + 母語自然版 / C1 高階學術版三階改寫\n- **🧪 主題生詞工坊**：依考試或情境量身打造專屬單字包，自動過濾已學單字\n- **🎯 弱點隨堂考官**：直接從您的待複習單字即時生成情境克漏字特訓',
+    '您好！我是全新升級的 **VocabMin AI 語言學習智囊**。\n\n為了協助您系統化精進字彙與寫作，我提供六大實用 AI 模組：\n- **💬 智慧家教**：解答任何英文文法、句型結構、翻譯與語感問題\n- **🔬 單字 X 光室**：一鍵拆解字根字首、母語搭配詞、近義詞比較與記憶口訣\n- **✍️ 寫作潤飾門診**：中式英文診斷 + 母語自然版 / C1 高階學術版三階改寫\n- **🧪 主題生詞工坊**：依考試或情境量身打造專屬單字包，自動過濾已學單字\n- **🎯 弱點隨堂考官**：直接從您的待複習單字即時生成情境克漏字特訓\n- **🛠️ 字庫智慧整理**：未分類單字智慧歸類、缺漏釋義補齊與重複合併去重',
   followUpSuggestions: [
     '分辨 affect 與 effect 的用法差異',
     '商業書信中「期待您的回覆」有哪些道地說法？',
@@ -168,8 +171,29 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   initialPrompt,
   onClearInitialPrompt,
   onBatchUpdateTermsCategory,
-  onAddCategory
+  onAddCategory,
+  onRecordQuizActivity
 }) => {
+  const tutorAbortRef = useRef<AbortController | null>(null);
+  const xrayAbortRef = useRef<AbortController | null>(null);
+  const clinicAbortRef = useRef<AbortController | null>(null);
+  const workshopAbortRef = useRef<AbortController | null>(null);
+  const quizAbortRef = useRef<AbortController | null>(null);
+  const toolkitAbortRef = useRef<AbortController | null>(null);
+  const quizRecordedRef = useRef<boolean>(false);
+  const [enrichStatusMsg, setEnrichStatusMsg] = useState<string | null>(null);
+  const [dedupStatusMsg, setDedupStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      tutorAbortRef.current?.abort();
+      xrayAbortRef.current?.abort();
+      clinicAbortRef.current?.abort();
+      workshopAbortRef.current?.abort();
+      quizAbortRef.current?.abort();
+      toolkitAbortRef.current?.abort();
+    };
+  }, []);
   const storageScope = userUid || 'guest';
   const tutorStorageKey = `vocabmin_ai_studio_tutor_v2_${storageScope}`;
 
@@ -196,11 +220,36 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     return Array.from(map.values());
   }, [existingWords]);
 
+  // Match WordListView: a term is uncategorized only if NO entry for that term has a valid category
   const uncategorizedWords = useMemo(() => {
+    const categorizedTerms = new Set<string>();
+    existingWords.forEach((w) => {
+      const cat = (w.category || '').trim();
+      if (cat && cat !== '未分類') {
+        categorizedTerms.add((w.term || '').trim().toLowerCase());
+      }
+    });
     return uniqueExistingWords.filter(
-      (w) => !w.category || w.category === '未分類' || w.category.trim() === ''
+      (w) => !categorizedTerms.has((w.term || '').trim().toLowerCase())
     );
-  }, [uniqueExistingWords]);
+  }, [uniqueExistingWords, existingWords]);
+
+  const incompleteWordsCount = useMemo(() => {
+    return existingWords.filter(
+      (w) => !w.defEn || !w.ex || !w.def || w.def.trim().toLowerCase() === w.term.trim().toLowerCase()
+    ).length;
+  }, [existingWords]);
+
+  const duplicateEntriesCount = useMemo(() => {
+    const seen = new Set<string>();
+    let dups = 0;
+    existingWords.forEach((w) => {
+      const key = `${(w.term || '').trim().toLowerCase()}||${normalizePos(w.pos)}||${(w.def || '').trim().toLowerCase()}`;
+      if (seen.has(key)) dups++;
+      else seen.add(key);
+    });
+    return dups;
+  }, [existingWords]);
 
   // ==========================================================================
   // 1. TUTOR STATE
@@ -295,7 +344,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     });
   };
 
-  const apiFetch = async (url: string, options: RequestInit = {}) => {
+  const apiFetch = async (url: string, options: RequestInit = {}, externalSignal?: AbortSignal) => {
     const currentSettings = settings || storage.getLocalSettings(userUid || undefined);
     const apiKey = currentSettings?.geminiApiKey?.trim();
     const headers: Record<string, string> = {
@@ -305,9 +354,11 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     if (apiKey) {
       headers['x-gemini-api-key'] = apiKey;
     }
-    return fetch(url, {
+    return fetchWithTimeout(url, {
       ...options,
-      headers
+      headers,
+      timeoutMs: 45000,
+      externalSignal
     });
   };
 
@@ -369,46 +420,60 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
     setMessages((prev) => [...prev, userMsg]);
     setIsTutorLoading(true);
+    tutorAbortRef.current?.abort();
+    const controller = new AbortController();
+    tutorAbortRef.current = controller;
 
     try {
       const studyStats = buildAIStudyContextStats(existingWords, dailyStats);
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'tutor',
-          userPrompt: promptText,
-          messages: historyForApi,
-          existingWordsSummary: studyStats.existingWordsSummary,
-          screenContext: {
-            currentTab: 'ai',
-            totalWordsCount: studyStats.totalWordsCount,
-            totalDefinitionsCount: studyStats.totalDefinitionsCount,
-            dueWordsCount,
-            dailyStreak: studyStats.dailyStreak,
-            levelDistribution: studyStats.levelDistribution,
-            categoryBreakdown: studyStats.categoryBreakdown,
-            totalArticlesCount: existingArticles.length,
-            allCategories: getAllWordCategories(existingWords, settings)
-          }
-        })
-      });
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'tutor',
+            userPrompt: promptText,
+            messages: historyForApi,
+            existingWordsSummary: studyStats.existingWordsSummary,
+            screenContext: {
+              currentTab: 'ai',
+              totalWordsCount: studyStats.totalWordsCount,
+              totalDefinitionsCount: studyStats.totalDefinitionsCount,
+              dueWordsCount,
+              dailyStreak: studyStats.dailyStreak,
+              levelDistribution: studyStats.levelDistribution,
+              categoryBreakdown: studyStats.categoryBreakdown,
+              totalArticlesCount: existingArticles.length,
+              allCategories: getAllWordCategories(existingWords, settings)
+            }
+          })
+        },
+        controller.signal
+      );
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.error || 'AI 服務暫時無回應');
+      }
+
+      const replyText = typeof data.reply === 'string' ? data.reply.trim() : '';
+      const recWords = Array.isArray(data.recommendedWords) ? data.recommendedWords : [];
+      if (!replyText && recWords.length === 0) {
+        throw new Error(data.error || 'AI 未回傳有效內容，請稍後重試。');
       }
 
       const modelMsg: TutorMessage = {
         id: `m-${Date.now()}`,
         role: 'model',
-        content: data.reply || '已為您整理分析結果。',
-        recommendedWords: Array.isArray(data.recommendedWords) ? data.recommendedWords : [],
+        content: replyText || '以下為您整理的相關單字：',
+        recommendedWords: recWords,
         followUpSuggestions: Array.isArray(data.followUpSuggestions) ? data.followUpSuggestions : []
       };
 
       setMessages((prev) => [...prev, modelMsg]);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -419,7 +484,9 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
         }
       ]);
     } finally {
-      setIsTutorLoading(false);
+      if (tutorAbortRef.current === controller) {
+        setIsTutorLoading(false);
+      }
     }
   };
 
@@ -433,26 +500,36 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
     setIsXrayLoading(true);
     setXrayError(null);
+    xrayAbortRef.current?.abort();
+    const controller = new AbortController();
+    xrayAbortRef.current = controller;
 
     try {
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'word_xray',
-          targetWord: wordToAnalyze,
-          contextSentence: xrayContext.trim()
-        })
-      });
-      const data = await response.json();
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'word_xray',
+            targetWord: wordToAnalyze,
+            contextSentence: xrayContext.trim()
+          })
+        },
+        controller.signal
+      );
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.xray) {
         throw new Error(data.error || '無法剖析該單字，請稍後再試');
       }
       setXrayResult(data.xray);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setXrayError(err.message || '剖析失敗，請確認 API Key 設定');
     } finally {
-      setIsXrayLoading(false);
+      if (xrayAbortRef.current === controller) {
+        setIsXrayLoading(false);
+      }
     }
   };
 
@@ -465,26 +542,36 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
     setIsClinicLoading(true);
     setClinicError(null);
+    clinicAbortRef.current?.abort();
+    const controller = new AbortController();
+    clinicAbortRef.current = controller;
 
     try {
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'writing_clinic',
-          writingText: text,
-          writingGoal: clinicGoal
-        })
-      });
-      const data = await response.json();
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'writing_clinic',
+            writingText: text,
+            writingGoal: clinicGoal
+          })
+        },
+        controller.signal
+      );
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.clinic) {
         throw new Error(data.error || '寫作門診分析失敗，請稍後再試');
       }
       setClinicResult(data.clinic);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setClinicError(err.message || '分析失敗，請確認 API Key 設定');
     } finally {
-      setIsClinicLoading(false);
+      if (clinicAbortRef.current === controller) {
+        setIsClinicLoading(false);
+      }
     }
   };
 
@@ -498,28 +585,38 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
     setIsWorkshopLoading(true);
     setWorkshopError(null);
+    workshopAbortRef.current?.abort();
+    const controller = new AbortController();
+    workshopAbortRef.current = controller;
 
     try {
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'vocab_workshop',
-          workshopTopic: topic,
-          workshopLevel,
-          workshopCount,
-          existingWordsSummary: uniqueExistingWords.map((w) => w.term)
-        })
-      });
-      const data = await response.json();
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'vocab_workshop',
+            workshopTopic: topic,
+            workshopLevel,
+            workshopCount,
+            existingWordsSummary: uniqueExistingWords.map((w) => w.term)
+          })
+        },
+        controller.signal
+      );
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.workshop) {
         throw new Error(data.error || '生成主題單字失敗，請稍後再試');
       }
       setWorkshopResult(data.workshop);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setWorkshopError(err.message || '生成失敗，請確認 API Key 設定');
     } finally {
-      setIsWorkshopLoading(false);
+      if (workshopAbortRef.current === controller) {
+        setIsWorkshopLoading(false);
+      }
     }
   };
 
@@ -531,6 +628,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     setIsQuizLoading(true);
     setQuizError(null);
     setSelectedAnswers({});
+    quizRecordedRef.current = false;
+    quizAbortRef.current?.abort();
+    const controller = new AbortController();
+    quizAbortRef.current = controller;
 
     // Pick lowest-level / due words from user's library
     const candidateWords = [...uniqueExistingWords]
@@ -539,16 +640,20 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       .map((w) => ({ term: w.term, pos: w.pos, def: w.def }));
 
     try {
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'quiz_coach',
-          quizWords: quizSourceMode === 'library' && candidateWords.length >= 2 ? candidateWords : [],
-          userPrompt: quizSourceMode === 'custom' || candidateWords.length < 2 ? customQuizTopic : ''
-        })
-      });
-      const data = await response.json();
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'quiz_coach',
+            quizWords: quizSourceMode === 'library' && candidateWords.length >= 2 ? candidateWords : [],
+            userPrompt: quizSourceMode === 'custom' || candidateWords.length < 2 ? customQuizTopic : ''
+          })
+        },
+        controller.signal
+      );
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.quiz || !Array.isArray(data.quiz.questions)) {
         throw new Error(data.error || '生成特訓題目失敗');
       }
@@ -556,9 +661,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       setQuizCoachIntro(data.quiz.coachIntroZh || '');
       setQuizQuestions(data.quiz.questions);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setQuizError(err.message || '無法產生隨堂測驗，請檢查設定');
     } finally {
-      setIsQuizLoading(false);
+      if (quizAbortRef.current === controller) {
+        setIsQuizLoading(false);
+      }
     }
   };
 
@@ -570,56 +678,77 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     setIsCategorizing(true);
     setToolkitStatusMsg(null);
     setAppliedCategoryGroups({});
+    toolkitAbortRef.current?.abort();
+    const controller = new AbortController();
+    toolkitAbortRef.current = controller;
 
     try {
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'smart_categorize',
-          existingWordsSummary: uncategorizedWords.slice(0, 45).map((w) => ({
-            term: w.term,
-            pos: w.pos,
-            def: w.def
-          })),
-          screenContext: {
-            allCategories: getAllWordCategories(existingWords, settings)
-          }
-        })
-      });
-      const data = await response.json();
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'smart_categorize',
+            existingWordsSummary: uncategorizedWords.slice(0, 45).map((w) => ({
+              term: w.term,
+              pos: w.pos,
+              def: w.def
+            })),
+            screenContext: {
+              allCategories: getAllWordCategories(existingWords, settings)
+            }
+          })
+        },
+        controller.signal
+      );
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.categorization) {
         throw new Error(data.error || '智慧分類分析失敗');
       }
       setCategoryPlan(data.categorization);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setToolkitStatusMsg(`⚠️ ${err.message || '分析失敗'}`);
     } finally {
-      setIsCategorizing(false);
+      if (toolkitAbortRef.current === controller) {
+        setIsCategorizing(false);
+      }
     }
   };
 
-  const handleApplyCategoryGroup = (group: SmartCategoryGroup) => {
+  const handleApplyCategoryGroup = async (group: SmartCategoryGroup) => {
     if (!group.category || !Array.isArray(group.terms) || group.terms.length === 0) return;
-    onAddCategory?.(group.category);
-    onBatchUpdateTermsCategory?.(group.terms, group.category);
+    const res = await onBatchUpdateTermsCategory?.(group.terms, group.category);
     setAppliedCategoryGroups((prev) => ({ ...prev, [group.category]: true }));
+    const actualCat = res?.category || group.category;
+    const count = res?.affectedCount ?? group.terms.length;
+    setToolkitStatusMsg(`✅ 已將 ${count} 個單字歸類至「${actualCat}」！`);
   };
 
-  const handleApplyAllCategoryGroups = () => {
+  const handleApplyAllCategoryGroups = async () => {
     if (!categoryPlan?.groups) return;
-    categoryPlan.groups.forEach((group) => {
-      if (!appliedCategoryGroups[group.category]) {
-        onAddCategory?.(group.category);
-        onBatchUpdateTermsCategory?.(group.terms, group.category);
+    const assigned = new Set<string>();
+    const nextMap: Record<string, boolean> = { ...appliedCategoryGroups };
+    let totalApplied = 0;
+
+    for (const group of categoryPlan.groups) {
+      if (appliedCategoryGroups[group.category]) continue;
+      const uniqueTerms = (group.terms || []).filter((t) => {
+        const k = t.trim().toLowerCase();
+        if (!k || assigned.has(k)) return false;
+        assigned.add(k);
+        return true;
+      });
+      if (uniqueTerms.length > 0) {
+        const res = await onBatchUpdateTermsCategory?.(uniqueTerms, group.category);
+        totalApplied += res?.affectedCount ?? uniqueTerms.length;
       }
-    });
-    const nextMap: Record<string, boolean> = {};
-    categoryPlan.groups.forEach((g) => {
-      nextMap[g.category] = true;
-    });
+      nextMap[group.category] = true;
+    }
+
     setAppliedCategoryGroups(nextMap);
-    setToolkitStatusMsg('✅ 已成功將所有建議分類套用至您的單字庫！');
+    setToolkitStatusMsg(`✅ 已成功套用分類規劃（共更新 ${totalApplied} 個單字）！`);
   };
 
   const handleBatchEnrichMissing = async () => {
@@ -627,30 +756,47 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       (w) => !w.defEn || !w.ex || !w.def || w.def.trim().toLowerCase() === w.term.trim().toLowerCase()
     );
     if (incompleteWords.length === 0) {
-      setToolkitStatusMsg('✨ 您的單字庫中所有單字皆已具備完整中英釋義與例句！');
+      const msg = '✨ 所有單字皆已具備完整中英釋義與例句，無需補齊！';
+      setEnrichStatusMsg(msg);
+      setToolkitStatusMsg(msg);
       return;
     }
 
     setIsEnrichingLibrary(true);
+    setEnrichStatusMsg(null);
     setToolkitStatusMsg(null);
+    toolkitAbortRef.current?.abort();
+    const controller = new AbortController();
+    toolkitAbortRef.current = controller;
     try {
-      const response = await apiFetch('/api/ai/enrich-library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          words: incompleteWords.slice(0, 25)
-        })
-      });
-      const data = await response.json();
+      const response = await apiFetch(
+        '/api/ai/enrich-library',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            words: incompleteWords.slice(0, 25)
+          })
+        },
+        controller.signal
+      );
+      const data = await response.json().catch(() => ({}));
       if (!response.ok || !Array.isArray(data.words)) {
         throw new Error(data.error || '補齊失敗');
       }
       onBatchStandardizeWords(data.words);
-      setToolkitStatusMsg(`✅ 已成功為 ${data.words.length} 個單字補齊道地英英釋義與例句！`);
+      const msg = `✅ 已成功為 ${data.words.length} 筆單字補齊英英釋義與例句！`;
+      setEnrichStatusMsg(msg);
+      setToolkitStatusMsg(msg);
     } catch (err: any) {
-      setToolkitStatusMsg(`⚠️ ${err.message || '補齊過程發生錯誤'}`);
+      if (isAbortError(err)) return;
+      const msg = `⚠️ ${err.message || '補齊過程發生錯誤'}`;
+      setEnrichStatusMsg(msg);
+      setToolkitStatusMsg(msg);
     } finally {
-      setIsEnrichingLibrary(false);
+      if (toolkitAbortRef.current === controller) {
+        setIsEnrichingLibrary(false);
+      }
     }
   };
 
@@ -703,23 +849,29 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-24 pt-2 animate-enter">
       {/* Studio Hero Header & Mode Switcher */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-4 sm:p-6 mb-5">
+      <div className="vm-card p-4 sm:p-6 mb-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/25 shrink-0">
-              <Sparkles className="w-6 h-6" />
-            </div>
+            <img
+              src="/assets/ui/mascot-logo.png"
+              alt="VocabMin AI 吉祥物"
+              width={48}
+              height={48}
+              loading="lazy"
+              decoding="async"
+              className="w-12 h-12 rounded-2xl object-cover shadow-md shadow-indigo-500/20 ring-1 ring-black/5 dark:ring-white/10 shrink-0"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
                   VocabMin AI 語言學習工作台
                 </h1>
                 <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
-                  Zero-Hallucination Engine
+                  Gemini AI 驅動
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                專為台灣學習者打造的五大專屬 AI 模組 — 語意清晰、繁體中文精準解析、零幻覺干擾
+                專為繁體中文學習者打造的六大 AI 輔助模組 — 問答、單字剖析、寫作潤飾、生詞工坊、特訓與整理
               </p>
             </div>
           </div>
@@ -828,12 +980,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 )}
 
                 <div
-                  className={`max-w-[88%] sm:max-w-[78%] space-y-3 ${
-                    msg.role === 'user' ? 'items-end' : 'items-start'
+                  className={`min-w-0 flex-1 max-w-[88%] sm:max-w-[78%] space-y-3 ${
+                    msg.role === 'user' ? 'flex flex-col items-end' : 'items-start'
                   }`}
                 >
                   <div
-                    className={`rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
+                    className={`min-w-0 max-w-full break-words overflow-x-hidden rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
                       msg.role === 'user'
                         ? 'bg-indigo-600 text-white rounded-br-sm shadow-sm'
                         : msg.isError
@@ -850,7 +1002,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
                   {/* Recommended Words Cards (if any) */}
                   {msg.recommendedWords && msg.recommendedWords.length > 0 && (
-                    <div className="bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="min-w-0 w-full overflow-hidden bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 rounded-2xl p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5" />
@@ -872,7 +1024,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           return (
                             <div
                               key={`${w.term}-${idx}`}
-                              className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-2"
+                              className="min-w-0 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-2"
                             >
                               <div>
                                 <div className="flex items-center justify-between gap-2">
@@ -908,13 +1060,13 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                                   {w.def}
                                 </div>
                                 {w.defEn && (
-                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 break-words">
                                     {w.defEn}
                                   </div>
                                 )}
                               </div>
                               {w.ex && (
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400 italic border-t border-slate-100 dark:border-slate-800 pt-1.5">
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 italic border-t border-slate-100 dark:border-slate-800 pt-1.5 break-words whitespace-normal">
                                   "{w.ex}"
                                 </div>
                               )}
@@ -954,14 +1106,13 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             ))}
 
             {isTutorLoading && (
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                </div>
-                <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60 rounded-2xl px-4 py-3 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  正在思考並整理繁體中文詳解...
-                </div>
-              </div>
+              <AILoadingStatus
+                label="AI 家教正在思考並整理詳解"
+                onCancel={() => {
+                  tutorAbortRef.current?.abort();
+                  setIsTutorLoading(false);
+                }}
+              />
             )}
 
             <div ref={chatEndRef} />
@@ -1088,19 +1239,20 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           </div>
 
           {xrayError && (
-            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 text-sm text-rose-700 dark:text-rose-200 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{xrayError}</span>
+            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 text-sm text-rose-700 dark:text-rose-200 flex items-start gap-2 overflow-hidden">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{xrayError}</span>
             </div>
           )}
 
           {isXrayLoading && (
-            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center space-y-3">
-              <Loader2 className="w-8 h-8 text-indigo-600 animate-spin mx-auto" />
-              <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                正在進行語言學 X 光掃描（字根拆解、母語搭配詞、近義詞語感比較）...
-              </div>
-            </div>
+            <AILoadingStatus
+              label="正在進行語言學 X 光掃描（字根、搭配詞與近義詞比較）"
+              onCancel={() => {
+                xrayAbortRef.current?.abort();
+                setIsXrayLoading(false);
+              }}
+            />
           )}
 
           {xrayResult && !isXrayLoading && (
@@ -1126,8 +1278,9 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                         {xrayResult.pos}
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-violet-100 dark:bg-violet-950/80 text-violet-700 dark:text-violet-300">
-                        CEFR {xrayResult.cefrLevel}
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-violet-100 dark:bg-violet-950/80 text-violet-700 dark:text-violet-300">
+                        <span>CEFR</span>
+                        <span>{String(xrayResult.cefrLevel || '').replace(/^CEFR\s*/i, '').trim()}</span>
                       </span>
                     </div>
                     <div className="text-base sm:text-lg font-bold text-indigo-600 dark:text-indigo-400 mt-2">
@@ -1410,6 +1563,16 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             </div>
           </div>
 
+          {isClinicLoading && (
+            <AILoadingStatus
+              label="正在進行寫作批改診斷與三階母語潤飾"
+              onCancel={() => {
+                clinicAbortRef.current?.abort();
+                setIsClinicLoading(false);
+              }}
+            />
+          )}
+
           {clinicError && (
             <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 text-sm text-rose-700 dark:text-rose-200">
               {clinicError}
@@ -1675,6 +1838,16 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             </div>
           </div>
 
+          {isWorkshopLoading && (
+            <AILoadingStatus
+              label="正在為您量身打造主題單字包"
+              onCancel={() => {
+                workshopAbortRef.current?.abort();
+                setIsWorkshopLoading(false);
+              }}
+            />
+          )}
+
           {workshopError && (
             <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 rounded-2xl p-4 text-sm text-rose-700">
               {workshopError}
@@ -1694,13 +1867,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 </div>
                 <button
                   onClick={() => {
-                    if (workshopResult.SuggestedCategory) {
-                      onAddCategory?.(workshopResult.SuggestedCategory);
+                    const unifiedCat = workshopResult.SuggestedCategory || undefined;
+                    if (unifiedCat) {
+                      onAddCategory?.(unifiedCat);
                     }
                     workshopResult.words.forEach((w) =>
                       handleSaveSingleWord({
                         ...w,
-                        category: w.category || workshopResult.SuggestedCategory || undefined
+                        category: unifiedCat || w.category || undefined
                       })
                     );
                   }}
@@ -1740,7 +1914,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             onClick={() =>
                               handleSaveSingleWord({
                                 ...w,
-                                category: w.category || workshopResult.SuggestedCategory || undefined
+                                category: workshopResult.SuggestedCategory || w.category || undefined
                               })
                             }
                             disabled={isSaved}
@@ -1847,6 +2021,16 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             </button>
           </div>
 
+          {isQuizLoading && (
+            <AILoadingStatus
+              label="隨堂考官正在生成 4 道同詞性實戰題目"
+              onCancel={() => {
+                quizAbortRef.current?.abort();
+                setIsQuizLoading(false);
+              }}
+            />
+          )}
+
           {quizError && (
             <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-sm text-rose-700">
               {quizError}
@@ -1927,9 +2111,20 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           <button
                             key={oIdx}
                             disabled={isAnswered}
-                            onClick={() =>
-                              setSelectedAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))
-                            }
+                            onClick={() => {
+                              setSelectedAnswers((prev) => {
+                                const next = { ...prev, [qIdx]: oIdx };
+                                if (
+                                  !quizRecordedRef.current &&
+                                  quizQuestions.length > 0 &&
+                                  Object.keys(next).length >= quizQuestions.length
+                                ) {
+                                  quizRecordedRef.current = true;
+                                  onRecordQuizActivity?.();
+                                }
+                                return next;
+                              });
+                            }}
                             className={`p-3 rounded-2xl border text-left text-sm flex items-center justify-between transition-all ${btnStyle}`}
                           >
                             <span>
@@ -1982,7 +2177,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             <div>
               <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-indigo-600" />
-                <span>字庫確定性智慧整理中心</span>
+                <span>字庫智慧整理中心</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 透過視覺化預覽與一鍵確認管理您的單字庫，安全可靠、不會因自然語言誤判而誤刪資料
@@ -2030,48 +2225,88 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               {/* Tool 2: Enrich Missing Definitions */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3">
                 <div>
-                  <div className="text-sm font-black text-slate-900 dark:text-white mb-1.5">
-                    2. 補齊缺漏英英釋義與例句
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-sm font-black text-slate-900 dark:text-white">
+                      2. 補齊缺漏英英釋義與例句
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 shrink-0">
+                      {incompleteWordsCount} 筆待補齊
+                    </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     自動檢查字庫中缺少英英定義 (defEn) 或例句的單字，並批次為您補齊道地雙語資料。
                   </p>
                 </div>
-                <button
-                  onClick={handleBatchEnrichMissing}
-                  disabled={isEnrichingLibrary || existingWords.length === 0}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-40 text-xs font-bold flex items-center justify-center gap-1.5"
-                >
-                  {isEnrichingLibrary ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
+                <div className="space-y-2">
+                  <button
+                    onClick={handleBatchEnrichMissing}
+                    disabled={isEnrichingLibrary || existingWords.length === 0}
+                    className="w-full py-2.5 px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-40 text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    {isEnrichingLibrary ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    <span>一鍵檢查並補齊資料</span>
+                  </button>
+                  {isEnrichingLibrary && (
+                    <AILoadingStatus
+                      compact
+                      label="正在補齊釋義與例句"
+                      onCancel={() => {
+                        toolkitAbortRef.current?.abort();
+                        setIsEnrichingLibrary(false);
+                      }}
+                    />
                   )}
-                  <span>一鍵檢查並補齊資料</span>
-                </button>
+                  {enrichStatusMsg && !isEnrichingLibrary && (
+                    <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 rounded-xl px-3 py-2">
+                      {enrichStatusMsg}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Tool 3: Deduplicate */}
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3">
                 <div>
-                  <div className="text-sm font-black text-slate-900 dark:text-white mb-1.5">
-                    3. 單字庫重複項目合併去重
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-sm font-black text-slate-900 dark:text-white">
+                      3. 單字庫重複項目合併去重
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
+                      {duplicateEntriesCount} 筆可合併
+                    </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     安全合併重複建立的相同單字與詞性，並保留您最高的學習熟練度紀錄。
                   </p>
                 </div>
-                <button
-                  onClick={() => {
-                    onDeduplicateWords();
-                    setToolkitStatusMsg('✅ 已執行單字庫重複項目合併與清理！');
-                  }}
-                  disabled={existingWords.length === 0}
-                  className="w-full py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center justify-center gap-1.5"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>執行合併去重</span>
-                </button>
+                <div className="space-y-2">
+                  <button
+                    onClick={() => {
+                      const res = onDeduplicateWords();
+                      const removed = typeof res?.removedCount === 'number' ? res.removedCount : 0;
+                      const msg =
+                        removed > 0
+                          ? `✅ 已合併移除 ${removed} 筆重複項目（保留最高熟練度紀錄）！`
+                          : '✨ 單字庫目前沒有重複項目，非常整潔！';
+                      setDedupStatusMsg(msg);
+                      setToolkitStatusMsg(msg);
+                    }}
+                    disabled={existingWords.length === 0}
+                    className="w-full py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>執行合併去重</span>
+                  </button>
+                  {dedupStatusMsg && (
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/60 rounded-xl px-3 py-2">
+                      {dedupStatusMsg}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

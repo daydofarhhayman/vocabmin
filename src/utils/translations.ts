@@ -13,7 +13,7 @@ export const TRANSLATIONS = {
     title_settings: '設定',
     title_add: '新增單字',
     title_edit: '修改單字',
-    title_ai: 'AI 智能多場景語伴',
+    title_ai: 'AI 語言學習工作台',
 
     stats_total_words: '單字庫總量',
     stats_due_today: '今日待複習',

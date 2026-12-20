@@ -35,6 +35,10 @@ Render 提供免費的 Web Service，原生支援 Node.js + Express，且已為�
    - 在 **Environment Variables** 區塊中點擊 **Add Environment Variable**：
      - Key: `GEMINI_API_KEY`
      - Value: *(填入您的 Google Gemini API Key)*
+     - Key: `MERRIAM_WEBSTER_LEARNERS_KEY` *(選填 — 啟用優先韋氏辭典查詢與官方音標)*
+     - Value: *(填入您的 Merriam-Webster Learner's Dictionary API Key)*
+     - Key: `MERRIAM_WEBSTER_COLLEGIATE_KEY` *(選填 — 韋氏大學辭典備援)*
+     - Value: *(填入您的 Merriam-Webster Collegiate Dictionary API Key)*
      - Key: `NODE_ENV`
      - Value: `production`
 5. **點擊 Create Web Service**：

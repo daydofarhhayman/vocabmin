@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Sliders,
@@ -13,7 +13,6 @@ import {
   Palette,
   Check,
   Layout,
-  Sparkles,
   CloudUpload,
   RefreshCw,
   ShieldAlert,
@@ -26,6 +25,7 @@ import {
   FileJson
 } from 'lucide-react';
 import { AppSettings } from '../types';
+import { useDialogA11y } from '../utils/useDialogA11y';
 import { TRANSLATIONS } from '../utils/translations';
 import { User } from 'firebase/auth';
 import { CHANGELOG, APP_VERSION } from '../data/changelog';
@@ -86,6 +86,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setDraftMwApiKey(settings.merriamWebsterApiKey || '');
   }, [isOpen, settings.geminiApiKey, settings.merriamWebsterApiKey]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(isOpen, onClose, dialogRef);
+
   if (!isOpen) return null;
 
   const maskedKey = settings.geminiApiKey
@@ -97,7 +100,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-enter">
-      <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-slate-100 dark:border-slate-700 max-h-[90vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="系統設定"
+        className="vm-modal-surface max-w-xl w-full p-5 sm:p-7 max-h-[90vh] flex flex-col focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-700 mb-4 flex-shrink-0">
           <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-black text-xl">
@@ -131,7 +141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse"></span>
                         <span>訪客體驗帳號 (匿名登入)</span>
                       </span>
-                      <span className="text-xs text-slate-400">目前以匿名訪客身分體驗，進度暫存於此裝置</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">目前以匿名訪客身分體驗，進度暫存於此裝置</span>
                     </div>
                     <button
                       onClick={onLogout}
@@ -189,7 +199,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="text-sm font-bold text-slate-800 dark:text-white block">
                     訪客本機模式 (Guest)
                   </span>
-                  <span className="text-xs text-slate-400">登入後可跨裝置同步單字庫與閱讀進度</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">登入後可跨裝置同步單字庫與閱讀進度</span>
                 </div>
                 <button
                   onClick={onLogin}
@@ -204,7 +214,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* ── 2. 閱讀與字典設定 (Reading & Dictionary) ── */}
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <BookOpen className="w-4 h-4 text-indigo-500" />
               <span>閱讀與字典設定</span>
             </h4>
@@ -284,7 +294,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* ── 3. 複習與測驗設定 (Review & Quiz) ── */}
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <Sliders className="w-4 h-4 text-indigo-500" />
               <span>{t.sec_review}</span>
             </h4>
@@ -295,12 +305,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
                   {t.opt_review_limit}
                 </span>
-                <span className="text-xs text-slate-400">{t.desc_review_limit}</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">{t.desc_review_limit}</span>
               </div>
               <select
                 value={settings.reviewLimit}
                 onChange={(e) => onUpdateSettings({ reviewLimit: parseInt(e.target.value) })}
-                className="p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold outline-none cursor-pointer"
+                className="p-2 rounded-xl bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600 text-xs font-bold focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
               >
                 <option value="10">10 個</option>
                 <option value="20">20 個</option>
@@ -361,7 +371,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* ── 4. 介面與外觀個性化 (Appearance & Personalization) ── */}
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <Palette className="w-4 h-4 text-indigo-500" />
               <span>介面與外觀個性化</span>
             </h4>
@@ -516,7 +526,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
                   {t.opt_dark_mode}
                 </span>
-                <span className="text-xs text-slate-400">切換深色主題護眼模式</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">切換深色主題護眼模式</span>
               </div>
               <input
                 type="checkbox"
@@ -603,7 +613,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
                     進階選項（雲端同步設定 & API 金鑰）
                   </span>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     手動全量同步、拉取雲端備份與配置專屬 Gemini API Key（預設收合防誤觸）
                   </span>
                 </div>
@@ -623,7 +633,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <CloudCheck className="w-3.5 h-3.5 text-indigo-500" />
                       <span>雲端同步手動管理</span>
                     </span>
-                    <span className="text-[10px] text-slate-400">
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
                       {user && !user.isAnonymous ? `本機共 ${wordsCount ?? 0} 個單字` : '需登入 Google 帳號'}
                     </span>
                   </div>
@@ -928,7 +938,7 @@ const AboutSection: React.FC = () => {
   return (
     <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
       {/* Title row */}
-      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
         <Info className="w-3.5 h-3.5 text-indigo-500" />
         <span>關於 VocabMin</span>
       </h4>
@@ -942,7 +952,7 @@ const AboutSection: React.FC = () => {
               v{APP_VERSION}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400">AI 驅動的英文單字學習工具</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">AI 驅動的英文單字學習工具</p>
         </div>
         <a
           href="https://github.com/daydofarhhayman/vocabmin"
@@ -992,7 +1002,7 @@ const AboutSection: React.FC = () => {
                   <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${meta.color}`}>
                     {meta.label}
                   </span>
-                  <span className="text-slate-400 text-[10px] ml-auto">{entry.date}</span>
+                  <span className="text-slate-500 dark:text-slate-400 text-[10px] ml-auto">{entry.date}</span>
                 </div>
                 {/* Changes */}
                 <ul className="space-y-0.5 pl-0.5">

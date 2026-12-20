@@ -1,8 +1,43 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { buildClozeRegex } from './src/utils/cloze.ts';
+import {
+  BASIC_EVERYDAY_WORDS,
+  filterExtractedVocabularyWithMeta,
+  normalizeGrammarTermsDeep,
+  normalizePosTagServer,
+  normalizeTaiwanGrammarTerms,
+  parseAiJson,
+  parseJsonSafe,
+  postProcessQuizCoachQuestions,
+  resolveWordAllMeaningsStatus,
+  sanitizeChineseDef,
+  sanitizeReadingQuizQuestions,
+  sanitizeSmartCategorizeGroups,
+  validateWritingClinicResult
+} from './src/utils/serverHelpers.ts';
+
+function getKeyFingerprint(mwKey?: string, aiKey?: string): string {
+  const mw = (mwKey || '').trim();
+  const ai = (aiKey || '').trim();
+  const mwPart = mw ? crypto.createHash('sha256').update(mw).digest('hex').slice(0, 8) : 'env';
+  const aiPart = ai ? crypto.createHash('sha256').update(ai).digest('hex').slice(0, 8) : 'env';
+  return `${mwPart}:${aiPart}`;
+}
+
+function createRequestAbortController(res: any): AbortController {
+  const controller = new AbortController();
+  if (res && typeof res.on === 'function') {
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+  }
+  return controller;
+}
 
 dotenv.config();
 
@@ -144,19 +179,33 @@ export function parseGeminiApiError(error: any): ParsedAIError {
     };
   }
 
-  // 6. Network Timeout / Connection Error
+  // 6. Client Abort / Timeout / Network Connection Error
+  if (error?.name === 'AbortError' || innerMsg.includes('aborted')) {
+    return {
+      statusCode: 499,
+      reason: 'ABORTED',
+      userMessage: '請求已取消',
+      details: fullDetails,
+      suggestion: ''
+    };
+  }
   if (
+    innerMsg.includes('timed out') ||
+    innerMsg.includes('timeout') ||
     innerMsg.includes('fetch failed') ||
     innerMsg.includes('ENOTFOUND') ||
     innerMsg.includes('ETIMEDOUT') ||
     innerMsg.includes('ECONNREFUSED')
   ) {
+    const isTimeout = innerMsg.includes('timed out') || innerMsg.includes('timeout') || innerMsg.includes('ETIMEDOUT');
     return {
       statusCode: 504,
-      reason: 'NETWORK_ERROR',
-      userMessage: '無法連線至 Google Gemini 官方伺服器',
+      reason: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
+      userMessage: isTimeout ? 'AI 回應逾時，請稍後重試' : '無法連線至 Google Gemini 官方伺服器',
       details: fullDetails,
-      suggestion: '請檢查伺服器主機的網際網路連線或 Proxy/VPN 設定是否正常。'
+      suggestion: isTimeout
+        ? '模型處理時間過長，請稍候重試或簡化輸入內容。'
+        : '請檢查伺服器主機的網際網路連線或 Proxy/VPN 設定是否正常。'
     };
   }
 
@@ -170,7 +219,7 @@ export function parseGeminiApiError(error: any): ParsedAIError {
   };
 }
 
-// Helper: Try official models with single-pass fallback, hard timeout, and fast error classification
+// Helper: Try official models with single-pass fallback, hard timeout, total deadline, abort signal, and non-empty check
 async function generateWithModelFallback(
   ai: GoogleGenAI,
   config: any,
@@ -180,22 +229,51 @@ async function generateWithModelFallback(
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite'
   ],
-  timeoutMs = 18000
+  timeoutMs = 18000,
+  options?: { signal?: AbortSignal; totalDeadlineMs?: number }
 ) {
+  const signal = options?.signal;
+  const totalDeadlineMs = options?.totalDeadlineMs ?? 32000;
+  const deadlineAt = Date.now() + totalDeadlineMs;
   let lastError: any = null;
   let quotaExhaustedError: any = null;
   let quotaHitCount = 0;
   const attemptedLog: string[] = [];
 
-  const runWithTimeout = async (model: string, reqConfig: any) => {
+  const createAbortError = () => {
+    const e = new Error('Request aborted by client');
+    e.name = 'AbortError';
+    return e;
+  };
+
+  const runWithTimeout = async (model: string, reqConfig: any, attemptTimeoutMs: number) => {
+    if (signal?.aborted) throw createAbortError();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const attemptController = new AbortController();
     try {
-      const effectiveConfig =
-        reqConfig?.thinkingConfig === undefined && model.includes('gemini-3.8')
-          ? { ...(reqConfig || {}), thinkingConfig: { thinkingLevel: 'LOW' } }
-          : reqConfig;
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Request timed out after ${timeoutMs}ms (${model})`)), timeoutMs);
+      const effectiveConfig: any = { ...(reqConfig || {}), abortSignal: attemptController.signal };
+      if (model.includes('gemini-3.8')) {
+        if (effectiveConfig.thinkingConfig === undefined) {
+          effectiveConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+        }
+      } else {
+        // Avoid sending gemini-3.8-specific thinkingConfig to lite models that may reject it
+        delete effectiveConfig.thinkingConfig;
+      }
+
+      const abortOrTimeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          attemptController.abort();
+          reject(new Error(`Request timed out after ${attemptTimeoutMs}ms (${model})`));
+        }, Math.max(1000, attemptTimeoutMs));
+        if (signal) {
+          onAbort = () => {
+            attemptController.abort();
+            reject(createAbortError());
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
       });
       return await Promise.race([
         ai.models.generateContent({
@@ -203,21 +281,35 @@ async function generateWithModelFallback(
           contents,
           config: effectiveConfig
         }),
-        timeoutPromise
+        abortOrTimeoutPromise
       ]);
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
     }
   };
 
   for (const model of preferredModels) {
+    if (signal?.aborted) throw createAbortError();
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 1500) {
+      lastError = lastError || new Error(`Request timed out after ${totalDeadlineMs}ms`);
+      break;
+    }
+
+    const attemptTimeout = Math.min(timeoutMs, remainingMs);
     try {
-      const response = await runWithTimeout(model, config);
-      if (response) {
+      const response = await runWithTimeout(model, config, attemptTimeout);
+      const rawText = typeof response?.text === 'string' ? response.text.trim() : '';
+      if (rawText.length > 0) {
         console.log(`[Gemini Fallback] Successfully generated content using model: ${model}`);
         return response;
       }
+      throw new Error(`Empty response from ${model}`);
     } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        throw createAbortError();
+      }
       lastError = err;
       const errMsg = err?.message || String(err);
       attemptedLog.push(`[${model}]: ${errMsg}`);
@@ -243,27 +335,38 @@ async function generateWithModelFallback(
         continue;
       }
 
-      // If schema or thinkingConfig invalid (400), retry once on the same model with stripped optional fields
+      // If schema or thinkingConfig invalid (400), retry once on the same model stripping ONLY the offending option
+      const lowerErr = errMsg.toLowerCase();
+      const isThinkingErr = lowerErr.includes('thinking');
+      const isSchemaErr =
+        lowerErr.includes('schema') ||
+        lowerErr.includes('propertyordering') ||
+        (lowerErr.includes('invalid_argument') && !isThinkingErr);
       if (
-        (errMsg.includes('INVALID_ARGUMENT') ||
-          errMsg.includes('schema') ||
-          errMsg.includes('propertyOrdering') ||
-          errMsg.toLowerCase().includes('thinking')) &&
+        (isThinkingErr || isSchemaErr) &&
         (config?.responseSchema || config?.thinkingConfig || model.includes('gemini-3.8'))
       ) {
-        try {
-          console.warn(`[Gemini Fallback] Retrying ${model} without strict schema/thinkingConfig...`);
-          const fallbackConfig = { ...(config || {}) };
-          delete fallbackConfig.responseSchema;
-          delete fallbackConfig.thinkingConfig;
-          const fallbackRes = await ai.models.generateContent({
-            model,
-            contents,
-            config: fallbackConfig
-          });
-          if (fallbackRes) return fallbackRes;
-        } catch (schemaErr: any) {
-          attemptedLog.push(`[${model} schema-fallback]: ${schemaErr?.message || String(schemaErr)}`);
+        const retryRemainingMs = deadlineAt - Date.now();
+        if (retryRemainingMs > 1500) {
+          try {
+            console.warn(
+              `[Gemini Fallback] Retrying ${model} (stripThinking=${isThinkingErr}, stripSchema=${isSchemaErr})...`
+            );
+            const fallbackConfig = { ...(config || {}) };
+            if (isThinkingErr) delete fallbackConfig.thinkingConfig;
+            if (isSchemaErr) delete fallbackConfig.responseSchema;
+            const fallbackRes = await runWithTimeout(
+              model,
+              fallbackConfig,
+              Math.min(timeoutMs, retryRemainingMs)
+            );
+            const fallbackRawText = typeof fallbackRes?.text === 'string' ? fallbackRes.text.trim() : '';
+            if (fallbackRawText.length > 0) return fallbackRes;
+            attemptedLog.push(`[${model} retry]: Empty response`);
+          } catch (schemaErr: any) {
+            if (signal?.aborted || schemaErr?.name === 'AbortError') throw createAbortError();
+            attemptedLog.push(`[${model} schema-fallback]: ${schemaErr?.message || String(schemaErr)}`);
+          }
         }
       }
     }
@@ -295,12 +398,102 @@ function isValidChineseDef(def: string | undefined, word: string): boolean {
   return true;
 }
 
+// Bounded cache helpers with TTL (short TTL for typo/invalid/empty negative entries)
+function setCacheWithLimit<K, V>(map: Map<K, V>, key: K, val: V, maxEntries = 500): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, val);
+}
+
+const SHORT_CACHE_TTL_MS = 5 * 60 * 1000;
+const LONG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface TtlCacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+function getCacheWithTtl<K, V>(map: Map<K, TtlCacheEntry<V> | V>, key: K): V | undefined {
+  const raw = map.get(key) as any;
+  if (raw === undefined) return undefined;
+  if (raw && typeof raw === 'object' && 'expiresAt' in raw && 'value' in raw) {
+    if (Date.now() > raw.expiresAt) {
+      map.delete(key);
+      return undefined;
+    }
+    return raw.value as V;
+  }
+  return raw as V;
+}
+
+function setCacheWithTtl<K, V>(
+  map: Map<K, any>,
+  key: K,
+  value: V,
+  ttlMs: number = LONG_CACHE_TTL_MS,
+  maxEntries = 500
+): void {
+  setCacheWithLimit(map, key, { value, expiresAt: Date.now() + ttlMs }, maxEntries);
+}
+
+function combineAbortSignal(signal?: AbortSignal, timeoutMs = 4500): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    const err = new Error('Request aborted');
+    err.name = 'AbortError';
+    throw err;
+  }
+}
+
+// Bounded TTL cache for fast keyless Free Dictionary phonetic lookups
+const freeDictPhoneticCache = new Map<string, TtlCacheEntry<string>>();
+async function fetchFreeDictionaryPhonetic(word: string, signal?: AbortSignal): Promise<string> {
+  throwIfAborted(signal);
+  const clean = (word || '').trim().toLowerCase();
+  if (!clean || !/^[a-zA-Z][a-zA-Z\s'-]{0,40}$/.test(clean) || clean.includes(' ')) return '';
+  const cached = getCacheWithTtl<string, string>(freeDictPhoneticCache, clean);
+  if (cached !== undefined) {
+    return cached;
+  }
+  try {
+    const res = await fetch(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`,
+      { signal: combineAbortSignal(signal, 2000) }
+    );
+    if (!res.ok) {
+      setCacheWithTtl(freeDictPhoneticCache, clean, '', SHORT_CACHE_TTL_MS);
+      return '';
+    }
+    const data = await res.json();
+    const phonetic =
+      Array.isArray(data) && data[0]
+        ? String(data[0].phonetic || data[0].phonetics?.find((p: any) => p?.text)?.text || '').trim()
+        : '';
+    setCacheWithTtl(freeDictPhoneticCache, clean, phonetic, phonetic ? LONG_CACHE_TTL_MS : SHORT_CACHE_TTL_MS);
+    return phonetic;
+  } catch (err: any) {
+    if (signal?.aborted || err?.name === 'AbortError') throwIfAborted(signal);
+    return '';
+  }
+}
+
 // Helper: Reliable bilingual word details lookup (Google Translate + Datamuse linguistic dictionary)
 // Ensures that Traditional Chinese definition, English definition, and POS are ALWAYS accurately populated,
 // even if AI quota is exhausted, key is not provided, or AI service is temporarily unavailable.
 async function fetchBilingualWordDetails(
   cleanWord: string,
-  contextSentence?: string
+  contextSentence?: string,
+  signal?: AbortSignal
 ): Promise<{
   term: string;
   pos: string;
@@ -310,6 +503,7 @@ async function fetchBilingualWordDetails(
   ex: string;
   exZh: string;
 }> {
+  throwIfAborted(signal);
   let defZh = '';
   let defEn = '';
   let pos = 'n.';
@@ -320,6 +514,7 @@ async function fetchBilingualWordDetails(
   try {
     const transUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&dt=bd&dt=md&q=${encodeURIComponent(cleanWord)}`;
     const res = await fetch(transUrl, {
+      signal: combineAbortSignal(signal, 4500),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
       }
@@ -354,7 +549,8 @@ async function fetchBilingualWordDetails(
         else if (p.includes('verb')) pos = 'v.';
       }
     }
-  } catch (e) {
+  } catch (e: any) {
+    if (signal?.aborted || e?.name === 'AbortError') throwIfAborted(signal);
     console.warn('Translate lookup fallback error:', e);
   }
 
@@ -369,9 +565,11 @@ async function fetchBilingualWordDetails(
     if (cleanWord.endsWith('ing')) candidateWords.push(cleanWord.slice(0, -3), cleanWord.slice(0, -3) + 'e');
 
     for (const targetWord of candidateWords) {
+      throwIfAborted(signal);
       if (defEn) break;
       try {
         const dmRes = await fetch(`https://api.datamuse.com/words?sp=${encodeURIComponent(targetWord)}&md=d`, {
+          signal: combineAbortSignal(signal, 4500),
           headers: {
             'User-Agent': 'Mozilla/5.0'
           }
@@ -398,7 +596,8 @@ async function fetchBilingualWordDetails(
             }
           }
         }
-      } catch (e) {
+      } catch (e: any) {
+        if (signal?.aborted || e?.name === 'AbortError') throwIfAborted(signal);
         console.warn('Datamuse lookup error:', e);
       }
     }
@@ -406,8 +605,12 @@ async function fetchBilingualWordDetails(
 
   // Ensure defZh is not simply the raw English word itself
   if (!defZh || defZh.trim().toLowerCase() === cleanWord.toLowerCase()) {
+    throwIfAborted(signal);
     try {
-      const simpleTrans = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=${encodeURIComponent(cleanWord)}`);
+      const simpleTrans = await fetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=${encodeURIComponent(cleanWord)}`,
+        { signal: combineAbortSignal(signal, 4500) }
+      );
       if (simpleTrans.ok) {
         const simpleData = await simpleTrans.json();
         const translated = simpleData[0]?.[0]?.[0] || '';
@@ -415,7 +618,9 @@ async function fetchBilingualWordDetails(
           defZh = translated;
         }
       }
-    } catch {}
+    } catch (e: any) {
+      if (signal?.aborted || e?.name === 'AbortError') throwIfAborted(signal);
+    }
   }
 
   // Contextual example sentence
@@ -435,28 +640,43 @@ async function fetchBilingualWordDetails(
 
   // Translate example sentence to Traditional Chinese
   if (ex) {
+    throwIfAborted(signal);
     try {
-      const exRes = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=${encodeURIComponent(ex)}`);
+      const exRes = await fetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=${encodeURIComponent(ex)}`,
+        { signal: combineAbortSignal(signal, 4500) }
+      );
       if (exRes.ok) {
         const exData = await exRes.json();
         exZh = exData[0]?.[0]?.[0] || '';
       }
-    } catch {}
+    } catch (e: any) {
+      if (signal?.aborted || e?.name === 'AbortError') throwIfAborted(signal);
+    }
+  }
+
+  if (!phonetic) {
+    throwIfAborted(signal);
+    phonetic = await fetchFreeDictionaryPhonetic(cleanWord, signal);
   }
 
   return {
     term: cleanWord,
     pos: pos || 'n.',
-    def: isValidChineseDef(defZh, cleanWord) ? defZh.trim() : '',
+    def: isValidChineseDef(defZh, cleanWord) ? sanitizeChineseDef(defZh) : '',
     defEn: defEn || `Definition and usage for "${cleanWord}" in context.`,
     phonetic,
     ex: ex || `This is an example sentence using ${cleanWord}.`,
-    exZh: exZh || ''
+    exZh: sanitizeChineseDef(exZh || '')
   };
 }
 
 // Helper: Enrich missing Traditional Chinese definitions (def), English definitions (defEn), and example sentences (ex)
-async function enrichWordsWithEnglishDefinitions(ai: GoogleGenAI, words: any[]) {
+async function enrichWordsWithEnglishDefinitions(
+  ai: GoogleGenAI,
+  words: any[],
+  signal?: AbortSignal
+) {
   if (!words || words.length === 0) return [];
   try {
     const wordList = words.map((w) => ({
@@ -511,10 +731,14 @@ ${JSON.stringify(
           }
         }
       },
-      prompt
+      prompt,
+      undefined,
+      18000,
+      { signal, totalDeadlineMs: 28000 }
     );
 
-    const parsed = JSON.parse(response.text || '[]');
+    const parsedResult = parseAiJson<any[]>(response);
+    const parsed = parsedResult.ok ? parsedResult.data : [];
     const byIdMap = new Map<string, any>();
     const byTermMap = new Map<string, any>();
     if (Array.isArray(parsed)) {
@@ -534,7 +758,10 @@ ${JSON.stringify(
         ex: w.ex?.trim() ? w.ex : (match.ex || '').trim()
       };
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw err;
+    }
     console.error('Failed to enrich word library fields:', err);
     return words;
   }
@@ -678,6 +905,11 @@ function buildCleanContextualGrounding(
       parts.push(`【現有自訂分類】\n${screenContext.allCategories.join('、')}`);
     }
 
+    const activeQ = screenContext.activeStudyQuestion;
+    const hideTargetTermFromSummary =
+      Boolean(activeQ && !activeQ.isAnswered && typeof activeQ.term === 'string' && activeQ.term.trim());
+    const maskedTargetLower = hideTargetTermFromSummary ? activeQ.term.trim().toLowerCase() : '';
+
     const wordsSummarySource =
       Array.isArray(topLevelWordsSummary) && topLevelWordsSummary.length > 0
         ? topLevelWordsSummary
@@ -687,6 +919,13 @@ function buildCleanContextualGrounding(
     if (wordsSummarySource.length > 0) {
       const formattedWords = wordsSummarySource
         .slice(0, 200)
+        .filter((w: any) => {
+          if (!maskedTargetLower) return true;
+          if (typeof w === 'string') {
+            return !w.trim().toLowerCase().startsWith(maskedTargetLower);
+          }
+          return String(w?.term || '').trim().toLowerCase() !== maskedTargetLower;
+        })
         .map((w: any) => {
           if (typeof w === 'string') return w;
           const posStr = w.pos ? `(${w.pos})` : '';
@@ -703,19 +942,46 @@ function buildCleanContextualGrounding(
       }
     }
 
-    // Active Quiz / Review Question Grounding
-    if (screenContext.activeStudyQuestion) {
-      const q = screenContext.activeStudyQuestion;
+    // Active Quiz / Review Question Grounding (anti-spoiler enforced across ALL modes when unanswered)
+    if (activeQ) {
+      const q = activeQ;
+      const isUnanswered = !q.isAnswered;
+      const isCloze = q.mode === 'cloze';
+      const modeLabel =
+        q.mode === 'speedQuiz'
+          ? '首頁「單字即時速測」小工具'
+          : isCloze
+          ? '例句挖空測驗'
+          : '選擇題複習';
+      let safeSentence = typeof q.sentence === 'string' ? q.sentence.trim() : '';
+      if (safeSentence && isUnanswered && q.term && q.term.trim()) {
+        // Always redact target word (and inflections) in unanswered cloze/quiz sentences
+        safeSentence = safeSentence.replace(buildClozeRegex(q.term.trim()), '______');
+      }
+      const targetLine = isUnanswered && isCloze
+        ? `- 目標單字：[尚未作答，已遮蔽答案單字] (${q.pos || 'n.'})`
+        : `- 目標單字：${q.term} (${q.pos || 'n.'})${
+            isUnanswered
+              ? '（使用者尚未作答，已遮蔽釋義，嚴禁直接揭露正確選項或答案！）'
+              : ` — ${q.def || ''}${q.defEn ? ` / ${q.defEn}` : ''}`
+          }`;
+      const optionsLine =
+        !isUnanswered || !isCloze
+          ? Array.isArray(q.options) && q.options.length > 0
+            ? `- 選項：[${q.options.join(', ')}]`
+            : ''
+          : '';
       parts.push(
         [
           `【使用者當前畫面上的測驗題目（若使用者詢問「這題」、「為什麼」、「這個字」，即指以下內容）】`,
-          `- 目標單字：${q.term} (${q.pos || 'n.'}) — ${q.def || ''}${q.defEn ? ` / ${q.defEn}` : ''}`,
-          q.sentence ? `- 題目原句："${q.sentence}"` : '',
-          Array.isArray(q.options) && q.options.length > 0 ? `- 選項：[${q.options.join(', ')}]` : '',
+          `- 題目來源：${modeLabel}`,
+          targetLine,
+          safeSentence ? `- 題目原句："${safeSentence}"` : '',
+          optionsLine,
           `- 作答狀態：${
             q.isAnswered
               ? `已作答（選擇 "${q.userAnswer || ''}"，${q.isCorrect ? '答對' : '答錯'}）`
-              : '尚未作答'
+              : '尚未作答（請僅提供語境線索、字根提示或辨析思路，嚴禁直接說出正確選項或答案！）'
           }`
         ]
           .filter(Boolean)
@@ -735,8 +1001,11 @@ function buildCleanContextualGrounding(
   if (currentArticle && currentArticle.title) {
     parts.push(
       [
-        `【使用者當前正在閱讀的文章（若使用者詢問文章大意、段落文法或挑出難字，請 100% 根據此文回答，嚴禁憑空捏造）】`,
+        `【使用者當前正在閱讀的文章（若使用者詢問文章大意、作者、出處、段落文法或挑出難字，請 100% 根據此文回答，嚴禁憑空捏造）】`,
         `- 標題：《${currentArticle.title}》 (CEFR ${currentArticle.level || 'B2'} / ${currentArticle.category || 'General'})`,
+        currentArticle.subtitle ? `- 副標題：${currentArticle.subtitle}` : '',
+        currentArticle.author ? `- 作者：${currentArticle.author}` : '',
+        currentArticle.source ? `- 出處／來源：${currentArticle.source}` : '',
         currentArticle.summary ? `- 摘要：${currentArticle.summary}` : '',
         `- 英文正文：\n${String(currentArticle.content || '').slice(0, 18000)}`
       ]
@@ -749,6 +1018,10 @@ function buildCleanContextualGrounding(
 }
 
 async function handleAIAssistantRequest(req: any, res: any) {
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
   try {
     const {
       mode = 'tutor',
@@ -896,11 +1169,20 @@ ${STRICT_LANGUAGE_RULE}`;
             ]
           }
         },
-        [{ role: 'user', parts: [{ text: prompt }] }]
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        undefined,
+        18000,
+        { signal: abortController.signal, totalDeadlineMs: 32000 }
       );
 
-      const xrayData = JSON.parse(response.text || '{}');
-      return res.json({ mode: 'word_xray', xray: xrayData });
+      const xrayParsed = parseAiJson<any>(response, ['term']);
+      if (!xrayParsed.ok) {
+        return res.status(502).json({
+          error: 'AI 單字剖析未能產生有效結果，請點擊重試。',
+          reason: xrayParsed.reason
+        });
+      }
+      return res.json({ mode: 'word_xray', xray: xrayParsed.data });
     }
 
     // ========================================================================
@@ -921,6 +1203,11 @@ ${STRICT_LANGUAGE_RULE}`;
 
       const prompt = `你是一位頂尖的英語寫作教練與母語編輯。請針對以下使用者的英文草稿（或中英夾雜草稿）進行深度批改、去中式英文 (De-Chinglish) 與分級母語潤飾。
 【目標語境】：${goalLabels[writingGoal] || goalLabels.general}
+【嚴格語意忠實原則】：
+1. 嚴禁憑空添加原稿沒有提及的事實、感官形容詞或細節（例如原稿未提脆、甜、酸等，絕不可擅自補上 crisp / sweet / juicy 等）。
+2. 嚴格保留原稿的指稱對象、單複數、人稱、時態與原意（例如 "this apple" 絕不可改成 "these apples"，除非原稿有明確文法錯誤才修正）。
+3. advancedC1Version 僅在不改變原意、不捏造新細節的前提下精煉用字與句型；若原句極簡，請保持精準簡潔而非強行堆砌。
+4. upgradedVocabulary 僅列出改寫句中實際出現的高價值詞彙（0 至 4 個），絕不可為了湊數而添加原意之外的詞彙。
 【使用者原稿】：
 """
 ${draft}
@@ -930,7 +1217,7 @@ ${STRICT_LANGUAGE_RULE}`;
       const response = await generateWithModelFallback(
         ai,
         {
-          temperature: 0.35,
+          temperature: 0.25,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -983,7 +1270,7 @@ ${STRICT_LANGUAGE_RULE}`;
               },
               upgradedVocabulary: {
                 type: Type.ARRAY,
-                description: '2 to 4 high-value words or phrases introduced in the polished versions ready to save',
+                description: '0 to 4 high-value words or phrases genuinely used in the polished versions (do NOT invent extra adjectives just to fill this list)',
                 items: {
                   type: Type.OBJECT,
                   properties: {
@@ -1009,11 +1296,21 @@ ${STRICT_LANGUAGE_RULE}`;
             ]
           }
         },
-        [{ role: 'user', parts: [{ text: prompt }] }]
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        undefined,
+        18000,
+        { signal: abortController.signal, totalDeadlineMs: 32000 }
       );
 
-      const clinicData = JSON.parse(response.text || '{}');
-      return res.json({ mode: 'writing_clinic', clinic: clinicData });
+      const clinicParsed = parseAiJson<any>(response, ['correctedVersion']);
+      if (!clinicParsed.ok) {
+        return res.status(502).json({
+          error: 'AI 寫作潤飾未能產生有效結果，請點擊重試。',
+          reason: clinicParsed.reason
+        });
+      }
+      const checkedClinic = validateWritingClinicResult(draft, clinicParsed.data);
+      return res.json({ mode: 'writing_clinic', clinic: checkedClinic });
     }
 
     // ========================================================================
@@ -1067,10 +1364,20 @@ ${STRICT_LANGUAGE_RULE}`;
             required: ['themeTitle', 'themeSummary', 'SuggestedCategory', 'words']
           }
         },
-        [{ role: 'user', parts: [{ text: prompt }] }]
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        undefined,
+        18000,
+        { signal: abortController.signal, totalDeadlineMs: 32000 }
       );
 
-      const workshopData = JSON.parse(response.text || '{}');
+      const workshopParsed = parseAiJson<any>(response, ['words']);
+      if (!workshopParsed.ok) {
+        return res.status(502).json({
+          error: 'AI 生詞工坊未能產生有效詞包，請點擊重試。',
+          reason: workshopParsed.reason
+        });
+      }
+      const workshopData = workshopParsed.data;
       return res.json({
         mode: 'vocab_workshop',
         workshop: workshopData,
@@ -1089,14 +1396,25 @@ ${STRICT_LANGUAGE_RULE}`;
         targetList.length > 0
           ? `請根據使用者單字庫中的以下目標單字，設計 4 道高品質、具語境深度的四選一實戰測驗題（包含情境克漏字與近義詞語感辨析）：
 目標單字清單：${JSON.stringify(targetList)}
+【嚴格出題規範】：
+1. 每題測試一個不同的目標單字（若清單不足 4 字，請用同程度 CEFR 詞彙補足其餘題目）。
+2. 每題的 4 個 options 必須與該題空格所需詞性、單複數及文法形式完全一致（絕不可將形容詞混入名詞選項）。
+3. 每題的 3 個干擾項必須是專為該題新設計的合理誘答詞，絕不可四題重複使用同一組 4 個單字！
+4. stemEn 必須以 ______ 挖空目標答案，不可在題幹洩漏答案。
+5. options 請勿加上 "A. " / "B. " 等前綴；explanationZh 保持精簡清楚（2-3 句繁體中文），直接說明語境與選項差異。
 ${STRICT_LANGUAGE_RULE}`
           : `請根據主題「${customTopic || 'CEFR B2 核心商務與學術字彙'}」，設計 4 道高品質、具語境深度的四選一英文單字實戰測驗題。
+【嚴格出題規範】：
+1. 每題測試一個不同的目標單字，4 個選項詞性與文法形式完全一致。
+2. 每題的 3 個干擾項必須是專為該題新設計的合理誘答詞，絕不可四題重複同一組選項。
+3. stemEn 必須以 ______ 挖空目標答案；options 請勿加 "A. " 前綴；explanationZh 保持 2-3 句精簡解析。
 ${STRICT_LANGUAGE_RULE}`;
 
       const response = await generateWithModelFallback(
         ai,
         {
           temperature: 0.45,
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1140,10 +1458,27 @@ ${STRICT_LANGUAGE_RULE}`;
             required: ['quizTitle', 'coachIntroZh', 'questions']
           }
         },
-        [{ role: 'user', parts: [{ text: prompt }] }]
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        undefined,
+        18000,
+        { signal: abortController.signal, totalDeadlineMs: 32000 }
       );
 
-      const quizData = JSON.parse(response.text || '{}');
+      const quizParsed = parseAiJson<any>(response, ['questions']);
+      if (!quizParsed.ok || !Array.isArray(quizParsed.data.questions)) {
+        return res.status(502).json({
+          error: 'AI 隨堂考官未能產生有效題目，請點擊重試。',
+          reason: quizParsed.ok ? 'EMPTY_AI_RESPONSE' : quizParsed.reason
+        });
+      }
+      const quizData = quizParsed.data;
+      quizData.questions = postProcessQuizCoachQuestions(quizData.questions);
+      if (quizData.questions.length === 0) {
+        return res.status(502).json({
+          error: 'AI 隨堂考官生成的題目未通過品質驗證（選項不足或題幹洩題），請點擊重試。',
+          reason: 'EMPTY_AI_RESPONSE'
+        });
+      }
       return res.json({ mode: 'quiz_coach', quiz: quizData });
     }
 
@@ -1165,6 +1500,10 @@ ${STRICT_LANGUAGE_RULE}`;
       }
 
       const prompt = `請將以下單字依照語意與應用領域，智慧歸納至最適當的分類中。
+【嚴格分類規則】：
+1. 每個單字只能出現在**唯一一個**分類群組中，絕不可重複出現在多個群組。
+2. terms 陣列中的每個字串必須**完全保留**輸入清單的 term 原字（含大小寫），不可改寫。
+3. 分類名稱請簡潔一致（繁體中文），套用後會直接建立同名分類。
 現有分類標籤：${existingCats.length > 0 ? existingCats.join('、') : '（尚無自訂分類，請建立清晰直觀的繁體中文分類，如：商務職場、學術科研、科技數位、日常溝通、社會人文）'}
 待分類單字清單：
 ${JSON.stringify(wordsToClassify.map((w: any) => ({ term: w.term, pos: w.pos, def: w.def })))}
@@ -1174,6 +1513,7 @@ ${STRICT_LANGUAGE_RULE}`;
         ai,
         {
           temperature: 0.2,
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1195,11 +1535,34 @@ ${STRICT_LANGUAGE_RULE}`;
             required: ['summaryZh', 'groups']
           }
         },
-        [{ role: 'user', parts: [{ text: prompt }] }]
+        [{ role: 'user', parts: [{ text: prompt }] }],
+        undefined,
+        18000,
+        { signal: abortController.signal, totalDeadlineMs: 30000 }
       );
 
-      const catData = JSON.parse(response.text || '{}');
-      return res.json({ mode: 'smart_categorize', categorization: catData });
+      const parsedCatRes = parseAiJson<any>(response, ['groups']);
+      if (!parsedCatRes.ok) {
+        return res.status(502).json({
+          error: 'AI 智慧分類未能產生有效結果，請點擊重試。',
+          reason: parsedCatRes.reason
+        });
+      }
+      const catData = parsedCatRes.data;
+      const cleanedGroups = sanitizeSmartCategorizeGroups(catData.groups, wordsToClassify);
+      if (cleanedGroups.length === 0) {
+        return res.status(502).json({
+          error: 'AI 智慧分類回傳空群組，請點擊重試。',
+          reason: 'EMPTY_AI_RESPONSE'
+        });
+      }
+      return res.json({
+        mode: 'smart_categorize',
+        categorization: {
+          summaryZh: catData.summaryZh || '已完成單字分類規劃。',
+          groups: cleanedGroups
+        }
+      });
     }
 
     // ========================================================================
@@ -1225,6 +1588,8 @@ ${STRICT_LANGUAGE_RULE}
    - 若使用者只是進行一般文法問答、字數統計詢問、句子翻譯或概念討論，\`recommendedWords\` 請保持空陣列 \`[]\`。
 4. **延伸追問建議 (\`followUpSuggestions\`)**：
    - 根據當下話題，提供 2 到 3 個使用者可能會想繼續追問的簡短問題（每個問題 8～18 字以內）。
+5. **查無此字或無意義字串處理**：
+   - 若使用者詢問的是不存在的英文單字、亂碼或自造字（例如 \`flibberdaxle\`），請**務必**在 \`reply\` 中明確告知這不是常見的標準英文單字（可能是拼寫錯誤或自造字），可提示拼寫相近的真實單字（若有的話），並將 \`recommendedWords\` 設為空陣列 \`[]\`。**絕不可**回傳空白 \`reply\`。
 ${groundingText ? `\n### 使用者當前畫面與學習情境參考：\n${groundingText}` : ''}`;
 
     const rawContents: any[] = [];
@@ -1295,27 +1660,40 @@ ${groundingText ? `\n### 使用者當前畫面與學習情境參考：\n${ground
           required: ['reply', 'recommendedWords', 'followUpSuggestions']
         }
       },
-      contents
+      contents,
+      undefined,
+      18000,
+      { signal: abortController.signal, totalDeadlineMs: 32000 }
     );
 
-    let parsed: any;
-    try {
-      parsed = JSON.parse(response.text || '{}');
-    } catch {
-      parsed = {
-        reply: response.text || '抱歉，系統暫時無法解析回應，請再試一次。',
-        recommendedWords: [],
-        followUpSuggestions: []
-      };
+    const rawResponseText = typeof response.text === 'string' ? response.text.trim() : '';
+    const parsed = parseJsonSafe<any>(rawResponseText);
+    let replyText = typeof parsed?.reply === 'string' ? parsed.reply.trim() : '';
+    const looksLikeRawJsonOrFence =
+      rawResponseText.includes('```') ||
+      /^\s*[\{\[]/.test(rawResponseText) ||
+      /"reply"\s*:/.test(rawResponseText);
+    if (!replyText && rawResponseText && !looksLikeRawJsonOrFence) {
+      replyText = rawResponseText;
     }
 
-    const words = Array.isArray(parsed.recommendedWords) ? parsed.recommendedWords : [];
+    const words = Array.isArray(parsed?.recommendedWords) ? parsed.recommendedWords : [];
+    if (!replyText && words.length > 0) {
+      replyText = '以下為您整理的相關重點單字：';
+    }
+    if (!replyText && words.length === 0) {
+      return res.status(502).json({
+        error: 'AI 家教未能產生有效回覆，請點擊重試或換個問法。',
+        reason: 'EMPTY_AI_RESPONSE'
+      });
+    }
+
     return res.json({
       mode: 'tutor',
-      reply: parsed.reply || '',
+      reply: replyText,
       words,
       recommendedWords: words,
-      followUpSuggestions: Array.isArray(parsed.followUpSuggestions) ? parsed.followUpSuggestions : []
+      followUpSuggestions: Array.isArray(parsed?.followUpSuggestions) ? parsed.followUpSuggestions : []
     });
   } catch (error: any) {
     console.error('Error in VocabMin AI Assistant:', error);
@@ -1334,6 +1712,7 @@ app.post('/api/ai/chat', handleAIAssistantRequest);
 
 // API: Dedicated External Article Import, Grammar Analysis & Bilingual Processing
 app.post('/api/ai/import-article', async (req, res) => {
+  const abortController = createRequestAbortController(res);
   const { url, topic, level, category } = req.body;
   const rawText = req.body.text || req.body.content || '';
   const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
@@ -1382,8 +1761,8 @@ Category: ${requestedCategory}
 CRITICAL REQUIREMENTS:
 1. "title": Catchy, authentic English title.
 2. "subtitle": Engaging English subtitle.
-3. "author": Journalist / Publication name (e.g. BBC Global, Reuters, Tech Review, or Scholar).
-4. "source": "${sourceName.startsWith('http') ? sourceName : 'External Web'}".
+3. "author": Only include an author/publication name if explicitly stated in the input; otherwise return "" (empty string — do NOT fabricate BBC, Reuters, etc.).
+4. "source": "${sourceName.startsWith('http') ? sourceName : '使用者提供文字'}".
 5. "level": "${requestedLevel}".
 6. "category": "${requestedCategory}".
 7. "content": The COMPLETE, FAITHFUL English article text preserving ALL original paragraphs separated by double newlines (\\n\\n). Do NOT truncate, summarize, or shorten the original — include every paragraph fully.
@@ -1391,17 +1770,17 @@ CRITICAL REQUIREMENTS:
 9. "summary": 1-2 sentence Traditional Chinese core summary.
 10. "grammarPoints": 4 to 6 in-depth grammatical breakdown items for core or complex sentences from the article:
     - sentence: Exact English sentence from the article
-    - structure: Syntactic structural diagram / formula in brackets (e.g., "[S + V + O] + [分詞構句修飾] + [that引導同位語從句]")
-    - explanation: Comprehensive Traditional Chinese (繁體中文) explanation of grammatical concepts, sentence role, tense nuances, and practical writing tips.
+    - structure: Syntactic structural diagram / formula in brackets (e.g., "[S + V + O] + [分詞構句修飾] + [that引導同位語子句]")
+    - explanation: Comprehensive Traditional Chinese (繁體中文) explanation of grammatical concepts, sentence role, tense nuances, and practical writing tips (use Taiwan terminology: 子句, 受詞, NOT 分句/從句/賓語).
     - grammarType: Grammar category tag (e.g. 分詞構句, 倒裝句, 虛擬語氣, 關係子句, 名詞子句, 介系詞倒裝).
-11. "keyVocabulary": 6 to 8 key academic or advanced vocabulary words extracted from the article with:
+11. "keyVocabulary": 6 to 8 key academic or advanced (CEFR B1+/B2+) vocabulary words extracted from the article — exclude basic A1/A2 everyday words (e.g. team, meeting, work, people, good):
     - term: English word
     - pos: Part of speech (n./v./adj./adv./phr.)
     - def: Traditional Chinese definition (繁體中文)
     - defEn: Clear English definition (英英釋義)
     - level: CEFR level (e.g. B2, C1)
     - ex: Example sentence or sentence from article
-12. "quiz": 2 multiple-choice reading comprehension questions with 4 options each, correctAnswerIndex (0-3), and Traditional Chinese explanation.`;
+12. "quiz": 2 multiple-choice reading comprehension questions with 4 plausible, passage-grounded options each (do NOT prefix options with "A. "), correctAnswerIndex (0=A, 1=B, 2=C, 3=D), and Traditional Chinese explanation (cite options ONLY as A/B/C/D or quote the answer text; NEVER write 0-based numbers like 選項 0/1/2/3).`;
 
     const config = {
       temperature: 0.35,
@@ -1465,14 +1844,26 @@ CRITICAL REQUIREMENTS:
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt, undefined, 28000);
-    const parsed = JSON.parse(response.text || '{}');
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 28000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 42000
+    });
+    const parsedRes = parseAiJson<any>(response, ['title', 'content']);
+    if (!parsedRes.ok) {
+      return res.status(502).json({
+        error: 'AI 文章匯入解析未能產生有效結果，請點擊重試。',
+        reason: parsedRes.reason
+      });
+    }
+    const parsed = parsedRes.data;
     const wordCount = (parsed.content || '').split(/\s+/).filter(Boolean).length;
     const readTimeMinutes = Math.max(1, Math.round(wordCount / 120));
 
+    const articleBody = parsed.content || sourceContent;
     const rawKeyVocab = Array.isArray(parsed.keyVocabulary) ? parsed.keyVocabulary : [];
+    const { items: filteredKeyVocab } = filterExtractedVocabularyWithMeta(rawKeyVocab, articleBody);
     const sanitizedKeyVocab = await Promise.all(
-      rawKeyVocab.map(async (kv: any) => {
+      filteredKeyVocab.map(async (kv: any) => {
         let def = (kv.def || '').trim();
         let defEn = (kv.defEn || '').trim();
         let pos = kv.pos || 'n.';
@@ -1495,21 +1886,34 @@ CRITICAL REQUIREMENTS:
           pos,
           def: isValidChineseDef(def, kv.term || '') ? def : '',
           defEn,
-          level: kv.level || 'B2',
+          level: kv.level || '未分級',
           ex: kv.ex || `Review how "${kv.term}" is used in context.`
         };
       })
     );
 
+    const isHttpSource = sourceName.startsWith('http');
+    const isTopicOnly = !isHttpSource && !sourceContent;
+    const safeAuthor = (() => {
+      if (isTopicOnly) return 'VocabMin AI 原創生成';
+      const candidate = String(parsed.author || '').trim();
+      if (!candidate) return isHttpSource ? '未知作者' : '使用者提供文字';
+      const normalized = candidate.toLowerCase();
+      const inOriginal = Boolean(sourceContent && normalized.length >= 2 && sourceContent.toLowerCase().includes(normalized));
+      const inUrl = isHttpSource && normalized.replace(/\s+/g, '').length >= 2 && sourceName.toLowerCase().includes(normalized.replace(/\s+/g, ''));
+      if (inOriginal || inUrl) return candidate;
+      return isHttpSource ? '未知作者' : '使用者提供文字';
+    })();
+
     const completeArticle = {
       id: `art-ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: parsed.title || articleTitle || 'Imported External Article',
       subtitle: parsed.subtitle || '',
-      author: parsed.author || 'External Publisher',
-      source: sourceName,
+      author: safeAuthor,
+      source: isHttpSource ? sourceName : isTopicOnly ? 'AI 虛擬練習文章（非真實出版出處）' : '使用者提供文字',
       level: (parsed.level as any) || requestedLevel,
       category: (parsed.category as any) || requestedCategory,
-      content: parsed.content || sourceContent,
+      content: articleBody,
       translationZh: parsed.translationZh || '',
       summary: parsed.summary || '',
       wordCount,
@@ -1518,7 +1922,7 @@ CRITICAL REQUIREMENTS:
       isCustom: true,
       grammarPoints: Array.isArray(parsed.grammarPoints) ? parsed.grammarPoints : [],
       keyVocabulary: sanitizedKeyVocab,
-      quiz: Array.isArray(parsed.quiz) ? parsed.quiz : []
+      quiz: sanitizeReadingQuizQuestions(parsed.quiz)
     };
 
     return res.json({ article: completeArticle });
@@ -1536,59 +1940,56 @@ CRITICAL REQUIREMENTS:
 
 // API: Direct Batch Enrich Library with English Definitions (defEn)
 app.post('/api/ai/enrich-library', async (req, res) => {
+  const abortController = createRequestAbortController(res);
   try {
     const { words } = req.body;
     const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
     if (!ai) {
+      throwIfAborted(abortController.signal);
       const enriched = await Promise.all(
         (words || []).map(async (w: any) => {
+          throwIfAborted(abortController.signal);
           const needsDef = !w.def?.trim();
           const needsDefEn = !w.defEn?.trim();
           const needsEx = !w.ex?.trim();
           if (needsDef || needsDefEn || needsEx) {
             try {
-              const details = await fetchBilingualWordDetails(w.term);
+              const details = await fetchBilingualWordDetails(w.term, undefined, abortController.signal);
               return {
                 ...w,
                 def: needsDef ? (details.def || w.def || '') : w.def,
                 defEn: needsDefEn ? (details.defEn || w.defEn || '') : w.defEn,
                 ex: needsEx ? (details.ex || w.ex || '') : w.ex
               };
-            } catch {
+            } catch (err: any) {
+              if (abortController.signal.aborted || err?.name === 'AbortError') throw err;
               return w;
             }
           }
           return w;
         })
       );
+      if (abortController.signal.aborted || res.writableEnded) return;
       return res.json({ words: enriched });
     }
-    const enriched = await enrichWordsWithEnglishDefinitions(ai, words || []);
+    const enriched = await enrichWordsWithEnglishDefinitions(ai, words || [], abortController.signal);
+    if (abortController.signal.aborted || res.writableEnded) return;
     return res.json({ words: enriched });
   } catch (err: any) {
+    if (abortController.signal.aborted || err?.name === 'AbortError') {
+      if (!res.writableEnded) res.status(499).end();
+      return;
+    }
     console.error('Enrich library error:', err);
     return res.status(500).json({ error: err?.message || 'Enrich library failed' });
   }
 });
 
-// Bounded cache helper to prevent unbounded memory growth
-function setCacheWithLimit<K, V>(map: Map<K, V>, key: K, val: V, maxEntries = 500): void {
-  if (map.has(key)) {
-    map.delete(key);
-  } else if (map.size >= maxEntries) {
-    const oldestKey = map.keys().next().value;
-    if (oldestKey !== undefined) {
-      map.delete(oldestKey);
-    }
-  }
-  map.set(key, val);
-}
+// In-memory TTL cache for word lookups to save AI quota
+const wordLookupCache = new Map<string, TtlCacheEntry<any>>();
 
-// In-memory cache for word lookups to save AI quota
-const wordLookupCache = new Map<string, any>();
-
-// In-memory cache for sentence grammar analyses to save AI quota
-const sentenceAnalysisCache = new Map<string, any>();
+// In-memory TTL cache for sentence grammar analyses to save AI quota
+const sentenceAnalysisCache = new Map<string, TtlCacheEntry<any>>();
 
 
 // API: Article Instant Word Lookup with Contextual Meaning & Concise Flashcard Examples
@@ -1604,22 +2005,25 @@ app.post('/api/ai/article-lookup', async (req, res) => {
   }
 
   const cleanSentence = (sentence || '').trim();
+  const keyFp = getKeyFingerprint(mwApiKey, (req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
   const cacheKey = cleanSentence
-    ? `${cleanWord.toLowerCase()}::${cleanSentence.toLowerCase().slice(0, 80)}`
-    : cleanWord.toLowerCase();
+    ? `${keyFp}::${cleanWord.toLowerCase()}::${cleanSentence.toLowerCase().slice(0, 80)}`
+    : `${keyFp}::${cleanWord.toLowerCase()}`;
 
-  if (!forceRefresh && wordLookupCache.has(cacheKey)) {
-    const cached = wordLookupCache.get(cacheKey);
-    const shouldUpgradeToMw = hasMwKey && cached?.source !== 'merriam-webster';
-    // Ensure cached entry is strictly valid (def is genuine Chinese, not English or 【word】 placeholder)
-    if (cached && !shouldUpgradeToMw && isValidChineseDef(cached.def, cleanWord) && cached.defEn) {
-      return res.json({
-        ...cached,
-        term: cleanWord,
-        fromCache: true
-      });
-    } else {
-      wordLookupCache.delete(cacheKey);
+  if (!forceRefresh) {
+    const cached = getCacheWithTtl<string, any>(wordLookupCache, cacheKey);
+    if (cached) {
+      const shouldUpgradeToMw = hasMwKey && cached?.source !== 'merriam-webster';
+      // Ensure cached entry is strictly valid (def is genuine Chinese, not English or 【word】 placeholder)
+      if (!shouldUpgradeToMw && isValidChineseDef(cached.def, cleanWord) && cached.defEn) {
+        return res.json({
+          ...cached,
+          term: cleanWord,
+          fromCache: true
+        });
+      } else {
+        wordLookupCache.delete(cacheKey);
+      }
     }
   }
 
@@ -1643,8 +2047,8 @@ app.post('/api/ai/article-lookup', async (req, res) => {
         }
         const editionLabel =
           mwParsed.dictionaryEdition === 'collegiate'
-            ? '韋氏大學辭典 (Collegiate)'
-            : "韋氏學習者辭典 (Learner's)";
+            ? '韋氏大學辭典 (Collegiate · 英英原文，中文為自動翻譯)'
+            : "韋氏學習者辭典 (Learner's · 英英原文，中文為自動翻譯)";
         const mwPayload = {
           term: cleanWord,
           status: isInflected ? 'inflected' : 'valid',
@@ -1664,7 +2068,7 @@ app.post('/api/ai/article-lookup', async (req, res) => {
             : editionLabel
         };
         if (isValidChineseDef(mwPayload.def, cleanWord)) {
-          setCacheWithLimit(wordLookupCache, cacheKey, mwPayload);
+          setCacheWithTtl(wordLookupCache, cacheKey, mwPayload, LONG_CACHE_TTL_MS);
         }
         return res.json({
           ...mwPayload,
@@ -1737,7 +2141,7 @@ app.post('/api/ai/article-lookup', async (req, res) => {
       };
 
       if (isValidChineseDef(cambridgePayload.def, cleanWord)) {
-        setCacheWithLimit(wordLookupCache, cacheKey, cambridgePayload);
+        setCacheWithTtl(wordLookupCache, cacheKey, cambridgePayload, LONG_CACHE_TTL_MS);
       }
       return res.json({
         ...cambridgePayload,
@@ -1763,7 +2167,7 @@ app.post('/api/ai/article-lookup', async (req, res) => {
         : '雙語辭典備援 (Google Dictionary)'
     };
     if (isValidChineseDef(fallbackWithSource.def, cleanWord)) {
-      setCacheWithLimit(wordLookupCache, cacheKey, fallbackWithSource);
+      setCacheWithTtl(wordLookupCache, cacheKey, fallbackWithSource, LONG_CACHE_TTL_MS);
     }
     return res.json({
       ...fallbackWithSource,
@@ -1804,8 +2208,13 @@ Provide accurate contextual details in JSON:
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt);
-    const parsed = JSON.parse(response.text || '{}');
+    const abortController = createRequestAbortController(res);
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 14000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 24000
+    });
+    const parsedRes = parseAiJson<any>(response);
+    const parsed = parsedRes.ok ? parsedRes.data : {};
     let defZh = (parsed.def || '').trim();
     let defEn = (parsed.defEn || '').trim();
 
@@ -1848,7 +2257,7 @@ Provide accurate contextual details in JSON:
         : 'Gemini AI 智能解析 (劍橋未收錄 · AI 生成)'
     };
     if (isValidChineseDef(resultToCache.def, cleanWord)) {
-      setCacheWithLimit(wordLookupCache, cacheKey, resultToCache);
+      setCacheWithTtl(wordLookupCache, cacheKey, resultToCache, LONG_CACHE_TTL_MS);
     }
 
     return res.json({
@@ -1868,7 +2277,7 @@ Provide accurate contextual details in JSON:
         : '雙語辭典備援 (Google Dictionary)'
     };
     if (isValidChineseDef(fallbackWithSource.def, cleanWord)) {
-      setCacheWithLimit(wordLookupCache, cacheKey, fallbackWithSource);
+      setCacheWithTtl(wordLookupCache, cacheKey, fallbackWithSource, LONG_CACHE_TTL_MS);
     }
     return res.json({
       ...fallbackWithSource,
@@ -1876,18 +2285,6 @@ Provide accurate contextual details in JSON:
     });
   }
 });
-
-// Clean markdown artifacts from Cambridge dictionary scraped text
-function cleanCambridgeMd(str: string): string {
-  if (!str) return '';
-  return str
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // [text](url) -> text
-    .replace(/\([^)]*https?:\/\/[^)]*\)/g, '') // remove raw markdown link URLs
-    .replace(/\[\[[^\]]+\]\]/g, '') // [[ U ]], [[ C ]]
-    .replace(/\[[^\]]+\]/g, '') // remaining brackets
-    .replace(/[*_#]/g, '')
-    .trim();
-}
 
 // Irregular inflections dictionary for high-precision lemmatization & inflection detection
 const IRREGULAR_INFLECTIONS: Record<string, { base: string; type: string }> = {
@@ -2009,246 +2406,10 @@ export interface CambridgeParsedResult {
   blockedByBotProtection?: boolean;
 }
 
-// Robust parser for Cambridge Dictionary Traditional Chinese markdown (supports both EN & ZH-TW page layouts)
-function parseCambridgeMarkdown(word: string, markdown: string): CambridgeParsedResult {
-  const cleanWord = word.trim().toLowerCase();
-  const meanings: any[] = [];
-
-  // Extract Cambridge entry header word (e.g. # Translation of **epiphany** or # **epiphany** 在英語-漢語（繁體）詞典中的翻譯)
-  const enTitleMatch = markdown.match(/# Translation of (?:\*\*)?([^*#\n\r]+?)(?:\*\*)?(?:\s+[–\-]|in|\n|\r|$)/i);
-  const zhTitleMatch = markdown.match(/# (?:\*\*)?([^*#\n\r]+?)(?:\*\*)?\s+在英語-(?:中文|漢語)/i);
-  const zhAltTitleMatch = markdown.match(/# (?:\*\*)?([^*#\n\r]+?)(?:\*\*)?\s+在英(?:漢|語)/i);
-
-  // 🚨 CRITICAL: If there is no authentic entry title header, Cambridge did NOT index this word (likely 404 or spelling suggestion page)!
-  if (!enTitleMatch && !zhTitleMatch && !zhAltTitleMatch) {
-    return { meanings: [], isInflected: false };
-  }
-
-  const rawHeader = (enTitleMatch?.[1] || zhTitleMatch?.[1] || zhAltTitleMatch?.[1] || '').trim().toLowerCase();
-  if (!rawHeader || rawHeader.includes('拼寫建議') || rawHeader.includes('suggestion') || rawHeader.includes('找不到')) {
-    return { meanings: [], isInflected: false };
-  }
-
-  const headerWord = rawHeader;
-
-  // Check for Cambridge inflection subtitle
-  // e.g. "past simple and past participle of study", "plural of epiphany", "comparative of happy"
-  const inflMatch = markdown.match(
-    /(past simple|past participle|present participle|plural|comparative|superlative)(?:\s+and\s+past\s+participle)?\s+of\s+\[?\*?\*?([a-zA-Z]+)/i
-  );
-  let inflectionType: string | undefined;
-  let baseForm: string | undefined;
-
-  if (inflMatch) {
-    const rawInflType = inflMatch[1].toLowerCase();
-    baseForm = inflMatch[2].toLowerCase();
-    if (rawInflType.includes('past')) inflectionType = '動詞過去式 / 過去分詞';
-    else if (rawInflType.includes('present')) inflectionType = '動詞現在分詞 / 動名詞';
-    else if (rawInflType.includes('plural')) inflectionType = '名詞複數 (Plural)';
-    else if (rawInflType.includes('comparative')) inflectionType = '形容詞/副詞比較級 (Comparative)';
-    else if (rawInflType.includes('superlative')) inflectionType = '形容詞/副詞最高級 (Superlative)';
-    else inflectionType = '單字變形';
-  } else if (headerWord && headerWord !== cleanWord) {
-    // Cambridge redirected inflection query to the base lemma (e.g. epiphanies -> epiphany)
-    baseForm = headerWord;
-    const ruleMatch = detectRuleInflection(cleanWord);
-    inflectionType = ruleMatch?.type || '單字變形';
-  } else {
-    // Check local inflection rule table
-    const ruleMatch = detectRuleInflection(cleanWord);
-    if (ruleMatch) {
-      baseForm = ruleMatch.base;
-      inflectionType = ruleMatch.type;
-    }
-  }
-
-  // Determine entry body start position
-  const enStart = enTitleMatch ? markdown.indexOf(enTitleMatch[0]) : -1;
-  const zhStart = zhTitleMatch ? markdown.indexOf(zhTitleMatch[0]) : -1;
-  const zhAltStart = zhAltTitleMatch ? markdown.indexOf(zhAltTitleMatch[0]) : -1;
-
-  const validStarts = [enStart, zhStart, zhAltStart].filter((idx) => idx >= 0);
-  if (validStarts.length === 0) {
-    // 🚨 ABSOLUTELY NEVER parse from position 0 (avoids capturing website navigation menus / template headers)
-    return { meanings: [], isInflected: false };
-  }
-
-  const contentStart = Math.min(...validStarts);
-  let content = markdown.slice(contentStart);
-
-  // End marker: copyright footer or examples / browse header in either English or Chinese
-  const endMarkers = [
-    '© Cambridge University Press',
-    '(Translation of',
-    '(從劍橋',
-    '## Examples of',
-    '## Browse',
-    '## 瀏覽'
-  ];
-  let minEnd = -1;
-  for (const marker of endMarkers) {
-    const idx = content.indexOf(marker);
-    if (idx > 100 && (minEnd === -1 || idx < minEnd)) {
-      minEnd = idx;
-    }
-  }
-  if (minEnd > 100) {
-    content = content.slice(0, minEnd);
-  }
-
-  const lines = content.split('\n').map((l) => l.trim()).filter(Boolean);
-
-  let currentPos = 'n.';
-
-  const detectPos = (str: string): string | null => {
-    const lower = str.toLowerCase();
-    if (lower.includes('phrasal verb') || lower.includes('idiom') || lower.includes('preposition')) return 'phr.';
-    if (lower.startsWith('adverb') || lower.includes('adverb')) return 'adv.';
-    if (lower.startsWith('adjective') || lower.includes('adjective')) return 'adj.';
-    if (lower.startsWith('pronoun') || lower.includes('pronoun')) return 'other';
-    if (lower.startsWith('verb') || lower.includes('verb')) return 'v.';
-    if (lower.startsWith('noun') || lower.includes('noun')) return 'n.';
-    return null;
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-
-    // Detect POS header
-    if (rawLine.startsWith('###') || rawLine.length < 35) {
-      const p = detectPos(rawLine);
-      if (p) currentPos = p;
-    }
-
-    const cleanedLine = cleanCambridgeMd(rawLine);
-    const hasChinese = /[\u4e00-\u9fa5]/.test(rawLine);
-
-    // Filter out CEFR lines, codes, phonetics, audio, navigation, template markers, and dictionary lists
-    const isGarbageLine =
-      /^(A1|A2|B1|B2|C1|C2)\b/i.test(cleanedLine) ||
-      rawLine.includes('{{') ||
-      rawLine.includes('}}') ||
-      rawLine.includes('Beta') ||
-      rawLine.includes('/help/codes.html') ||
-      rawLine.includes('codes.html') ||
-      rawLine.includes('Audio') ||
-      rawLine.includes('Share on') ||
-      rawLine.includes('在臉書上分享') ||
-      rawLine.includes('Add to word list') ||
-      rawLine.includes('加入詞彙表') ||
-      rawLine.includes('More examples') ||
-      rawLine.includes('Fewer examples') ||
-      rawLine.includes('Synonyms') ||
-      rawLine.includes('Grammar') ||
-      rawLine.includes('英語文法') ||
-      /英語.*西班牙語/i.test(rawLine) ||
-      /西班牙語.*英語/i.test(rawLine) ||
-      rawLine.includes('詞典中的翻譯') ||
-      rawLine.includes('Cambridge English-Chinese') ||
-      rawLine.includes('劍橋英語-中文') ||
-      rawLine.includes('拼寫建議');
-
-    if (isGarbageLine) continue;
-
-    // Identify candidate English definition line
-    const isEnDef =
-      !hasChinese &&
-      !rawLine.startsWith('#') &&
-      !rawLine.startsWith('*') &&
-      !rawLine.startsWith('!') &&
-      cleanedLine.length >= 10 &&
-      cleanedLine.length <= 400 &&
-      !cleanedLine.startsWith('http') &&
-      cleanedLine.split(/\s+/).length >= 2 &&
-      /[a-zA-Z]{2,}/.test(cleanedLine);
-
-    if (isEnDef && i + 1 < lines.length) {
-      // Look up to 2 lines ahead for Chinese definition in case of blank/tag line
-      let nextLine = '';
-      let nextLineIdx = -1;
-      for (let look = 1; look <= 2 && i + look < lines.length; look++) {
-        const candidate = lines[i + look];
-        const trimmedCandidate = candidate.trim();
-        const candClean = cleanCambridgeMd(candidate);
-        if (
-          /[\u4e00-\u9fa5]/.test(candidate) &&
-          !/^[a-zA-Z]/.test(trimmedCandidate) && // Definitions start with Chinese or brackets, never English
-          !candidate.includes('{{') &&
-          !candidate.includes('}}') &&
-          !candidate.includes('Cambridge') &&
-          !candidate.includes('詞典') &&
-          !candidate.includes('分享') &&
-          !candidate.includes('加入詞彙表') &&
-          !candidate.includes('例句') &&
-          !candidate.includes('英語文法') &&
-          !candidate.includes('西班牙語') &&
-          !candidate.includes('拼寫建議') &&
-          candClean.length >= 1 &&
-          candClean.length <= 100
-        ) {
-          nextLine = candidate;
-          nextLineIdx = i + look;
-          break;
-        }
-      }
-
-      if (nextLine) {
-        const defEn = cleanedLine;
-        const defZh = cleanCambridgeMd(nextLine);
-
-        // Find example sentence in subsequent lines
-        let ex = '';
-        for (let j = nextLineIdx + 1; j < Math.min(nextLineIdx + 8, lines.length); j++) {
-          const lRaw = lines[j];
-          if (lRaw.startsWith('###') || lRaw.startsWith('#')) break;
-          if (lRaw.includes('{{') || lRaw.includes('}}')) continue;
-          const lClean = cleanCambridgeMd(lRaw);
-          if (
-            (lRaw.startsWith('*') || lClean.toLowerCase().includes(cleanWord)) &&
-            lClean.length >= 15 &&
-            !lClean.includes('Add to word list') &&
-            !lClean.includes('See more') &&
-            !lClean.includes('Synonyms')
-          ) {
-            const matchZh = lClean.search(/[\u4e00-\u9fa5]/);
-            if (matchZh > 10) {
-              ex = lClean.slice(0, matchZh).trim();
-            } else {
-              ex = lClean;
-            }
-            break;
-          }
-        }
-
-        if (
-          defZh &&
-          defZh.length >= 1 &&
-          !defZh.includes('{{') &&
-          !defZh.includes('英語文法') &&
-          !meanings.some((m) => m.def === defZh)
-        ) {
-          meanings.push({
-            pos: currentPos,
-            def: defZh,
-            defEn: defEn,
-            ex: ex || `Authentic usage example of "${word}".`
-          });
-        }
-      }
-    }
-  }
-
-  return {
-    meanings: meanings.slice(0, 8),
-    headerWord,
-    isInflected: !!(baseForm && baseForm !== cleanWord),
-    baseForm: baseForm && baseForm !== cleanWord ? baseForm : undefined,
-    inflectionType
-  };
-}
-
-// Memory cache for Cambridge Dictionary lookups
+// Memory cache for Cambridge Dictionary lookups + 403 Cloudflare cooldown
 const cambridgeMeaningsCache = new Map<string, CambridgeParsedResult>();
+let cambridgeBlockedUntil = 0;
+const CAMBRIDGE_BLOCK_COOLDOWN_MS = 10 * 60 * 1000;
 
 function decodeHtmlEntities(str: string): string {
   if (!str) return '';
@@ -2522,9 +2683,11 @@ async function fetchMerriamWebsterMeanings(
 
   if (attempts.length === 0) return null;
 
-  const cacheKey = `${cleanWord}::${customKey ? 'custom' : 'env'}`;
-  if (mwMeaningsCache.has(cacheKey)) {
-    return mwMeaningsCache.get(cacheKey)!;
+  const mwFp = getKeyFingerprint(customKey);
+  const cacheKey = `${cleanWord}::${mwFp}`;
+  const cachedMw = getCacheWithTtl<string, MerriamWebsterParsedResult>(mwMeaningsCache, cacheKey);
+  if (cachedMw) {
+    return cachedMw;
   }
 
   let apiData: any = null;
@@ -2538,6 +2701,7 @@ async function fetchMerriamWebsterMeanings(
       const rawText = await res.text();
       if (!res.ok || !rawText.trim().startsWith('[')) {
         // Non-array response indicates invalid key or wrong reference product; try the next product endpoint
+        console.warn(`[MW Lookup] Non-array/error response from ${refType} for "${cleanWord}" (status=${res.status}). Check API key validity or edition.`);
         continue;
       }
       const parsed = JSON.parse(rawText);
@@ -2578,7 +2742,7 @@ async function fetchMerriamWebsterMeanings(
         meanings: [],
         isInflected: false
       };
-      setCacheWithLimit(mwMeaningsCache, cacheKey, typoResult);
+      setCacheWithTtl(mwMeaningsCache, cacheKey, typoResult, SHORT_CACHE_TTL_MS);
       return typoResult;
     }
     return null;
@@ -2600,9 +2764,13 @@ async function fetchMerriamWebsterMeanings(
       headerWord = entryWord;
     }
     if (!phonetic && Array.isArray(entry.hwi?.prs) && entry.hwi.prs.length > 0) {
-      const rawPron = String(entry.hwi.prs[0]?.ipa || entry.hwi.prs[0]?.mw || '').trim();
-      if (rawPron) {
-        phonetic = rawPron.startsWith('/') ? rawPron : `/${rawPron}/`;
+      const rawIpa = String(entry.hwi.prs[0]?.ipa || '').trim();
+      const rawMwPron = String(entry.hwi.prs[0]?.mw || '').trim();
+      if (rawIpa) {
+        phonetic = rawIpa.startsWith('/') ? rawIpa : `/${rawIpa}/`;
+      } else if (rawMwPron) {
+        // Do NOT wrap MW pronunciation notation in IPA slashes (#12)
+        phonetic = `[MW: ${rawMwPron}]`;
       }
     }
 
@@ -2650,7 +2818,7 @@ async function fetchMerriamWebsterMeanings(
           phonetic: phonetic || refResult.phonetic,
           dictionaryEdition: refResult.dictionaryEdition || matchedEdition
         };
-        setCacheWithLimit(mwMeaningsCache, cacheKey, linkedResult);
+        setCacheWithTtl(mwMeaningsCache, cacheKey, linkedResult, LONG_CACHE_TTL_MS);
         return linkedResult;
       }
     }
@@ -2675,13 +2843,13 @@ async function fetchMerriamWebsterMeanings(
         translateEnSegmentToZhTw(sense.defEn),
         sense.ex ? translateEnSegmentToZhTw(sense.ex) : Promise.resolve('')
       ]);
-      const def = isValidChineseDef(defZhRaw, cleanWord) ? defZhRaw : '';
+      const def = isValidChineseDef(defZhRaw, cleanWord) ? sanitizeChineseDef(defZhRaw) : '';
       return {
         pos: sense.pos,
         def,
         defEn: sense.defEn,
         ex: sense.ex || '',
-        exZh: exZhRaw || ''
+        exZh: sanitizeChineseDef(exZhRaw || '')
       };
     })
   );
@@ -2689,13 +2857,16 @@ async function fetchMerriamWebsterMeanings(
   // Filter to entries with valid Traditional Chinese definitions; if Google Translate failed on all, enrich fallback definition once
   let validMeanings = meanings.filter((m) => m.def && isValidChineseDef(m.def, cleanWord));
   if (validMeanings.length === 0) {
-    const headZh = await translateEnSegmentToZhTw(baseForm || cleanWord);
+    const headZh = sanitizeChineseDef(await translateEnSegmentToZhTw(baseForm || cleanWord));
     if (isValidChineseDef(headZh, cleanWord)) {
       validMeanings = meanings.map((m) => ({ ...m, def: headZh }));
     }
   }
 
-  if (validMeanings.length === 0) return null;
+  if (validMeanings.length === 0) {
+    console.warn(`[MW Lookup] Got ${meanings.length} MW senses for "${cleanWord}" (${matchedEdition}) but Traditional Chinese translation failed; falling back.`);
+    return null;
+  }
 
   const isInflected = !!(baseForm && baseForm !== cleanWord);
   const result: MerriamWebsterParsedResult = {
@@ -2708,7 +2879,7 @@ async function fetchMerriamWebsterMeanings(
     phonetic: phonetic || undefined,
     dictionaryEdition: matchedEdition
   };
-  setCacheWithLimit(mwMeaningsCache, cacheKey, result);
+  setCacheWithTtl(mwMeaningsCache, cacheKey, result, LONG_CACHE_TTL_MS);
   return result;
 }
 
@@ -2717,15 +2888,19 @@ async function fetchCambridgeMeanings(word: string): Promise<CambridgeParsedResu
   const cleanWord = word.trim().toLowerCase();
   if (!cleanWord || !/^[a-zA-Z\s'-]+$/.test(cleanWord)) return null;
 
-  if (cambridgeMeaningsCache.has(cleanWord)) {
-    const cached = cambridgeMeaningsCache.get(cleanWord)!;
-    const isCorrupt = cached.meanings?.some(
+  const cachedCambridge = getCacheWithTtl<string, CambridgeParsedResult>(cambridgeMeaningsCache, cleanWord);
+  if (cachedCambridge) {
+    const isCorrupt = cachedCambridge.meanings?.some(
       (m: any) => m.def?.includes('英語文法') || m.def?.includes('{{') || m.defEn?.includes('{{')
     );
-    if (!isCorrupt && cached.meanings?.length > 0) {
-      return cached;
+    if (!isCorrupt && cachedCambridge.meanings?.length > 0) {
+      return cachedCambridge;
     }
     cambridgeMeaningsCache.delete(cleanWord);
+  }
+
+  if (Date.now() < cambridgeBlockedUntil) {
+    return { meanings: [], isInflected: false, blockedByBotProtection: true };
   }
 
   const primaryUrl = `https://dictionary.cambridge.org/dictionary/english-chinese-traditional/${encodeURIComponent(cleanWord)}`;
@@ -2741,7 +2916,8 @@ async function fetchCambridgeMeanings(word: string): Promise<CambridgeParsedResu
     });
 
     if (res.status === 403 || res.status === 429 || res.status === 503) {
-      console.warn(`Cambridge Dictionary blocked automated server request (${res.status}) for "${cleanWord}"`);
+      cambridgeBlockedUntil = Date.now() + CAMBRIDGE_BLOCK_COOLDOWN_MS;
+      console.warn(`Cambridge Dictionary blocked automated server request (${res.status}) for "${cleanWord}" — cooling down 10 min`);
       return { meanings: [], isInflected: false, blockedByBotProtection: true };
     }
 
@@ -2777,7 +2953,7 @@ async function fetchCambridgeMeanings(word: string): Promise<CambridgeParsedResu
 
       const directParsed = parseCambridgeHtmlDirect(cleanWord, html);
       if (directParsed && directParsed.meanings.length > 0) {
-        setCacheWithLimit(cambridgeMeaningsCache, cleanWord, directParsed);
+        setCacheWithTtl(cambridgeMeaningsCache, cleanWord, directParsed, LONG_CACHE_TTL_MS);
         return directParsed;
       }
     }
@@ -2799,8 +2975,17 @@ export interface WordAllMeaningsPayload {
   source: 'merriam-webster' | 'cambridge' | 'ai' | 'dictionary' | 'validator' | 'fallback';
   sourceLabel: string;
   cambridgeBlocked?: boolean;
+  mwConfigured?: boolean;
   message?: string;
 }
+
+// Lightweight status endpoint so frontend can truthfully label whether Merriam-Webster is available
+app.get('/api/dictionary/status', (req, res) => {
+  const mwApiKey = ((req.headers['x-mw-api-key'] as string) || '').trim();
+  return res.json({
+    merriamWebster: hasMerriamWebsterConfig(mwApiKey)
+  });
+});
 
 // Cache for all meanings of words (polysemy / 一詞多義 & validation status)
 const wordAllMeaningsCache = new Map<string, WordAllMeaningsPayload>();
@@ -2819,25 +3004,44 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
     return res.status(400).json({ error: 'Word is required' });
   }
 
-  const cacheKey = cleanWord.toLowerCase();
-  if (!forceAI && !forceRefresh && wordAllMeaningsCache.has(cacheKey)) {
-    const cached = wordAllMeaningsCache.get(cacheKey)!;
-    const shouldUpgradeToMw = hasMwKey && cached.source !== 'merriam-webster';
-    const isCorrupted = cached.meanings?.some(
-      (m: any) =>
-        m.def?.includes('英語文法') ||
-        m.def?.includes('{{') ||
-        m.defEn?.includes('{{') ||
-        m.def?.includes('西班牙語')
-    );
-    if (!isCorrupted && !shouldUpgradeToMw) {
-      return res.json({
-        ...cached,
-        term: cleanWord,
-        fromCache: true
-      });
-    } else {
-      wordAllMeaningsCache.delete(cacheKey);
+  if (cleanWord.length > 100) {
+    const truncated = cleanWord.slice(0, 40) + '…';
+    return res.json({
+      term: truncated,
+      status: 'invalid',
+      suggestions: [],
+      meanings: [],
+      source: 'validator',
+      sourceLabel: '輸入過長',
+      mwConfigured: hasMwKey,
+      fromCache: false,
+      message: `輸入長度超過上限（${truncated}），請輸入正確的英文單字或片語。`
+    });
+  }
+
+  const keyFp = getKeyFingerprint(mwApiKey, (req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
+  const cacheKey = `${keyFp}::${cleanWord.toLowerCase()}`;
+  if (!forceAI && !forceRefresh) {
+    const cached = getCacheWithTtl<string, WordAllMeaningsPayload>(wordAllMeaningsCache, cacheKey);
+    if (cached) {
+      const shouldUpgradeToMw = hasMwKey && cached.source !== 'merriam-webster';
+      const isCorrupted = cached.meanings?.some(
+        (m: any) =>
+          m.def?.includes('英語文法') ||
+          m.def?.includes('{{') ||
+          m.defEn?.includes('{{') ||
+          m.def?.includes('西班牙語')
+      );
+      if (!isCorrupted && !shouldUpgradeToMw) {
+        return res.json({
+          ...cached,
+          term: cleanWord,
+          mwConfigured: hasMwKey,
+          fromCache: true
+        });
+      } else {
+        wordAllMeaningsCache.delete(cacheKey);
+      }
     }
   }
 
@@ -2854,9 +3058,10 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
             meanings: [],
             source: 'merriam-webster',
             cambridgeBlocked: false,
+            mwConfigured: true,
             sourceLabel: '韋氏辭典拼寫建議 (Merriam-Webster)'
           };
-          setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+          setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, SHORT_CACHE_TTL_MS);
           return res.json({ ...payload, fromCache: false });
         }
 
@@ -2864,8 +3069,8 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
           const isInflected = mwParsed.isInflected && !!mwParsed.baseForm;
           const editionLabel =
             mwParsed.dictionaryEdition === 'collegiate'
-              ? '韋氏大學辭典 (Collegiate)'
-              : "韋氏學習者辭典 (Learner's)";
+              ? '韋氏大學辭典 (Collegiate · 英英原文，中文為自動翻譯)'
+              : "韋氏學習者辭典 (Learner's · 英英原文，中文為自動翻譯)";
           const payload: WordAllMeaningsPayload = {
             term: cleanWord,
             status: isInflected ? 'inflected' : 'valid',
@@ -2876,11 +3081,12 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
             meanings: mwParsed.meanings,
             source: 'merriam-webster',
             cambridgeBlocked: false,
+            mwConfigured: true,
             sourceLabel: isInflected
               ? `${editionLabel} (偵測為「${mwParsed.baseForm}」之變形)`
               : editionLabel
           };
-          setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+          setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, LONG_CACHE_TTL_MS);
           return res.json({ ...payload, fromCache: false });
         }
       }
@@ -2924,7 +3130,8 @@ CRITICAL INTEGRITY & ANTI-HALLUCINATION RULES:
   * "meanings": Provide accurate Traditional Chinese and English definitions for this base word or inflected usage.
   * "suggestions": MUST BE an empty array [].
 - If status is "valid":
-  * "meanings": Extract 1-5 authentic, distinct definitions with Traditional Chinese "def", English "defEn", part of speech "pos", and natural example "ex".
+  * "phonetic": Provide the standard IPA phonetic transcription (e.g. "/ˈæp.əl/").
+  * "meanings": Extract 1-5 authentic, distinct definitions with concise, natural Taiwan Traditional Chinese headword "def" (e.g. "蘋果", avoid verbose awkward phrasing or repeated characters like "的的"), English "defEn", normalized part of speech "pos" ("n." | "v." | "adj." | "adv." | "phr." | "other"), and natural example "ex".
   * 🚨 FIDELITY TO STANDARD DICTIONARY: Follow authentic learner dictionary headwords. Do NOT artificially invent or split extra meanings if a word has only 1 primary definition.
   * "suggestions": MUST BE an empty array [].
 
@@ -2932,11 +3139,16 @@ Return a JSON object conforming to the schema.`;
 
       const config = {
         temperature: 0.1, // low temperature for maximum precision
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
             term: { type: Type.STRING },
+            phonetic: {
+              type: Type.STRING,
+              description: 'Standard IPA phonetic transcription, e.g. /ˈæp.əl/'
+            },
             status: {
               type: Type.STRING,
               enum: ['valid', 'inflected', 'typo', 'invalid'],
@@ -2960,8 +3172,14 @@ Return a JSON object conforming to the schema.`;
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  pos: { type: Type.STRING },
-                  def: { type: Type.STRING },
+                  pos: {
+                    type: Type.STRING,
+                    description: 'Normalized POS: "n." | "v." | "adj." | "adv." | "phr." | "other"'
+                  },
+                  def: {
+                    type: Type.STRING,
+                    description: 'Concise Taiwan Traditional Chinese dictionary definition'
+                  },
                   defEn: { type: Type.STRING },
                   ex: { type: Type.STRING }
                 },
@@ -2973,9 +3191,45 @@ Return a JSON object conforming to the schema.`;
         }
       };
 
-      const response = await generateWithModelFallback(ai, config, prompt);
-      const parsed = JSON.parse(response.text || '{}');
-      const status = parsed.status || 'valid';
+      const lookupAbort = new AbortController();
+      res.on('close', () => {
+        if (!res.writableEnded) lookupAbort.abort();
+      });
+
+      const [response, dictPhonetic] = await Promise.all([
+        generateWithModelFallback(
+          ai,
+          config,
+          prompt,
+          undefined,
+          10000,
+          { signal: lookupAbort.signal, totalDeadlineMs: 22000 }
+        ),
+        fetchFreeDictionaryPhonetic(cleanWord)
+      ]);
+      const parsedAiRes = parseAiJson<any>(response);
+      if (!parsedAiRes.ok) {
+        if (forceAI) {
+          return res.status(502).json({
+            error: 'AI 查詞解析未能產生有效結果，請點擊重試。',
+            reason: parsedAiRes.reason
+          });
+        }
+        throw new Error(`AI word-all-meanings parse failed: ${parsedAiRes.reason}`);
+      }
+      const parsed = parsedAiRes.data;
+      const statusDecision = resolveWordAllMeaningsStatus(parsed?.status, Boolean(forceAI));
+      if (statusDecision.action === 'reject_502') {
+        return res.status(502).json({
+          error: 'AI 查詞回傳未知狀態，請點擊重試。',
+          reason: statusDecision.reason
+        });
+      }
+      if (statusDecision.action === 'fallback') {
+        throw new Error(`AI word-all-meanings invalid status: "${statusDecision.rawStatus}"`);
+      }
+      const status = statusDecision.status;
+      const resolvedPhonetic = String(dictPhonetic || parsed.phonetic || '').trim() || undefined;
 
       if (status === 'invalid') {
         const payload: WordAllMeaningsPayload = {
@@ -2984,10 +3238,11 @@ Return a JSON object conforming to the schema.`;
           suggestions: [],
           meanings: [],
           source: 'ai',
+          mwConfigured: hasMwKey,
           sourceLabel: '查無此單字',
-          message: `查無「${cleanWord}」之英文單字，可能包含拼寫錯誤或無意義字母組合。`
+          message: `查無「${cleanWord.length > 40 ? cleanWord.slice(0, 40) + '…' : cleanWord}」之英文單字，可能包含拼寫錯誤或無意義字母組合。`
         };
-        if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        if (!forceAI) setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, SHORT_CACHE_TTL_MS);
         return res.json({ ...payload, fromCache: false });
       }
 
@@ -3001,60 +3256,83 @@ Return a JSON object conforming to the schema.`;
           suggestions,
           meanings: [],
           source: 'ai',
+          mwConfigured: hasMwKey,
           sourceLabel: '拼寫建議 (Did you mean)'
         };
-        if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        if (!forceAI) setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, SHORT_CACHE_TTL_MS);
         return res.json({ ...payload, fromCache: false });
       }
 
+      const normalizeAiMeanings = (list: any[]) =>
+        list
+          .filter((m: any) => m?.def && String(m.def).trim().toLowerCase() !== cleanWord.toLowerCase())
+          .map((m: any) => ({
+            ...m,
+            pos: normalizePosTagServer(m.pos),
+            def: sanitizeChineseDef(m.def),
+            defEn: typeof m.defEn === 'string' ? m.defEn.trim() : m.defEn,
+            ex: typeof m.ex === 'string' ? m.ex.trim() : m.ex
+          }));
+
       if (status === 'inflected') {
-        const validMeanings = Array.isArray(parsed.meanings)
-          ? parsed.meanings.filter(
-              (m: any) => m.def && m.def.toLowerCase() !== cleanWord.toLowerCase()
-            )
-          : [];
+        const validMeanings = Array.isArray(parsed.meanings) ? normalizeAiMeanings(parsed.meanings) : [];
         const resolvedBase = (parsed.baseForm || cleanWord).toLowerCase().trim();
         const payload: WordAllMeaningsPayload = {
           term: cleanWord,
           status: 'inflected',
           baseForm: resolvedBase,
           inflectionType: parsed.inflectionType || '單字變形',
+          phonetic: resolvedPhonetic,
           suggestions: [],
           meanings: validMeanings,
           source: 'ai',
           cambridgeBlocked: false,
+          mwConfigured: hasMwKey,
           sourceLabel: forceAI
             ? `Gemini AI 深度解析（手動切換 AI 模式 · 偵測「${resolvedBase}」之變形）`
             : hasMwKey
             ? `Gemini AI 智能解析（韋氏辭典未收錄 · 偵測「${resolvedBase}」之變形）`
             : `Gemini AI 智能解析（偵測為「${resolvedBase}」之變形）`
         };
-        if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        if (!forceAI) {
+          setCacheWithTtl(
+            wordAllMeaningsCache,
+            cacheKey,
+            payload,
+            validMeanings.length > 0 ? LONG_CACHE_TTL_MS : SHORT_CACHE_TTL_MS
+          );
+        }
         return res.json({ ...payload, fromCache: false });
       }
 
       // Valid word
       if (Array.isArray(parsed.meanings) && parsed.meanings.length > 0) {
-        const validMeanings = parsed.meanings.filter(
-          (m: any) => m.def && m.def.toLowerCase() !== cleanWord.toLowerCase()
-        );
+        const validMeanings = normalizeAiMeanings(parsed.meanings);
         if (validMeanings.length > 0) {
           const payload: WordAllMeaningsPayload = {
             term: cleanWord,
             status: 'valid',
+            phonetic: resolvedPhonetic,
             suggestions: [],
             meanings: validMeanings,
             source: 'ai',
             cambridgeBlocked: false,
+            mwConfigured: hasMwKey,
             sourceLabel: forceAI
               ? 'Gemini AI 深度解析（手動切換 AI 模式）'
               : hasMwKey
               ? 'Gemini AI 智能解析（韋氏辭典未收錄 · AI 自動備援）'
               : 'Gemini AI 智能解析'
           };
-          if (!forceAI) setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+          if (!forceAI) setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, LONG_CACHE_TTL_MS);
           return res.json({ ...payload, fromCache: false });
         }
+      }
+      if (forceAI) {
+        return res.status(502).json({
+          error: 'AI 查詞未能回傳有效釋義，請點擊重試。',
+          reason: 'EMPTY_AI_RESPONSE'
+        });
       }
     } catch (err: any) {
       console.warn('Word all meanings AI error, falling back to dictionary/spellcheck:', err?.message || err);
@@ -3097,7 +3375,7 @@ Return a JSON object conforming to the schema.`;
           source: 'validator',
           sourceLabel: '拼寫建議 (Did you mean)'
         };
-        setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, SHORT_CACHE_TTL_MS);
         return res.json({ ...payload, fromCache: false });
       } else {
         // Pure gibberish / non-word detected (e.g. denomonananana)!
@@ -3110,7 +3388,7 @@ Return a JSON object conforming to the schema.`;
           sourceLabel: '查無此單字',
           message: `查無「${cleanWord}」之英文單字，請檢查拼寫是否正確。`
         };
-        setCacheWithLimit(wordAllMeaningsCache, cacheKey, payload);
+        setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, SHORT_CACHE_TTL_MS);
         return res.json({ ...payload, fromCache: false });
       }
     }
@@ -3146,7 +3424,7 @@ Return a JSON object conforming to the schema.`;
             if (d && !fallbackMeanings.some((m) => m.def === d)) {
               fallbackMeanings.push({
                 pos: posTag,
-                def: String(d).trim(),
+                def: sanitizeChineseDef(String(d)),
                 defEn: `Definition of ${cleanWord} as a ${rawPos}`,
                 ex: `It is common to use ${cleanWord} in everyday conversations.`
               });
@@ -3188,15 +3466,18 @@ Return a JSON object conforming to the schema.`;
       });
     }
 
+    const fallbackPhonetic = await fetchFreeDictionaryPhonetic(cleanWord);
     // Never return fake/raw string as definition
     const payload: WordAllMeaningsPayload = {
       term: cleanWord,
       status: 'invalid',
+      phonetic: fallbackPhonetic || undefined,
       suggestions: [],
       meanings: [],
       source: 'fallback',
+      mwConfigured: hasMwKey,
       sourceLabel: '查無此單字',
-      message: `查無「${cleanWord}」之有效繁體中文釋義。`
+      message: `查無「${cleanWord.length > 40 ? cleanWord.slice(0, 40) + '…' : cleanWord}」之有效繁體中文釋義。`
     };
     return res.json({
       ...payload,
@@ -3226,10 +3507,12 @@ app.post('/api/ai/analyze-sentence', async (req, res) => {
   }
 
   const cacheKey = cleanSentence.toLowerCase();
-  if (!forceRefresh && sentenceAnalysisCache.has(cacheKey)) {
-    const cached = sentenceAnalysisCache.get(cacheKey);
+  const cachedSentence = !forceRefresh
+    ? getCacheWithTtl<string, any>(sentenceAnalysisCache, cacheKey)
+    : undefined;
+  if (cachedSentence) {
     return res.json({
-      ...cached,
+      ...cachedSentence,
       sentence: cleanSentence,
       fromCache: true
     });
@@ -3268,10 +3551,10 @@ app.post('/api/ai/analyze-sentence', async (req, res) => {
 Analyze this English sentence for an intermediate/advanced English learner:
 "${cleanSentence}"
 
-Provide detailed, insightful structural breakdown in Traditional Chinese (繁體中文):
+Provide detailed, insightful structural breakdown in Taiwan Traditional Chinese (繁體中文):
 - "sentence": original sentence
 - "translation": natural, high-quality Traditional Chinese translation (繁體中文翻譯)
-- "grammarBreakdown": clear bullet-point breakdown of key structure (e.g. 主詞、主要動詞、子句關係、分詞構句、關代等)
+- "grammarBreakdown": clear bullet-point breakdown of key structure (e.g. 主詞、主要動詞、子句關係、分詞構句、關代等). 嚴格使用台灣文法術語：使用「獨立子句 / 主要子句 / 從屬子句 / 關係子句 / 名詞子句 / 副詞子句 / 受詞」，禁止使用「獨立分句 / 從句 / 賓語 / 定語 / 狀語」。
 - "vocabularyNotes": array of key idioms/collocations/words in this sentence with term and brief Chinese meaning
 - "learningTip": one memorable learning tip, nuance, or sentence pattern application`;
 
@@ -3302,17 +3585,28 @@ Provide detailed, insightful structural breakdown in Traditional Chinese (繁體
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt);
-    const parsed = JSON.parse(response.text || '{}');
-    const resultToCache = {
+    const abortController = createRequestAbortController(res);
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 16000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 28000
+    });
+    const parsedRes = parseAiJson<any>(response, ['translation', 'grammarBreakdown']);
+    if (!parsedRes.ok) {
+      return res.status(502).json({
+        error: 'AI 句型拆解未能產生有效結果，請點擊重試。',
+        reason: parsedRes.reason
+      });
+    }
+    const parsed = parsedRes.data;
+    const resultToCache = normalizeGrammarTermsDeep({
       sentence: cleanSentence,
       translation: parsed.translation || '',
       grammarBreakdown: parsed.grammarBreakdown || '',
       vocabularyNotes: parsed.vocabularyNotes || [],
       learningTip: parsed.learningTip || ''
-    };
+    });
     if (resultToCache.translation && resultToCache.grammarBreakdown) {
-      setCacheWithLimit(sentenceAnalysisCache, cacheKey, resultToCache);
+      setCacheWithTtl(sentenceAnalysisCache, cacheKey, resultToCache, LONG_CACHE_TTL_MS);
     }
 
     return res.json({
@@ -3333,10 +3627,13 @@ Provide detailed, insightful structural breakdown in Traditional Chinese (繁體
 
 // API: AI Reading Companion & Tutor (針對當前閱讀文章的深度對話、答疑與助讀)
 app.post('/api/ai/article-chat', async (req, res) => {
+  const abortController = createRequestAbortController(res);
   const { article, messages, userPrompt, selectedContext } = req.body;
   const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
   if (!ai) {
     return res.status(503).json({
+      error: 'AI 服務尚未配置 GEMINI_API_KEY。若您有個人的金鑰，可在設定中輸入啟用！',
+      reason: 'NO_API_KEY',
       reply: 'AI 服務尚未配置 GEMINI_API_KEY。若您有個人的金鑰，可在設定中輸入啟用！',
       suggestedWords: []
     });
@@ -3344,28 +3641,40 @@ app.post('/api/ai/article-chat', async (req, res) => {
 
   try {
     const articleTitle = article?.title || req.body.articleTitle || '當前閱讀文章';
+    const articleSubtitle = article?.subtitle || req.body.articleSubtitle || '';
+    const articleAuthor = article?.author || req.body.articleAuthor || '';
+    const articleSource = article?.source || req.body.articleSource || '';
+    const articleSummary = article?.summary || req.body.articleSummary || '';
     const articleLevel = article?.level || req.body.articleLevel || 'B2';
     const articleCategory = article?.category || req.body.articleCategory || 'General';
     const articleContent = article?.content || req.body.articleContent || '';
     const articleTranslation = article?.translationZh || req.body.articleTranslation || '';
 
+    const currentPrompt = String(
+      userPrompt || (selectedContext ? `請幫我詳細解析文章中這段文字的含義與文法結構：「${selectedContext}」` : '請為我導讀這篇文章的核心主旨與閱讀要點')
+    ).trim();
+    const cleanSelectedContext = String(selectedContext || '').trim();
+    const contextAlreadyInPrompt = Boolean(
+      cleanSelectedContext && currentPrompt.includes(cleanSelectedContext)
+    );
+
     const systemInstruction = `You are "VocabMin AI 閱讀伴讀導師" (VocabMin Reading Companion & English Tutor), an inspiring, erudite, and friendly bilingual English reading teacher and literary coach.
 The learner is currently reading this English article in the reader app:
 
 【文章標題】: ${articleTitle}
-【文章級別】: ${articleLevel} (${articleCategory})
+${articleSubtitle ? `【副標題】: ${articleSubtitle}\n` : ''}${articleAuthor ? `【作者】: ${articleAuthor}\n` : ''}${articleSource ? `【出處／來源】: ${articleSource}\n` : ''}${articleSummary ? `【文章摘要】: ${articleSummary}\n` : ''}【文章級別】: ${articleLevel} (${articleCategory})
 【文章全文內容】:
 """
 ${articleContent.slice(0, 40000)}
 """
 ${articleTranslation ? `【繁體中文翻譯對照】:\n"""\n${articleTranslation.slice(0, 20000)}\n"""` : ''}
-${selectedContext ? `【讀者當前在文章中反白選取的焦點文字】:\n"${selectedContext}"` : ''}
+${cleanSelectedContext && !contextAlreadyInPrompt ? `【讀者當前在文章中反白選取的焦點文字】:\n"${cleanSelectedContext}"` : ''}
 
 CRITICAL TEACHING GUIDELINES:
-1. Ground your answers directly in the article's text, context, and nuance.
+1. Ground your answers directly in the article's text, metadata (author, source, subtitle), context, and nuance.
 2. If the user asks about a specific sentence, phrase, or excerpt:
    - Provide a natural, elegant Traditional Chinese (繁體中文) translation.
-   - Explain the syntactic role (subject, main verb, clauses, participle constructions, rhetorical purpose).
+   - Explain the syntactic role using Taiwan grammar terminology (獨立子句 / 主要子句 / 從屬子句 / 關係子句 / 受詞 — NOT 分句 / 從句 / 賓語).
    - Point out vocabulary nuances or idiomatic collocations.
 3. If the user asks for a summary or discussion:
    - Synthesize the key arguments cleanly and concisely in bullet points.
@@ -3376,17 +3685,24 @@ CRITICAL TEACHING GUIDELINES:
 
     const rawContents: any[] = [];
     if (Array.isArray(messages) && messages.length > 0) {
-      messages.forEach((m) => {
-        if (m.content && m.content.trim()) {
-          rawContents.push({
-            role: m.role === 'user' ? 'user' : 'model',
-            parts: [{ text: m.content }]
-          });
+      const historySlice = messages
+        .filter((m: any) => m && typeof m.content === 'string' && m.content.trim())
+        .slice(-10);
+      // Defense-in-depth: drop trailing user message if it duplicates currentPrompt (#8)
+      if (historySlice.length > 0) {
+        const last = historySlice[historySlice.length - 1];
+        if (last.role === 'user' && last.content.trim() === currentPrompt) {
+          historySlice.pop();
         }
+      }
+      historySlice.forEach((m: any) => {
+        rawContents.push({
+          role: m.role === 'user' ? 'user' : 'model',
+          parts: [{ text: m.content }]
+        });
       });
     }
 
-    const currentPrompt = userPrompt || (selectedContext ? `請幫我詳細解析文章中這段文字的含義與文法結構：「${selectedContext}」` : '請為我導讀這篇文章的核心主旨與閱讀要點');
     rawContents.push({
       role: 'user',
       parts: [{ text: currentPrompt }]
@@ -3443,12 +3759,28 @@ CRITICAL TEACHING GUIDELINES:
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, contents);
-    const parsed = JSON.parse(response.text || '{}');
+    const response = await generateWithModelFallback(ai, config, contents, undefined, 18000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 32000
+    });
+    const parsedRes = parseAiJson<any>(response);
+    const parsed = parsedRes.ok ? parsedRes.data : {};
+    let replyText = normalizeTaiwanGrammarTerms(typeof parsed.reply === 'string' ? parsed.reply : '').trim();
+    const suggestedWords = Array.isArray(parsed.suggestedWords) ? parsed.suggestedWords : [];
+
+    if (!replyText && suggestedWords.length > 0) {
+      replyText = '以下為您從文章中精選的相關重點單字：';
+    }
+    if (!replyText && suggestedWords.length === 0) {
+      return res.status(502).json({
+        error: 'AI 伴讀導師暫時無法產生有效回覆，請重試。',
+        reason: parsedRes.ok ? 'EMPTY_AI_RESPONSE' : parsedRes.reason
+      });
+    }
 
     return res.json({
-      reply: parsed.reply || '已完成文章解析。',
-      suggestedWords: parsed.suggestedWords || []
+      reply: replyText,
+      suggestedWords
     });
   } catch (err: any) {
     console.error('Article chat error:', err);
@@ -3466,6 +3798,7 @@ CRITICAL TEACHING GUIDELINES:
 
 // API: AI Generate Reading Article
 app.post('/api/ai/generate-article', async (req, res) => {
+  const abortController = createRequestAbortController(res);
   const { topic, level, targetWords, category } = req.body;
   const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
   if (!ai) {
@@ -3489,15 +3822,15 @@ Length: Approximately 260-320 words across 3 to 4 well-structured paragraphs.
 Requirements:
 1. "title": Catchy, sophisticated title in English
 2. "subtitle": Engaging subtitle
-3. "author": Fictional scholar/journalist name
-4. "source": Name of publication
+3. "author": Set strictly to "VocabMin AI 原創生成" (do NOT invent real-sounding journalist names)
+4. "source": Set strictly to "AI 虛擬練習文章（非真實出版出處）" (do NOT invent publication names)
 5. "level": "${requestedLevel}"
 6. "category": "${category || 'Science'}"
 7. "content": Complete article text in English with paragraph breaks (\n\n)
 8. "translationZh": High quality, elegant Traditional Chinese translation (繁體中文) matching paragraph by paragraph (\n\n)
 9. "summary": 1-sentence Traditional Chinese summary
-10. "keyVocabulary": 5-6 advanced/key vocabulary words from the article with term, pos (n./v./adj./adv./phr.), def (Traditional Chinese), defEn (English definition), and level (e.g. B2, C1)
-11. "quiz": 2 multiple-choice reading comprehension questions with 4 options each, correctAnswerIndex (0-3), and explanation in Traditional Chinese.`;
+10. "keyVocabulary": 5-6 key vocabulary words (CEFR B1+/B2+, exclude basic A1/A2 everyday words like team, meeting, work, people) from the article with term, pos (n./v./adj./adv./phr.), def (Traditional Chinese), defEn (English definition), and level (e.g. B2, C1)
+11. "quiz": 2 multiple-choice reading comprehension questions with 4 plausible, passage-grounded options each (do NOT prefix options with "A. "), correctAnswerIndex (0=A, 1=B, 2=C, 3=D), and explanation in Traditional Chinese (cite options ONLY as A/B/C/D or quote the answer text; NEVER write 0-based numbers like 選項 0/1/2/3).`;
 
     const config = {
       temperature: 0.5,
@@ -3550,16 +3883,27 @@ Requirements:
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt, undefined, 28000);
-    const parsed = JSON.parse(response.text || '{}');
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 28000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 42000
+    });
+    const parsedRes = parseAiJson<any>(response, ['title', 'content']);
+    if (!parsedRes.ok) {
+      return res.status(502).json({
+        error: 'AI 生成閱讀文章未能產生有效結果，請點擊重試。',
+        reason: parsedRes.reason
+      });
+    }
+    const parsed = parsedRes.data;
     const wordCount = (parsed.content || '').split(/\s+/).filter(Boolean).length;
     const readTimeMinutes = Math.max(1, Math.round(wordCount / 120));
 
-    // Guarantee all keyVocabulary items have valid def and defEn in parallel
+    // Filter keyVocabulary against article content and guarantee valid def/defEn in parallel
     const rawKeyVocab = Array.isArray(parsed.keyVocabulary) ? parsed.keyVocabulary : [];
+    const { items: filteredKeyVocab } = filterExtractedVocabularyWithMeta(rawKeyVocab, parsed.content || '');
     const sanitizedKeyVocab = (
       await Promise.all(
-        rawKeyVocab.map(async (kv: any) => {
+        filteredKeyVocab.map(async (kv: any) => {
           if (!kv || !kv.term) return null;
           let defZh = (kv.def || '').trim();
           let defEn = (kv.defEn || '').trim();
@@ -3574,6 +3918,7 @@ Requirements:
           }
           return {
             ...kv,
+            level: kv.level || '未分級',
             def: isValidChineseDef(defZh, kv.term) ? defZh : '',
             defEn: defEn || `English definition for ${kv.term}`
           };
@@ -3585,8 +3930,8 @@ Requirements:
       id: `art-ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       title: parsed.title || 'Generated Reading',
       subtitle: parsed.subtitle || '',
-      author: parsed.author || 'AI Scholar',
-      source: parsed.source || 'VocabMin Curated',
+      author: 'VocabMin AI 原創生成',
+      source: 'AI 虛擬練習文章（非真實出版出處）',
       level: parsed.level || requestedLevel,
       category: parsed.category || category || 'Custom',
       content: parsed.content || '',
@@ -3596,7 +3941,7 @@ Requirements:
       readTimeMinutes,
       savedWordTerms: [],
       keyVocabulary: sanitizedKeyVocab,
-      quiz: parsed.quiz || [],
+      quiz: sanitizeReadingQuizQuestions(parsed.quiz),
       isCustom: true
     });
   } catch (err: any) {
@@ -3619,18 +3964,18 @@ function extractCandidateWordsFromText(text: string, limit = 8): string[] {
     'could', 'during', 'every', 'first', 'found', 'great', 'however', 'might', 'never', 'other',
     'people', 'place', 'right', 'should', 'since', 'small', 'still', 'their', 'there', 'these',
     'thing', 'think', 'those', 'through', 'under', 'water', 'where', 'which', 'while', 'would',
-    'years', 'which', 'their', 'there', 'about', 'would', 'these', 'other', 'words', 'could'
+    'years', 'words'
   ]);
-  const tokens = text.match(/\b[a-zA-Z]{5,}\b/g) || [];
+  const tokens = text.match(/\b[a-zA-Z]{6,}\b/g) || [];
   const freq = new Map<string, number>();
   for (const token of tokens) {
     const lower = token.toLowerCase();
-    if (!commonStopwords.has(lower)) {
+    if (!commonStopwords.has(lower) && !BASIC_EVERYDAY_WORDS.has(lower)) {
       freq.set(lower, (freq.get(lower) || 0) + 1);
     }
   }
   return Array.from(freq.keys())
-    .sort((a, b) => (freq.get(b) || 0) - (freq.get(a) || 0))
+    .sort((a, b) => b.length - a.length || (freq.get(b) || 0) - (freq.get(a) || 0))
     .slice(0, limit);
 }
 
@@ -3661,6 +4006,7 @@ async function fallbackTranslateToZh(text: string): Promise<string> {
 
 // API: Extract Vocabulary from any user-provided text
 app.post('/api/ai/extract-vocabulary', async (req, res) => {
+  const abortController = createRequestAbortController(res);
   const rawText = req.body.text || req.body.content || req.body.article?.content || '';
   const text = (rawText || '').trim();
   if (!text) {
@@ -3680,22 +4026,23 @@ app.post('/api/ai/extract-vocabulary', async (req, res) => {
           pos: details.pos || 'n.',
           def: isValidChineseDef(details.def, word) ? details.def : '',
           defEn: details.defEn || '',
-          level: 'B2',
+          level: '未分級',
           ex: details.ex || `Review how "${word}" is used in context.`
         };
       })
     );
-    return res.json({ vocabulary: enriched });
+    return res.json({ vocabulary: enriched, offlineFallback: true });
   }
 
   try {
-    const prompt = `Analyze this English text and extract 8 to 12 most valuable, high-utility vocabulary words or idioms for language learners.
+    const prompt = `Analyze this English text and extract 3 to 8 most valuable, high-utility vocabulary words or idioms (proportional to text length and difficulty — do NOT pad with basic words).
+STRICTLY EXCLUDE elementary A1/A2 everyday words (e.g. team, meeting, project, work, office, company, people, good, make, plan, time, student, school, etc.). Prioritize CEFR B2–C2 vocabulary (or B1+ only if the passage lacks B2+ terms).
 For each word, provide:
 - "term": the base or contextual word/phrase
 - "pos": "n." | "v." | "adj." | "adv." | "phr." | "other"
 - "def": accurate Traditional Chinese definition (繁體中文解釋). NEVER return the English term itself.
 - "defEn": clear authentic English definition (英英釋義)
-- "level": CEFR level (A2, B1, B2, C1, C2)
+- "level": CEFR level (B1, B2, C1, C2)
 - "ex": A concise, natural, flashcard-friendly English example sentence (8-14 words max, easy to memorize for review, do NOT use long complex sentences).
 
 Text:
@@ -3724,10 +4071,15 @@ ${text.slice(0, 25000)}
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt);
-    const parsed = JSON.parse(response.text || '[]');
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 16000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 28000
+    });
+    const parsedRes = parseAiJson<any[]>(response);
+    const parsed = parsedRes.ok && Array.isArray(parsedRes.data) ? parsedRes.data : [];
+    const { items: filtered, relaxedFilter } = filterExtractedVocabularyWithMeta(parsed, text);
     const sanitizedVocabulary = await Promise.all(
-      (parsed || []).map(async (v: any) => {
+      filtered.map(async (v: any) => {
         let def = (v.def || '').trim();
         let defEn = (v.defEn || '').trim();
         let pos = v.pos || 'other';
@@ -3751,12 +4103,12 @@ ${text.slice(0, 25000)}
           pos,
           def: isValidChineseDef(def, v.term || '') ? def : '',
           defEn,
-          level: v.level || 'B2',
+          level: v.level || '未分級',
           ex: v.ex || `Review how "${v.term}" is used in context.`
         };
       })
     );
-    return res.json({ vocabulary: sanitizedVocabulary });
+    return res.json({ vocabulary: sanitizedVocabulary, relaxedFilter });
   } catch (err: any) {
     console.warn('Extract vocabulary AI error, falling back to dictionary lookup:', err?.message || err);
     const candidates = extractCandidateWordsFromText(text, 8);
@@ -3768,12 +4120,12 @@ ${text.slice(0, 25000)}
           pos: details.pos || 'n.',
           def: isValidChineseDef(details.def, word) ? details.def : '',
           defEn: details.defEn || '',
-          level: 'B2',
+          level: '未分級',
           ex: details.ex || `Review how "${word}" is used in context.`
         };
       })
     );
-    return res.json({ vocabulary: enriched });
+    return res.json({ vocabulary: enriched, offlineFallback: true });
   }
 });
 
@@ -3819,9 +4171,13 @@ Return JSON with:
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt, undefined, 25000);
-    const parsed = JSON.parse(response.text || '{}');
-    const translation = parsed.translationZh || '';
+    const abortController = createRequestAbortController(res);
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 25000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 38000
+    });
+    const parsedRes = parseAiJson<any>(response, ['translationZh']);
+    const translation = parsedRes.ok ? String(parsedRes.data.translationZh || '') : '';
     if (!translation) {
       const fallbackZh = await fallbackTranslateToZh(content);
       if (!fallbackZh) {
@@ -3866,9 +4222,9 @@ ${content.slice(0, 20000)}
 
 For each question provide:
 - "question": clear question in English testing either main idea, specific fact, inference, or context vocabulary
-- "options": exactly 4 distinct options in English
-- "correctAnswerIndex": number 0 to 3
-- "explanation": concise explanation in Traditional Chinese (繁體中文) citing why the correct answer is right.`;
+- "options": exactly 4 distinct, plausible, passage-grounded options in English (do NOT include silly/absurd distractors, and do NOT prefix options with "A. " / "B. ")
+- "correctAnswerIndex": number 0 to 3 (0=A, 1=B, 2=C, 3=D)
+- "explanation": concise explanation in Traditional Chinese (繁體中文) citing why the correct answer is right. STRICTLY FORBID 0-based option numbers like "選項 0", "選項 1", "選項 2", or "選項 3" — refer to options ONLY as "選項 A / B / C / D" or quote the answer text directly.`;
 
     const config = {
       temperature: 0.3,
@@ -3892,12 +4248,26 @@ For each question provide:
       }
     };
 
-    const response = await generateWithModelFallback(ai, config, prompt);
-    const parsed = JSON.parse(response.text || '[]');
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return res.status(502).json({ error: 'AI 生成測驗回傳格式不完整，請點擊重試。' });
+    const abortController = createRequestAbortController(res);
+    const response = await generateWithModelFallback(ai, config, prompt, undefined, 18000, {
+      signal: abortController.signal,
+      totalDeadlineMs: 32000
+    });
+    const parsedRes = parseAiJson<any[]>(response);
+    if (!parsedRes.ok || !Array.isArray(parsedRes.data) || parsedRes.data.length === 0) {
+      return res.status(502).json({
+        error: 'AI 生成測驗回傳格式不完整，請點擊重試。',
+        reason: parsedRes.ok ? 'EMPTY_AI_RESPONSE' : parsedRes.reason
+      });
     }
-    return res.json({ quiz: parsed });
+    const sanitizedQuiz = sanitizeReadingQuizQuestions(parsedRes.data);
+    if (sanitizedQuiz.length === 0) {
+      return res.status(502).json({
+        error: 'AI 生成的閱讀測驗未通過品質驗證（選項不足或索引錯誤），請點擊重試。',
+        reason: 'EMPTY_AI_RESPONSE'
+      });
+    }
+    return res.json({ quiz: sanitizedQuiz });
   } catch (err: any) {
     console.error('Generate quiz AI error:', err?.message || err);
     const parsedErr = parseGeminiApiError(err);

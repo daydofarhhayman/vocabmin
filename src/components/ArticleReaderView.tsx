@@ -14,12 +14,13 @@ import {
   ArticleGrammarPoint,
   AppSettings
 } from '../types';
-import { storage, DEFAULT_READER_SETTINGS, getAllWordCategories } from '../services/storage';
+import { storage, getAllWordCategories } from '../services/storage';
 import { tts, FormattedVoiceOption } from '../services/tts';
+import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
+import { useDialogA11y } from '../utils/useDialogA11y';
 import {
   BookOpen,
   Volume2,
-  VolumeX,
   Plus,
   Check,
   Sparkles,
@@ -44,24 +45,20 @@ import {
   SkipBack,
   SkipForward,
   Award,
-  Layers,
   Sparkle,
-  Mic,
-  Volume1,
-  Edit3,
   ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
   SlidersHorizontal,
   Bot,
-  MessageSquare,
   Send,
   Copy,
   X
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { AILoadingStatus } from './AILoadingStatus';
 
 interface ArticleReaderViewProps {
   userUid?: string;
@@ -332,6 +329,16 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   const ttsSessionRef = useRef<number>(0);
   const readerBodyRef = useRef<HTMLDivElement | null>(null);
   const chatMessagesEndRef = useRef<HTMLDivElement | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const activeArticleIdRef = useRef<string | null>(activeArticleId);
+  useEffect(() => {
+    activeArticleIdRef.current = activeArticleId;
+  }, [activeArticleId]);
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
   const readerSettingsRef = useRef<ReaderSettings>(readerSettings);
 
   useEffect(() => {
@@ -410,6 +417,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     setQuizAnswers({});
     setIsFlashcardOpen(false);
     setIsVocabDrawerOpen(false);
+    // Abort any in-flight article chat request when switching articles (#8)
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
+    setIsChatSending(false);
 
     if (currentArticle) {
       const validExistingVocab = Array.isArray(currentArticle.keyVocabulary)
@@ -789,9 +800,11 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     if (!promptToSend && !ctx) return;
 
     const userMsgContent = promptToSend || (ctx ? `請幫我詳細解析這段文字在文章中的含義、語境與文法：「${ctx}」` : '請為我導讀這篇文章');
+    const requestArticleId = currentArticle.id;
 
     let baseHistory = articleChatMessages;
     let newHistory: ArticleChatMessage[];
+    let priorHistoryForApi: ArticleChatMessage[];
     if (isRetry) {
       // Remove trailing error notice so retry replaces it cleanly without duplicating user bubble
       const last = baseHistory[baseHistory.length - 1];
@@ -799,6 +812,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         baseHistory = baseHistory.slice(0, -1);
       }
       newHistory = baseHistory;
+      // Exclude trailing user message since `userPrompt` carries the retried prompt (#8)
+      const lastMsg = baseHistory[baseHistory.length - 1];
+      priorHistoryForApi =
+        lastMsg && lastMsg.role === 'user' && lastMsg.content.trim() === userMsgContent
+          ? baseHistory.slice(0, -1)
+          : baseHistory;
     } else {
       const userMsg: ArticleChatMessage = {
         id: `usr-${Date.now()}`,
@@ -807,17 +826,29 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         timestamp: Date.now(),
         highlightedSentence: ctx || undefined
       };
+      priorHistoryForApi = baseHistory;
       newHistory = [...baseHistory, userMsg];
       setChatInputText('');
       setChatSelectedContext(null);
     }
 
+    const cleanPriorMessages = priorHistoryForApi
+      .filter((m) => m.id !== 'init-welcome' && !m.id.startsWith('err-') && m.content.trim())
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+
     setArticleChatMessages(newHistory);
     setIsChatSending(true);
 
     try {
-      const res = await fetch('/api/ai/article-chat', {
+      const res = await fetchWithTimeout('/api/ai/article-chat', {
         method: 'POST',
+        timeoutMs: 45000,
+        externalSignal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
@@ -825,48 +856,81 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         body: JSON.stringify({
           article: {
             title: currentArticle.title,
+            subtitle: currentArticle.subtitle,
+            author: currentArticle.author,
+            source: currentArticle.source,
+            summary: currentArticle.summary,
             level: currentArticle.level,
             category: currentArticle.category,
             content: currentArticle.content,
             translationZh: currentArticle.translationZh
           },
-          messages: newHistory.map((m) => ({ role: m.role, content: m.content })),
+          messages: cleanPriorMessages,
           userPrompt: userMsgContent,
           selectedContext: ctx || undefined,
           apiKey: effectiveApiKey
         })
       });
 
+      // Ignore stale responses if the user switched articles or cancelled/started a new request (#8)
+      if (activeArticleIdRef.current !== requestArticleId || chatAbortRef.current !== controller) {
+        return;
+      }
+
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.reply) {
+      const replyText = typeof data?.reply === 'string' ? data.reply.trim() : '';
+      const sugWords = Array.isArray(data?.suggestedWords) ? data.suggestedWords : [];
+      if (res.ok && (replyText || sugWords.length > 0)) {
         const modelMsg: ArticleChatMessage = {
           id: `mod-${Date.now()}`,
           role: 'model',
-          content: data.reply,
+          content: replyText || '以下為您整理的相關單字：',
           timestamp: Date.now(),
-          suggestedWords: data.suggestedWords || []
+          suggestedWords: sugWords
         };
         setArticleChatMessages([...newHistory, modelMsg]);
       } else {
         const errorMsg: ArticleChatMessage = {
           id: `err-${Date.now()}`,
           role: 'model',
-          content: data?.error || data?.reply || 'AI 伴讀導師暫時繁忙，請稍候重試。',
+          content: data?.error || data?.reply || 'AI 伴讀導師暫時無法產生回覆，請稍候重試。',
           timestamp: Date.now()
         };
         setArticleChatMessages([...newHistory, errorMsg]);
       }
-    } catch (e) {
+    } catch (e: any) {
+      if (activeArticleIdRef.current !== requestArticleId || chatAbortRef.current !== controller) {
+        return;
+      }
+      if (isAbortError(e)) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        const timeoutMsg: ArticleChatMessage = {
+          id: `err-${Date.now()}`,
+          role: 'model',
+          content: 'AI 回應逾時，請稍後點擊重試。',
+          timestamp: Date.now()
+        };
+        setArticleChatMessages([...newHistory, timeoutMsg]);
+        return;
+      }
       console.error('Article chat error:', e);
+      const isTimeoutMsg = /timeout|timed out|逾時/i.test(String(e?.message || ''));
       const errorMsg: ArticleChatMessage = {
         id: `err-${Date.now()}`,
         role: 'model',
-        content: '網路連線異常，請稍後重試。',
+        content: isTimeoutMsg
+          ? 'AI 回應逾時，請稍後點擊重試。'
+          : (e?.message ? `連線失敗：${e.message}` : '無法連線至伺服器，請檢查網路後重試。'),
         timestamp: Date.now()
       };
       setArticleChatMessages([...newHistory, errorMsg]);
     } finally {
-      setIsChatSending(false);
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+        setIsChatSending(false);
+      }
     }
   };
 
@@ -917,6 +981,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       pos: inspectedWord.pos,
       def: defToSave,
       defEn: inspectedWord.defEn || '',
+      ...(inspectedWord.phonetic ? { phonetic: inspectedWord.phonetic } : {}),
       ex: exToSave,
       category: selectedSaveCategory.trim() || undefined,
       level: 0,
@@ -1002,8 +1067,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     });
 
     try {
-      const res = await fetch('/api/ai/analyze-sentence', {
+      const res = await fetchWithTimeout('/api/ai/analyze-sentence', {
         method: 'POST',
+        timeoutMs: 40000,
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
@@ -1213,8 +1279,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
     setIsExtractingVocab(true);
     try {
-      const res = await fetch('/api/ai/extract-vocabulary', {
+      const res = await fetchWithTimeout('/api/ai/extract-vocabulary', {
         method: 'POST',
+        timeoutMs: 40000,
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
@@ -1235,7 +1302,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...currentArticle,
           keyVocabulary: list
         });
-        showReaderToast(`✨ 成功提煉 ${list.length} 個核心學術單字！`);
+        showReaderToast(`✨ 成功提煉 ${list.length} 個重點精選生詞！`);
       } else {
         showReaderToast(data?.error || '提煉關鍵單字失敗，請稍候重試。');
       }
@@ -1287,8 +1354,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     if (!currentArticle) return;
     setIsGeneratingQuiz(true);
     try {
-      const res = await fetch('/api/ai/generate-quiz', {
+      const res = await fetchWithTimeout('/api/ai/generate-quiz', {
         method: 'POST',
+        timeoutMs: 40000,
         headers: {
           'Content-Type': 'application/json',
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
@@ -1731,6 +1799,36 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       </div>
     );
   };
+
+  // Dialog refs & a11y hooks (#15) — declared above early return (Rules of Hooks)
+  const wordInspectorDialogRef = useRef<HTMLDivElement>(null);
+  const sentenceAnalysisDialogRef = useRef<HTMLDivElement>(null);
+  const aiChatDrawerRef = useRef<HTMLDivElement>(null);
+  const vocabDrawerRef = useRef<HTMLDivElement>(null);
+  const quizModalRef = useRef<HTMLDivElement>(null);
+  const flashcardModalRef = useRef<HTMLDivElement>(null);
+  const importModalRef = useRef<HTMLDivElement>(null);
+  const generateModalRef = useRef<HTMLDivElement>(null);
+
+  useDialogA11y(Boolean(currentArticle && inspectedWord), () => setInspectedWord(null), wordInspectorDialogRef);
+  useDialogA11y(Boolean(currentArticle && analyzedSentence), () => setAnalyzedSentence(null), sentenceAnalysisDialogRef);
+  useDialogA11y(Boolean(currentArticle && isAIChatDrawerOpen), () => setIsAIChatDrawerOpen(false), aiChatDrawerRef);
+  useDialogA11y(Boolean(currentArticle && isVocabDrawerOpen), () => setIsVocabDrawerOpen(false), vocabDrawerRef);
+  useDialogA11y(Boolean(currentArticle && isQuizOpen && currentArticle.quiz), () => setIsQuizOpen(false), quizModalRef);
+  useDialogA11y(
+    Boolean(currentArticle && isFlashcardOpen && currentArticle.savedWordTerms.length > 0),
+    () => setIsFlashcardOpen(false),
+    flashcardModalRef
+  );
+  useDialogA11y(
+    Boolean(!currentArticle && isImportModalOpen),
+    () => {
+      setIsImportModalOpen(false);
+      setImportedArticleMeta(null);
+    },
+    importModalRef
+  );
+  useDialogA11y(Boolean(!currentArticle && isGenerateModalOpen), () => setIsGenerateModalOpen(false), generateModalRef);
 
   // ================= RENDER =================
 
@@ -2688,8 +2786,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* Word Inspector Modal / Floating Drawer */}
         {inspectedWord && (
-          <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 animate-enter relative max-h-[90vh] overflow-y-auto">
+          <div
+            className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => setInspectedWord(null)}
+          >
+            <div
+              ref={wordInspectorDialogRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`查詢單字 ${inspectedWord.term}`}
+              className="vm-modal-surface p-6 max-w-lg w-full animate-enter relative max-h-[90vh] overflow-y-auto focus:outline-none"
+              onClick={(e) => e.stopPropagation()}
+            >
               {/* Header */}
               <div className="flex items-start justify-between mb-4">
                 <div>
@@ -3075,8 +3184,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* AI Sentence Analysis Drawer */}
         {analyzedSentence && (
-          <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 animate-enter max-h-[85vh] overflow-y-auto">
+          <div
+            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => setAnalyzedSentence(null)}
+          >
+            <div
+              ref={sentenceAnalysisDialogRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label="AI 句型結構與文法深度拆解"
+              className="vm-modal-surface p-6 max-w-lg w-full animate-enter max-h-[85vh] overflow-y-auto focus:outline-none"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-lg bg-purple-100 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center">
@@ -3087,7 +3207,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       <span>AI 句型結構與文法深度拆解</span>
                     </h3>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <p className="text-[10px] text-slate-400">專為中高階學習者設計的語法解析</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">專為中高階學習者設計的語法解析</p>
                       {analyzedSentence.isLoading ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border border-purple-200/80 dark:border-purple-800/80 animate-pulse">
                           <RotateCcw className="w-2.5 h-2.5 animate-spin" />
@@ -3243,8 +3363,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* AI Reading Companion & Tutor Drawer (AI 閱讀伴讀導師) */}
         {isAIChatDrawerOpen && (
-          <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex justify-end animate-fadeIn">
-            <div className="bg-white dark:bg-slate-900 w-full max-w-lg h-full shadow-2xl p-5 sm:p-6 flex flex-col border-l border-slate-200 dark:border-slate-800 animate-slideLeft">
+          <div
+            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex justify-end animate-fadeIn"
+            onClick={() => setIsAIChatDrawerOpen(false)}
+          >
+            <div
+              ref={aiChatDrawerRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label="AI 閱讀伴讀導師"
+              className="vm-modal-surface vm-drawer-right w-full max-w-lg h-full shadow-2xl p-5 sm:p-6 flex flex-col animate-slideLeft focus:outline-none"
+              onClick={(e) => e.stopPropagation()}
+            >
               {/* Header */}
               <div className="flex items-center justify-between pb-3.5 border-b border-slate-200 dark:border-slate-800">
                 <div className="flex items-center gap-2.5">
@@ -3260,7 +3391,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         {currentArticle.level} 級導讀
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 truncate max-w-[240px] sm:max-w-[300px]">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[240px] sm:max-w-[300px]">
                       針對《{currentArticle.title}》全文深度解讀
                     </p>
                   </div>
@@ -3431,7 +3562,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     {/* Message Actions */}
                     {msg.role === 'model' && (
                       <div className="flex items-center gap-2 mt-1 px-1">
-                        {msg.id.startsWith('err-') || msg.content.includes('重試') ? (
+                        {msg.id.startsWith('err-') ? (
                           <button
                             onClick={() => {
                               const lastUserMsg = [...articleChatMessages].reverse().find((m) => m.role === 'user');
@@ -3480,10 +3611,15 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
                 {/* Sending Loader */}
                 {isChatSending && (
-                  <div className="flex items-center gap-2 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/50 dark:border-slate-700/50 text-xs text-indigo-600 dark:text-indigo-400 animate-pulse">
-                    <Sparkles className="w-4 h-4 animate-spin shrink-0" />
-                    <span>AI 伴讀導師正在研讀文章語境與為您整理分析...</span>
-                  </div>
+                  <AILoadingStatus
+                    compact
+                    label="AI 伴讀導師正在研讀文章語境"
+                    onCancel={() => {
+                      chatAbortRef.current?.abort();
+                      chatAbortRef.current = null;
+                      setIsChatSending(false);
+                    }}
+                  />
                 )}
                 <div ref={chatMessagesEndRef} />
               </div>
@@ -3541,8 +3677,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* Vocabulary Drawer */}
         {isVocabDrawerOpen && (
-          <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex justify-end animate-fadeIn">
-            <div className="bg-white dark:bg-slate-900 w-full max-w-md h-full shadow-2xl p-6 flex flex-col border-l border-slate-200 dark:border-slate-800 animate-slideLeft">
+          <div
+            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex justify-end animate-fadeIn"
+            onClick={() => setIsVocabDrawerOpen(false)}
+          >
+            <div
+              ref={vocabDrawerRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label="本篇文章重點與已收錄生詞"
+              className="vm-modal-surface vm-drawer-right w-full max-w-md h-full shadow-2xl p-6 flex flex-col animate-slideLeft focus:outline-none"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800 mb-4">
                 <div className="flex items-center gap-2">
                   <Bookmark className="w-5 h-5 text-amber-500" />
@@ -3550,7 +3697,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <h3 className="font-black text-slate-900 dark:text-white text-base">
                       本篇文章重點與已收錄生詞
                     </h3>
-                    <p className="text-[10px] text-slate-400">
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
                       已收錄 {currentArticle.savedWordTerms.length} 個生詞 · 支援一鍵批次擴充
                     </p>
                   </div>
@@ -3775,8 +3922,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* Quiz Modal */}
         {isQuizOpen && currentArticle.quiz && (
-          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-            <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 animate-enter max-h-[90vh] overflow-y-auto">
+          <div
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => setIsQuizOpen(false)}
+          >
+            <div
+              ref={quizModalRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label="閱讀理解與單字隨堂測驗"
+              className="vm-modal-surface p-6 max-w-lg w-full animate-enter max-h-[90vh] overflow-y-auto focus:outline-none"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
@@ -3786,7 +3944,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
                       閱讀理解與單字隨堂測驗
                     </h3>
-                    <p className="text-[10px] text-slate-400">共 {currentArticle.quiz.length} 題測驗</p>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">共 {currentArticle.quiz.length} 題測驗</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -3858,7 +4016,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                               }
                               className={optStyle}
                             >
-                              <span>{opt}</span>
+                              <span className="flex items-start gap-2 text-left">
+                                <span className="font-mono font-bold shrink-0 opacity-80">
+                                  {String.fromCharCode(65 + optIdx)}.
+                                </span>
+                                <span>{opt}</span>
+                              </span>
                               {isQuizSubmitted && optIdx === q.correctAnswerIndex && (
                                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                               )}
@@ -3881,7 +4044,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                               : 'bg-amber-100/60 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
                           }`}
                         >
-                          <span className="font-bold mr-1">{isCorrect ? '✅ 答對了！' : '❌ 答錯了！'} 解析：</span>
+                          <span className="font-bold mr-1">
+                            {isCorrect ? '✅ 答對了！' : '❌ 答錯了！'}
+                            {`（正確答案：${String.fromCharCode(65 + q.correctAnswerIndex)}）`} 解析：
+                          </span>
                           {q.explanation}
                         </div>
                       )}
@@ -3954,8 +4120,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           const flashEx = libWord?.ex || cachedWord?.ex || kvWord?.ex;
 
           return (
-            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-              <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-100 dark:border-slate-800 animate-enter flex flex-col justify-between min-h-[380px]">
+            <div
+              className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+              onClick={() => setIsFlashcardOpen(false)}
+            >
+              <div
+                ref={flashcardModalRef}
+                tabIndex={-1}
+                role="dialog"
+                aria-modal="true"
+                aria-label="本篇生詞翻牌複習"
+                className="vm-modal-surface p-6 max-w-md w-full animate-enter flex flex-col justify-between min-h-[380px] focus:outline-none"
+                onClick={(e) => e.stopPropagation()}
+              >
                 {/* Header */}
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
                   <div className="flex items-center gap-2">
@@ -4165,7 +4342,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="搜尋文章標題、關鍵字或內文概念..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+            className="w-full vm-input pl-10 pr-4 py-2.5 text-xs sm:text-sm"
           />
         </div>
 
@@ -4220,7 +4397,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
       {/* Articles Grid */}
       {filteredArticles.length === 0 ? (
-        <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800/80 p-8 shadow-sm">
+        <div className="text-center py-16 vm-card p-8">
           <BookOpen className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
           <h3 className="text-base font-bold text-slate-700 dark:text-slate-300 mb-1">
             找不到符合篩選條件的文章
@@ -4243,7 +4420,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             <div
               key={art.id}
               onClick={() => setActiveArticleId(art.id)}
-              className="group bg-white dark:bg-slate-900 rounded-3xl p-5 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-200 cursor-pointer flex flex-col justify-between"
+              className="group vm-card vm-card-interactive p-5 cursor-pointer flex flex-col justify-between"
             >
               <div>
                 {/* Meta Header */}
@@ -4330,8 +4507,22 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
       {/* Import Custom Article Modal */}
       {isImportModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-xl w-full shadow-2xl border border-slate-100 dark:border-slate-800 animate-enter max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => {
+            setIsImportModalOpen(false);
+            setImportedArticleMeta(null);
+          }}
+        >
+          <div
+            ref={importModalRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="自訂匯入英文文章"
+            className="vm-modal-surface p-6 max-w-xl w-full animate-enter max-h-[90vh] overflow-y-auto focus:outline-none"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center">
@@ -4506,8 +4697,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
       {/* AI Generate Article Modal */}
       {isGenerateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 animate-enter">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setIsGenerateModalOpen(false)}
+        >
+          <div
+            ref={generateModalRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label="AI 專屬量身撰寫文章"
+            className="vm-modal-surface p-6 max-w-lg w-full animate-enter focus:outline-none"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-purple-600 to-indigo-600 text-white flex items-center justify-center">
@@ -4517,7 +4719,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
                     AI 專屬量身撰寫文章
                   </h3>
-                  <p className="text-[10px] text-slate-400">客製主題、難度與融入當前難字</p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">客製主題、難度與融入當前難字</p>
                 </div>
               </div>
               <button

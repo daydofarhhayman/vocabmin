@@ -1,5 +1,3 @@
-import { Word } from '../types';
-
 export type WidgetId =
   | 'dueReview'
   | 'quickSearch'
@@ -266,16 +264,16 @@ export const DEFAULT_HOME_CONFIG: HomeConfig = {
     { id: 'quickSearch', enabled: true, width: 'full' },
     { id: 'speedQuiz', enabled: true, width: 'half' },
     { id: 'dailyGoal', enabled: true, width: 'half' },
-    { id: 'streakCalendar', enabled: true, width: 'half' },
-    { id: 'masteryStats', enabled: true, width: 'half' },
-    { id: 'stumbleWords', enabled: true, width: 'half' },
-    { id: 'randomWord', enabled: true, width: 'half' },
-    { id: 'studyPaths', enabled: true, width: 'half' },
-    { id: 'pomodoroTimer', enabled: false, width: 'half' },
     { id: 'recentWords', enabled: true, width: 'full' },
-    { id: 'rootOfTheDay', enabled: true, width: 'full' },
     { id: 'articleReading', enabled: true, width: 'full' },
-    { id: 'quoteOfTheDay', enabled: true, width: 'full' },
+    { id: 'streakCalendar', enabled: false, width: 'half' },
+    { id: 'masteryStats', enabled: false, width: 'half' },
+    { id: 'stumbleWords', enabled: false, width: 'half' },
+    { id: 'randomWord', enabled: false, width: 'half' },
+    { id: 'studyPaths', enabled: false, width: 'half' },
+    { id: 'pomodoroTimer', enabled: false, width: 'half' },
+    { id: 'rootOfTheDay', enabled: false, width: 'full' },
+    { id: 'quoteOfTheDay', enabled: false, width: 'full' },
     { id: 'quickAdd', enabled: false, width: 'half' }
   ]
 };

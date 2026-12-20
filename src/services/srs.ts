@@ -27,13 +27,13 @@ export function calculateNextReview(word: Word, rating: number): {
     newInterval = 1;
     easeFactor = Math.max(1.3, easeFactor - 0.2);
   } else if (rating === 1) {
-    // Hard
-    newInterval = currentInterval <= 1 ? 1 : Math.max(2, Math.round(currentInterval * 1.2));
+    // Hard: shorten interval slightly (or keep at 1 day) so struggling words are reviewed sooner
+    newInterval = currentInterval <= 1 ? 1 : Math.max(1, Math.round(currentInterval * 0.8));
     easeFactor = Math.max(1.3, easeFactor - 0.15);
   } else if (rating === 2) {
     // Good
     if (currentInterval === 0) {
-      newInterval = 1;
+      newInterval = 3; // Upgrade level 0 -> 1 on confident/normal recall
     } else if (currentInterval === 1) {
       newInterval = 3;
     } else {
@@ -42,7 +42,7 @@ export function calculateNextReview(word: Word, rating: number): {
   } else {
     // Easy (Rating 3)
     if (currentInterval === 0) {
-      newInterval = 2;
+      newInterval = 4; // Upgrade level 0 -> 1 on easy recall
     } else if (currentInterval === 1) {
       newInterval = 4;
     } else {
@@ -77,9 +77,10 @@ export function calculateNextReview(word: Word, rating: number): {
 /**
  * Check and apply gentle decay for severely overdue cards automatically
  */
-export function applySRSDecay(words: Word[]): { updated: Word[]; count: number } {
+export function applySRSDecay(words: Word[]): { updated: Word[]; count: number; decayedWords: Word[] } {
   const now = Date.now();
   let count = 0;
+  const decayedWords: Word[] = [];
 
   const updated = words.map((w) => {
     if (!w.nextReview) return w;
@@ -90,7 +91,7 @@ export function applySRSDecay(words: Word[]): { updated: Word[]; count: number }
       const originalLevel = w.level;
       let newLevel = originalLevel;
 
-      if (overdueDays > 14 && originalLevel >= 2) {
+      if (overdueDays > 14 && originalLevel === 2) {
         newLevel = 1;
       } else if (overdueDays > 5 && originalLevel === 3) {
         newLevel = 2;
@@ -98,30 +99,19 @@ export function applySRSDecay(words: Word[]): { updated: Word[]; count: number }
 
       if (newLevel !== originalLevel) {
         count++;
-        return {
+        const decayed: Word = {
           ...w,
           level: newLevel,
           interval: Math.max(1, Math.round(w.interval * 0.7)),
           // Reset overdue baseline to now so subsequent refreshes do not decay again before review
           nextReview: now
         };
+        decayedWords.push(decayed);
+        return decayed;
       }
     }
     return w;
   });
 
-  return { updated, count };
-}
-
-/**
- * Group words with the same term into a combined structure
- */
-export function groupWordsByTerm(words: Word[]): Record<string, Word[]> {
-  const groups: Record<string, Word[]> = {};
-  for (const w of words) {
-    const key = w.term.trim().toLowerCase();
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(w);
-  }
-  return groups;
+  return { updated, count, decayedWords };
 }

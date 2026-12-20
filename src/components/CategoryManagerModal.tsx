@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Plus,
@@ -7,10 +7,10 @@ import {
   Trash2,
   Check,
   FolderOpen,
-  Sparkles,
   AlertCircle
 } from 'lucide-react';
 import { Word } from '../types';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface CategoryManagerModalProps {
   isOpen: boolean;
@@ -65,6 +65,27 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
     return { counts, uncategorized };
   }, [words]);
+
+  // Reset inline edit state when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setEditingCategory(null);
+      setErrorMessage('');
+    }
+  }, [isOpen]);
+
+  // M-C1: Keep useDialogA11y active while editing so focus trap & Escape-to-cancel work cleanly
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(isOpen, onClose, dialogRef, {
+    onEscape: () => {
+      if (editingCategory) {
+        setEditingCategory(null);
+        dialogRef.current?.focus({ preventScroll: true });
+      } else {
+        onClose();
+      }
+    }
+  });
 
   if (!isOpen) return null;
 
@@ -121,8 +142,16 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-enter" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="單字庫類別管理"
+        className="vm-modal-surface max-w-lg w-full p-6 overflow-hidden flex flex-col max-h-[90vh] focus:outline-none"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-700/60 mb-5">
           <div className="flex items-center gap-3">
@@ -139,8 +168,10 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
+            aria-label="關閉視窗"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+            className="vm-btn-ghost w-8 h-8 flex items-center justify-center"
           >
             <X className="w-5 h-5" />
           </button>
@@ -163,13 +194,13 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                 }}
                 placeholder="例如：多益核心、GRE必背、醫學專業..."
                 maxLength={20}
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 text-xs font-semibold border border-slate-200 dark:border-slate-600 focus:border-indigo-500 outline-none text-slate-800 dark:text-white transition"
+                className="w-full vm-input pl-9 pr-3 py-2.5 text-xs font-semibold"
               />
             </div>
             <button
               type="submit"
               disabled={!newCategoryName.trim()}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 shadow-sm"
+              className="vm-btn-primary px-4 py-2.5 text-xs shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>建立類別</span>
@@ -205,7 +236,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
             return (
               <div
                 key={cat}
-                className="flex items-center justify-between p-3 rounded-2xl bg-white dark:bg-slate-750 border border-slate-200/70 dark:border-slate-700 hover:border-indigo-200 dark:hover:border-indigo-700/50 transition-all shadow-xs"
+                className="flex items-center justify-between p-3 vm-card rounded-2xl hover:border-indigo-200 dark:hover:border-indigo-700/50 transition-all"
               >
                 {isEditing ? (
                   <div className="flex items-center gap-2 flex-1 mr-2">
@@ -214,11 +245,10 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                       value={editInput}
                       onChange={(e) => setEditInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSaveEdit(cat);
-                        if (e.key === 'Escape') setEditingCategory(null);
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleSaveEdit(cat);
                       }}
                       autoFocus
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold border border-indigo-500 outline-none text-slate-800 dark:text-white"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold border border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 outline-none text-slate-800 dark:text-white"
                     />
                     <button
                       onClick={() => handleSaveEdit(cat)}
@@ -288,12 +318,13 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
 
         {/* Footer */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between">
-          <span className="text-xs text-slate-400">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             共 {categories.length} 個自訂類別
           </span>
           <button
+            type="button"
             onClick={onClose}
-            className="px-5 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition"
+            className="vm-btn-secondary px-5 py-2 text-xs"
           >
             完成
           </button>

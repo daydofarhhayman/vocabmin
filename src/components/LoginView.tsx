@@ -10,6 +10,7 @@ import {
   ArrowRight,
   AlertCircle
 } from 'lucide-react';
+import { APP_VERSION } from '../data/changelog';
 
 interface LoginViewProps {
   onGoogleLogin: () => Promise<void>;
@@ -65,15 +66,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </header>
 
       {/* Main Hero & Auth Card */}
-      <main className="w-full max-w-5xl mx-auto px-6 py-6 sm:py-12 flex-1 flex flex-col lg:flex-row items-center justify-center gap-12 lg:gap-16">
-        {/* Left Side: Brand Value Proposition */}
-        <div className="flex-1 space-y-6 text-center lg:text-left">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/80 text-indigo-600 dark:text-indigo-400 text-xs font-bold tracking-wide animate-pulse">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>全新 v1.5 智慧英文伴讀架構</span>
+      <main className="w-full max-w-5xl mx-auto px-5 sm:px-6 py-6 sm:py-10 flex-1 flex flex-col lg:flex-row items-center justify-center gap-8 lg:gap-14 animate-vm-fade-up">
+        {/* Left Side: Brand Value Proposition + 3D Clay Hero */}
+        <div className="flex-1 space-y-5 text-center lg:text-left">
+          <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/80 dark:bg-slate-800/80 border border-indigo-200/70 dark:border-indigo-700/60 text-indigo-600 dark:text-indigo-300 text-xs font-bold tracking-wide shadow-xs backdrop-blur-md">
+            <img
+              src="/assets/ui/mascot-logo.png"
+              alt="VocabMin"
+              width={20}
+              height={20}
+              decoding="async"
+              className="w-5 h-5 rounded-md object-cover"
+            />
+            <span>全新 v{APP_VERSION} 智慧英文伴讀架構</span>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight sm:leading-tight">
+          <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight sm:leading-tight text-slate-900 dark:text-white">
             讓每一次英文閱讀，
             <br />
             都化為
@@ -82,26 +90,41 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </span>
           </h1>
 
-          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-lg leading-relaxed">
+          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-lg mx-auto lg:mx-0 leading-relaxed">
             結合艾賓浩斯 SRS 間隔重複演算法、Gemini 深度閱讀語境剖析與長難句語法拆解。登入即可享有專屬單字庫與即時雲端同步！
           </p>
 
+          {/* Nano Banana 3D Clay Study Hero Vignette */}
+          <div className="relative rounded-3xl overflow-hidden vm-card p-1.5 max-w-lg mx-auto lg:mx-0">
+            <div className="relative rounded-[1.25rem] overflow-hidden aspect-[16/9]">
+              <img
+                src="/assets/ui/hero-study.jpg"
+                alt="VocabMin 學習空間插圖"
+                width={768}
+                height={432}
+                decoding="async"
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/15 via-transparent to-transparent pointer-events-none" />
+            </div>
+          </div>
+
           {/* Highlights List */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-            <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/60 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 text-left">
-              <Zap className="w-5 h-5 text-amber-500 mb-1.5" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            <div className="p-3 rounded-2xl vm-card text-left">
+              <Zap className="w-4 h-4 text-amber-500 mb-1" />
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100">SRS 間隔重複</div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">抗遺忘智慧複習曲線</div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/60 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 text-left">
-              <Sparkles className="w-5 h-5 text-indigo-500 mb-1.5" />
+            <div className="p-3 rounded-2xl vm-card text-left">
+              <Sparkles className="w-4 h-4 text-indigo-500 mb-1" />
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100">AI 語法長難句</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">主謂賓結構深度解析</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">主詞動詞與子句結構解析</div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-slate-800/60 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 text-left">
-              <CloudCheck className="w-5 h-5 text-teal-500 mb-1.5" />
+            <div className="p-3 rounded-2xl vm-card text-left">
+              <CloudCheck className="w-4 h-4 text-teal-500 mb-1" />
               <div className="text-xs font-bold text-slate-800 dark:text-slate-100">跨裝置雲端同步</div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">學習進度隨時無縫接軌</div>
             </div>
@@ -110,7 +133,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
         {/* Right Side: Authentication Box */}
         <div className="w-full max-w-md">
-          <div className="bg-white/85 dark:bg-slate-900/85 backdrop-blur-2xl p-7 sm:p-9 rounded-3xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xl shadow-indigo-500/10 space-y-6">
+          <div className="vm-card-elevated p-7 sm:p-9 space-y-6">
             <div className="text-center space-y-2">
               <h2 className="text-xl font-bold text-slate-900 dark:text-white">
                 歡迎使用 VocabMin
@@ -142,7 +165,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <button
                 onClick={onGoogleLogin}
                 disabled={isLoggingIn}
-                className="w-full py-3.5 px-5 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-bold text-sm shadow-sm hover:shadow-md transition-all flex items-center justify-center gap-3 group relative overflow-hidden disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full min-h-[48px] py-3 px-5 vm-btn-secondary text-sm group relative overflow-hidden disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {/* Official Google G Logo */}
                 <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24">
@@ -177,7 +200,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <button
                 onClick={onAnonymousLogin}
                 disabled={isLoggingIn}
-                className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-sm shadow-md shadow-indigo-500/20 hover:shadow-lg hover:shadow-indigo-500/30 transition-all flex items-center justify-center gap-2 group disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full min-h-[48px] py-3 px-5 vm-btn-primary text-sm group"
               >
                 <Sparkles className="w-4 h-4 text-indigo-200 group-hover:rotate-12 transition-transform" />
                 <span>訪客體驗（免註冊匿名登入）</span>
@@ -201,7 +224,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       {/* Footer */}
       <footer className="w-full max-w-6xl mx-auto px-6 py-4 text-center text-xs text-slate-400 dark:text-slate-600">
-        VocabMin 智慧英文學習平台 • v1.5.0
+        VocabMin 智慧英文學習平台 • v{APP_VERSION}
       </footer>
     </div>
   );

@@ -1,7 +1,6 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Plus,
-  GraduationCap,
   Sparkles,
   List,
   Search,
@@ -19,7 +18,6 @@ import {
   Quote,
   Flame,
   Check,
-  ChevronRight,
   X,
   GripVertical,
   Columns2,
@@ -27,9 +25,6 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
-  Sliders,
-  Layers,
-  Wand2,
   Zap,
   Calendar,
   AlertCircle,
@@ -57,7 +52,6 @@ import {
   DEFAULT_HOME_CONFIG,
   getQuoteForToday,
   getRootForToday,
-  EtymologyRoot,
   HomeCardStyle,
   WIDGET_METAS,
   WidgetId,
@@ -66,11 +60,12 @@ import {
   HomeWidgetItem
 } from '../utils/homeConfig';
 import { WidgetGalleryDrawer } from './WidgetGalleryDrawer';
+import type { ActiveStudyQuestion } from './StudyHubView';
 
 interface HomeViewProps {
   words: Word[];
   setTab: (tab: ViewTab) => void;
-  onOpenAdd: () => void;
+  onOpenAdd: (initialTerm?: string) => void;
   onSelectWord: (word: Word) => void;
   settings: AppSettings;
   dueWordsCount: number;
@@ -84,6 +79,8 @@ interface HomeViewProps {
   onUpdateHomeConfig?: (newConfig: HomeConfig) => void;
   isEditMode?: boolean;
   onToggleEditMode?: (mode: boolean) => void;
+  onActiveStudyQuestionChange?: (q: ActiveStudyQuestion | null) => void;
+  onRecordQuizActivity?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -102,7 +99,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenCustomizeHome,
   onUpdateHomeConfig,
   isEditMode: propIsEditMode,
-  onToggleEditMode
+  onToggleEditMode,
+  onActiveStudyQuestionChange,
+  onRecordQuizActivity
 }) => {
   const t = TRANSLATIONS[settings.lang];
   const [searchTerm, setSearchTerm] = useState('');
@@ -242,14 +241,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setTimeout(() => setQuickAddSuccess(false), 2500);
   };
 
-  // Speed Quiz Widget State & Logic
+  // Speed Quiz Widget State & Logic (streak persisted daily per user)
+  const speedStreakStorageKey = useMemo(() => {
+    const today = getLocalDateString();
+    return `vocabmin_speed_streak_${today}_${user?.uid || 'guest'}`;
+  }, [user?.uid]);
+
   const [speedQuizTargetWord, setSpeedQuizTargetWord] = useState<Word | null>(null);
   const [speedQuizOptions, setSpeedQuizOptions] = useState<
     { text: string; isCorrect: boolean; isAcceptable?: boolean }[]
   >([]);
   const [speedQuizSelectedIdx, setSpeedQuizSelectedIdx] = useState<number | null>(null);
   const [speedQuizAnswered, setSpeedQuizAnswered] = useState(false);
-  const [speedQuizScore, setSpeedQuizScore] = useState(0);
+  const [speedQuizScore, setSpeedQuizScore] = useState<number>(() => {
+    try {
+      const today = getLocalDateString();
+      const raw = localStorage.getItem(`vocabmin_speed_streak_${today}_${user?.uid || 'guest'}`);
+      return raw ? Math.max(0, parseInt(raw, 10) || 0) : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(speedStreakStorageKey, String(speedQuizScore));
+    } catch {}
+  }, [speedQuizScore, speedStreakStorageKey]);
 
   const initSpeedQuiz = () => {
     if (!words.length) {
@@ -277,9 +295,94 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setSpeedQuizAnswered(false);
   };
 
+  // Keep SpeedQuiz target/options in sync when target word is edited or language changes (B-小1)
+  const speedQuizTargetSig = useMemo(() => {
+    if (!speedQuizTargetWord) return '';
+    const latest = words.find((w) => w.id === speedQuizTargetWord.id);
+    if (!latest) return 'MISSING';
+    return `${latest.id}|${latest.term}|${latest.pos}|${latest.def}|${latest.defEn || ''}|${latest.ex || ''}`;
+  }, [words, speedQuizTargetWord]);
+
+  useEffect(() => {
+    if (!speedQuizTargetWord) return;
+    if (speedQuizTargetSig === 'MISSING') {
+      initSpeedQuiz();
+      return;
+    }
+    const latest = words.find((w) => w.id === speedQuizTargetWord.id);
+    if (!latest) return;
+    const validWords = words.filter((w) => w.def && w.def.trim().length > 0);
+    const pool = validWords.length > 0 ? validWords : words;
+    const safeOpts = generateSafeQuizOptions(latest, pool, settings.lang);
+    setSpeedQuizTargetWord(latest);
+    setSpeedQuizOptions(
+      safeOpts.options.map((text, idx) => ({
+        text,
+        isCorrect: idx === safeOpts.correctOptionIndex,
+        isAcceptable: safeOpts.acceptableOptionIndices.includes(idx)
+      }))
+    );
+    setSpeedQuizSelectedIdx(null);
+    setSpeedQuizAnswered(false);
+  }, [settings.lang, speedQuizTargetSig]);
+
   useEffect(() => {
     initSpeedQuiz();
   }, [words.length]);
+
+  const isSpeedQuizEnabled = useMemo(() => {
+    const activeCfg = propHomeConfig || localHomeConfig;
+    return activeCfg.widgets.some((w) => w.id === 'speedQuiz' && w.enabled);
+  }, [propHomeConfig, localHomeConfig]);
+
+  // Sync active Home Speed Quiz question to Floating AI Assistant context (anti-spoiler before answer, B-小1)
+  useEffect(() => {
+    if (!onActiveStudyQuestionChange) return;
+    if (isSpeedQuizEnabled && speedQuizTargetWord) {
+      const letters = ['A', 'B', 'C', 'D'];
+      const labeledOptions = speedQuizOptions.map((o, idx) => `${letters[idx] || idx + 1}. ${o.text}`);
+      const selectedLabel =
+        speedQuizSelectedIdx !== null && speedQuizOptions[speedQuizSelectedIdx]
+          ? `${letters[speedQuizSelectedIdx] || speedQuizSelectedIdx + 1}. ${speedQuizOptions[speedQuizSelectedIdx].text}`
+          : null;
+      onActiveStudyQuestionChange({
+        mode: 'speedQuiz',
+        currentIndex: 1,
+        totalQuestions: 1,
+        term: speedQuizTargetWord.term,
+        pos: speedQuizTargetWord.pos,
+        def: speedQuizAnswered ? getWordDisplayDef(speedQuizTargetWord, settings.lang) : '',
+        defEn: speedQuizAnswered ? speedQuizTargetWord.defEn : undefined,
+        sentence: speedQuizAnswered ? speedQuizTargetWord.ex : undefined,
+        options: labeledOptions,
+        isAnswered: speedQuizAnswered,
+        userAnswer: selectedLabel,
+        isCorrect:
+          speedQuizAnswered && speedQuizSelectedIdx !== null
+            ? Boolean(
+                speedQuizOptions[speedQuizSelectedIdx]?.isCorrect ||
+                  speedQuizOptions[speedQuizSelectedIdx]?.isAcceptable
+              )
+            : undefined
+      });
+    } else {
+      onActiveStudyQuestionChange(null);
+    }
+  }, [
+    onActiveStudyQuestionChange,
+    isSpeedQuizEnabled,
+    speedQuizTargetWord,
+    speedQuizOptions,
+    speedQuizSelectedIdx,
+    speedQuizAnswered,
+    settings.lang
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onActiveStudyQuestionChange?.(null);
+    };
+  }, [onActiveStudyQuestionChange]);
 
   const handleSelectSpeedQuizOption = (idx: number) => {
     if (speedQuizAnswered || !speedQuizTargetWord) return;
@@ -299,12 +402,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
       }
     }
 
+    onRecordQuizActivity?.();
+
     if (isCorrect) {
       setSpeedQuizScore((prev) => prev + 1);
       tts.speak(speedQuizTargetWord.term);
       try {
         confetti({ particleCount: 20, spread: 50 });
       } catch {}
+    } else {
+      setSpeedQuizScore(0);
     }
   };
 
@@ -384,6 +491,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       isToday: boolean;
       isCompleted: boolean;
       count: number;
+      added: number;
+      reviewed: number;
+      quizzes: number;
     }[] = [];
 
     const now = new Date();
@@ -406,12 +516,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
         dateNum: d.getDate(),
         isToday,
         isCompleted,
-        count
+        count,
+        added: stat?.added || 0,
+        reviewed: stat?.reviewed || 0,
+        quizzes: stat?.quizzes || 0
       });
     }
 
     return days;
   }, [dailyStats, settings.lang]);
+
+  // Unique terms count (matches WordListView & AI Context)
+  const uniqueTermsCount = useMemo(() => {
+    const s = new Set<string>();
+    words.forEach((w) => {
+      const k = (w.term || '').trim().toLowerCase();
+      if (k) s.add(k);
+    });
+    return s.size;
+  }, [words]);
 
   // Stumble Weak Words (Lvl 0 and 1)
   const stumbleWordsList = useMemo(() => {
@@ -440,7 +563,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return Math.round((score / words.length) * 100);
   }, [words.length, levelCounts]);
 
-  // Search suggestions
+  // Search suggestions (term, Chinese def, English def, or POS)
   const searchResults = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return [];
@@ -449,6 +572,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         (w) =>
           w.term.toLowerCase().includes(q) ||
           w.def.toLowerCase().includes(q) ||
+          (w.pos && w.pos.toLowerCase().includes(q)) ||
           (w.defEn && w.defEn.toLowerCase().includes(q))
       )
       .slice(0, 6);
@@ -517,12 +641,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const getCardStyleClass = (style: HomeCardStyle) => {
     switch (style) {
       case 'glass':
-        return 'bg-white/70 dark:bg-slate-800/70 backdrop-blur-md border border-slate-200/60 dark:border-slate-700/60 shadow-md';
+        return 'vm-card-elevated';
       case 'vibrant':
-        return `bg-gradient-to-br ${currentTheme.glowBg} bg-white/95 dark:bg-slate-800/90 border ${currentTheme.borderActive} shadow-sm`;
+        return `bg-gradient-to-br ${currentTheme.glowBg} vm-card border ${currentTheme.borderActive}`;
       case 'modern':
       default:
-        return 'bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 shadow-sm';
+        return 'vm-card';
     }
   };
 
@@ -812,7 +936,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     <div className="max-w-5xl mx-auto py-4 sm:py-7 px-3 sm:px-6 space-y-5 animate-enter relative">
       {/* 1. Mobile-OS Style In-Place Edit Mode Control Bar (貼近手機桌面編輯模式) */}
       {isEditMode ? (
-        <section className="sticky top-2 z-40 p-3 sm:p-4 rounded-3xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-2 border-indigo-500/80 shadow-2xl flex flex-col gap-3 animate-enter">
+        <section className="sticky top-16 z-30 p-3 sm:p-4 rounded-3xl bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-2 border-indigo-500/80 shadow-2xl flex flex-col gap-3 animate-enter">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="flex h-3 w-3 relative">
@@ -950,41 +1074,51 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
       ) : (
-        /* Normal Header Banner */
-        <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80 pb-4">
-          <div>
-            <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
-              {dateFormatted}
+        /* Editorial Hero Header Banner with 3D Clay Mascot */
+        <section className="vm-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative overflow-hidden">
+          <div className="flex items-center gap-3.5 sm:gap-4 relative z-10 min-w-0">
+            <img
+              src="/assets/ui/mascot-logo.png"
+              alt="VocabMin 吉祥物"
+              width={56}
+              height={56}
+              decoding="async"
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover shadow-md shadow-indigo-500/15 ring-1 ring-black/5 dark:ring-white/10 shrink-0 animate-vm-float"
+            />
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 tracking-wide mb-0.5">
+                {dateFormatted}
+              </div>
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+                {greeting}
+              </h1>
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
+                透過間隔演算法持續溫習，將短時記憶穩固為長期知識資產。
+              </p>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-              <span>{greeting}</span>
-            </h1>
-            <p className="hidden sm:block text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-xl">
-              透過智能間隔演算法持續溫習，將短時記憶穩固為長期知識資產。
-            </p>
           </div>
 
           {/* Top Actions & Quick Metrics */}
-          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-            <div className="flex items-center gap-3 text-xs font-medium text-slate-600 dark:text-slate-300">
-              <div>
+          <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 relative z-10">
+            <div className="flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-[var(--vm-surface-muted)] border border-[var(--vm-border)] text-xs font-medium text-slate-600 dark:text-slate-300">
+              <div className="text-center">
                 <span className="text-slate-400 block text-[10px]">單字總量</span>
-                <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tabular-nums">
-                  {words.length}
+                <span className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                  {uniqueTermsCount}
                 </span>
               </div>
-              <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
-              <div>
+              <div className="w-px h-7 bg-slate-200 dark:bg-slate-700" />
+              <div className="text-center">
                 <span className="text-slate-400 block text-[10px]">掌握度</span>
-                <span className={`text-base sm:text-lg font-bold tabular-nums ${currentTheme.textAccent}`}>
+                <span className={`text-base sm:text-lg font-extrabold tabular-nums ${currentTheme.textAccent}`}>
                   {masteryPercentage}%
                 </span>
               </div>
-              <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
-              <div>
+              <div className="w-px h-7 bg-slate-200 dark:bg-slate-700" />
+              <div className="text-center">
                 <span className="text-slate-400 block text-[10px]">待複習</span>
                 <span
-                  className={`text-base sm:text-lg font-bold tabular-nums ${
+                  className={`text-base sm:text-lg font-extrabold tabular-nums ${
                     dueWordsCount > 0 ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400'
                   }`}
                 >
@@ -996,10 +1130,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {/* Enter In-Place Edit Mode Button */}
             <button
               onClick={() => setIsEditMode(true)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition active:scale-95 border ${currentTheme.badgeBg} ${currentTheme.badgeText} border-indigo-200/50 dark:border-indigo-800/50 hover:shadow-xs`}
+              className="vm-btn-secondary px-3 py-2.5 text-xs min-h-[42px]"
               title="進入主畫面桌面編輯模式"
             >
-              <Palette className="w-3.5 h-3.5" />
+              <Palette className="w-3.5 h-3.5 text-indigo-500" />
               <span className="hidden sm:inline">編輯桌面</span>
             </button>
           </div>
@@ -1044,7 +1178,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 return renderWidgetWrapper(
                   widget,
                   index,
-                  dueWordsCount > 0 ? (
+                  words.length === 0 ? (
+                    <div
+                      className={`p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all ${cardStyleClass}`}
+                    >
+                      <div className="flex items-center gap-4">
+                        <img
+                          src="/assets/ui/empty-words.jpg"
+                          alt="開始新增單字插圖"
+                          width={96}
+                          height={96}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover shadow-sm ring-1 ring-black/5 dark:ring-white/10 shrink-0"
+                        />
+                        <div>
+                          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                            開始建立您的專屬單字庫
+                          </h2>
+                          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-md leading-relaxed">
+                            目前尚未收錄任何單字，新增第一筆單字即可開啟智能間隔複習與即時速測。
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <button
+                          onClick={() => !isEditMode && onOpenAdd()}
+                          className="vm-btn-primary px-5 py-2.5 min-h-[44px] text-xs sm:text-sm whitespace-nowrap"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>新增單字</span>
+                        </button>
+                        <button
+                          onClick={() => !isEditMode && setTab('ai')}
+                          className="vm-btn-secondary px-3.5 py-2.5 min-h-[44px] text-xs whitespace-nowrap"
+                        >
+                          前往 AI 助手 →
+                        </button>
+                      </div>
+                    </div>
+                  ) : dueWordsCount > 0 ? (
                     <div
                       className={`p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all ${cardStyleClass} border-teal-200/80 dark:border-teal-800/50`}
                     >
@@ -1097,7 +1270,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           className="px-3 py-1.5 rounded-lg text-xs font-semibold text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950/40 transition flex items-center gap-1"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          <span>AI 語伴對話 →</span>
+                          <span>前往 AI 助手 →</span>
                         </button>
                       </div>
                     </div>
@@ -1129,7 +1302,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           }}
                           disabled={isEditMode}
                           placeholder="搜尋字庫單字、中文釋義或詞性..."
-                          className={`w-full pl-10 pr-12 py-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 shadow-sm ${currentTheme.ring} outline-none text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition`}
+                          className={`w-full pl-10 pr-12 py-3 rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 shadow-sm ${currentTheme.ring} focus:ring-2 outline-none text-xs sm:text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition`}
                         />
                         {searchTerm && (
                           <button
@@ -1140,7 +1313,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           </button>
                         )}
 
-                        {/* Autocomplete Dropdown */}
+                        {/* Autocomplete Dropdown / Empty State */}
                         {!isEditMode && searchResults.length > 0 && (
                           <div className="absolute w-full mt-2 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden z-40 max-h-72 overflow-y-auto">
                             {searchResults.map((item) => (
@@ -1154,7 +1327,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               >
                                 <div className="min-w-0 pr-3">
                                   <div className="flex items-center gap-2">
-                                    <span className="font-bold text-sm text-slate-900 dark:text-white capitalize group-hover:text-indigo-600 transition-colors">
+                                    <span className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-indigo-600 transition-colors">
                                       {item.term}
                                     </span>
                                     <span className="text-[10px] font-semibold text-slate-400">
@@ -1170,6 +1343,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 </span>
                               </div>
                             ))}
+                          </div>
+                        )}
+                        {!isEditMode && searchTerm.trim().length > 0 && searchResults.length === 0 && (
+                          <div className="absolute w-full mt-2 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 p-3.5 z-40 space-y-2.5">
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              單字庫中找不到符合「<span className="font-bold text-slate-700 dark:text-slate-200">{searchTerm.trim()}</span>」的結果
+                              {/[\u4e00-\u9fa5]/.test(searchTerm) ? '（此搜尋框僅篩選已收錄的單字與釋義）。' : '。'}
+                            </p>
+                            {/[\u4e00-\u9fa5]/.test(searchTerm) ? (
+                              onStartAIChat && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const q = searchTerm.trim();
+                                    setSearchTerm('');
+                                    onStartAIChat(`請問「${q}」的英文怎麼說？請推薦 2-3 個最道地的英文單字或片語並附上例句。`);
+                                  }}
+                                  className="w-full py-2 px-3 rounded-lg bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  <span>問 AI「{searchTerm.trim()}」的英文怎麼說</span>
+                                </button>
+                              )
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const q = searchTerm.trim();
+                                  setSearchTerm('');
+                                  onOpenAdd(q);
+                                }}
+                                className="w-full py-2 px-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>立即查詢並新增「{searchTerm.trim()}」至字庫</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1406,9 +1616,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <div className="space-y-3">
                         <div className="flex items-center justify-between bg-slate-50/80 dark:bg-slate-900/40 p-3 rounded-xl border border-slate-100 dark:border-slate-800">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-base sm:text-lg text-slate-900 dark:text-white capitalize">
+                            <span className="font-bold text-base sm:text-lg text-slate-900 dark:text-white">
                               {speedQuizTargetWord.term}
                             </span>
+                            {speedQuizTargetWord.phonetic && (
+                              <span className="text-[11px] font-mono text-slate-400">
+                                {speedQuizTargetWord.phonetic}
+                              </span>
+                            )}
                             <span className="text-xs font-semibold text-slate-400">
                               {speedQuizTargetWord.pos}
                             </span>
@@ -1452,7 +1667,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 onClick={() => handleSelectSpeedQuizOption(optIdx)}
                                 className={`p-2.5 rounded-xl border text-xs text-left transition font-medium flex items-center justify-between gap-2 ${btnStyle}`}
                               >
-                                <span className="line-clamp-2">{opt.text}</span>
+                                <span className="flex items-start gap-2 min-w-0">
+                                  <span className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                    speedQuizAnswered && (opt.isCorrect || (isChosen && opt.isAcceptable) || isChosen)
+                                      ? 'bg-white/20 text-white'
+                                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                                  }`}>
+                                    {['A', 'B', 'C', 'D'][optIdx] || optIdx + 1}
+                                  </span>
+                                  <span className="line-clamp-2">{opt.text}</span>
+                                </span>
                                 {speedQuizAnswered && isMatch && (
                                   <Check className="w-3.5 h-3.5 shrink-0" />
                                 )}
@@ -1548,8 +1772,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               <div className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
                             )}
                           </div>
-                          <span className="text-[9px] font-mono mt-1 text-slate-400">
-                            {d.count > 0 ? `${d.count}詞` : '-'}
+                          <span
+                            className="text-[9px] font-mono mt-1 text-slate-400"
+                            title={`新增 ${d.added} · 複習 ${d.reviewed} · 測驗 ${d.quizzes}`}
+                          >
+                            {d.count > 0 ? `${d.count}次` : '-'}
                           </span>
                         </div>
                       ))}
@@ -1607,7 +1834,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           >
                             <div className="min-w-0 pr-3">
                               <div className="flex items-center gap-2">
-                                <span className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors capitalize">
+                                <span className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors">
                                   {w.term}
                                 </span>
                                 <span className="text-[10px] font-semibold text-slate-400">
@@ -1636,6 +1863,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             </div>
                           </div>
                         ))}
+                      </div>
+                    ) : words.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400 flex flex-col items-center gap-1.5">
+                        <BookOpen className="w-6 h-6 text-slate-300 dark:text-slate-600 mb-0.5" />
+                        <span className="font-bold text-slate-600 dark:text-slate-300">單字庫目前為空</span>
+                        <span>新增單字後將自動追蹤您的生疏弱點。</span>
                       </div>
                     ) : (
                       <div className="py-6 text-center text-xs text-slate-400 flex flex-col items-center gap-1.5">
@@ -1806,7 +2039,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800 hover:border-sky-400/80 transition group"
                         >
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-sm text-slate-900 dark:text-white capitalize group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors">
+                            <span className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-sky-600 dark:group-hover:text-sky-400 transition-colors">
                               {exItem.word}
                             </span>
                             <button
@@ -1841,8 +2074,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className={`p-4 sm:p-5 rounded-2xl ${cardStyleClass} space-y-3.5`}>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-orange-50 dark:bg-orange-950/60 text-orange-500 flex items-center justify-center">
-                          <Flame className="w-4 h-4" />
+                        <div className="w-9 h-9 rounded-xl overflow-hidden shadow-xs ring-1 ring-black/5 dark:ring-white/10 shrink-0">
+                          <img
+                            src="/assets/ui/badge-streak.jpg"
+                            alt="連續學習徽章"
+                            width={56}
+                            height={56}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <div>
                           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1878,8 +2119,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     {/* Goal Progress Bar */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-semibold">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          已複習 {reviewedToday} / {dailyGoalTarget} 字
+                        <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap">
+                          <span>已複習 {reviewedToday} / {dailyGoalTarget} 字</span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                          <span className="text-indigo-600 dark:text-indigo-400">測驗 {todayStat.quizzes || 0} 次</span>
                         </span>
                         <span className={`font-bold font-mono ${currentTheme.textAccent}`}>
                           {goalPercent}%
@@ -1953,9 +2196,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
-                            <h4 className="text-lg font-black text-slate-900 dark:text-white capitalize">
+                            <h4 className="text-lg font-black text-slate-900 dark:text-white">
                               {currentWord.term}
                             </h4>
+                            {currentWord.phonetic && (
+                              <span className="text-[11px] font-mono text-slate-400">
+                                {currentWord.phonetic}
+                              </span>
+                            )}
                             <button
                               onClick={() => tts.speak(currentWord.term)}
                               className="p-1 text-slate-400 hover:text-indigo-500"
@@ -2040,7 +2288,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <div>
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-1.5">
-                                  <span className={`font-bold text-sm text-slate-900 dark:text-white group-hover:${currentTheme.textAccent} transition-colors capitalize`}>
+                                  <span className={`font-bold text-sm text-slate-900 dark:text-white group-hover:${currentTheme.textAccent} transition-colors`}>
                                     {word.term}
                                   </span>
                                   <span className="text-[10px] font-semibold text-slate-400">
@@ -2148,7 +2396,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-bold text-slate-400">焦點單字:</span>
-                        <span className="font-bold text-slate-800 dark:text-white capitalize">
+                        <span className="font-bold text-slate-800 dark:text-white">
                           {dailyQuote.vocabulary.word}
                         </span>
                         <span className="text-[10px] font-mono text-slate-400">
@@ -2208,41 +2456,52 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     {featuredArticle && (
                       <div
                         onClick={() => !isEditMode && setTab('reader')}
-                        className="p-4 rounded-xl bg-gradient-to-br from-amber-50/50 via-slate-50 to-orange-50/30 dark:from-slate-800/80 dark:via-slate-800/60 dark:to-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 hover:border-amber-400 transition-all cursor-pointer group"
+                        className="rounded-2xl overflow-hidden border border-[var(--vm-border)] hover:border-amber-400/70 transition-all cursor-pointer group bg-[var(--vm-surface-muted)]"
                       >
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-black bg-amber-500 text-white">
+                        <div className="relative h-28 sm:h-36 w-full overflow-hidden">
+                          <img
+                            src="/assets/ui/article-cover.jpg"
+                            alt="精選文章閱讀封面"
+                            width={430}
+                            height={242}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/15 to-transparent" />
+                          <div className="absolute top-3 left-3 flex items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white shadow-sm">
                               今日精選 · {featuredArticle.level}
                             </span>
-                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/40 backdrop-blur-sm text-white">
                               {featuredArticle.category}
                             </span>
                           </div>
-                          <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                          <span className="absolute bottom-2.5 right-3 flex items-center gap-1 text-[11px] font-semibold text-white/95">
                             <Clock className="w-3 h-3" />
                             <span>約 {featuredArticle.readTimeMinutes} 分鐘</span>
                           </span>
                         </div>
+                        <div className="p-4">
+                          <h4 className="font-bold text-base text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors mb-1">
+                            {featuredArticle.title}
+                          </h4>
 
-                        <h4 className="font-bold text-base text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors mb-1">
-                          {featuredArticle.title}
-                        </h4>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed mb-3">
+                            {featuredArticle.summary || featuredArticle.content.slice(0, 120) + '...'}
+                          </p>
 
-                        <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed mb-3">
-                          {featuredArticle.summary || featuredArticle.content.slice(0, 120) + '...'}
-                        </p>
-
-                        <div className="flex items-center justify-between pt-2 border-t border-amber-200/40 dark:border-slate-700/60 text-xs">
-                          <span className="text-slate-400">
-                            {featuredArticle.savedWordTerms.length > 0
-                              ? `已收錄 ${featuredArticle.savedWordTerms.length} 個生詞`
-                              : '支援即時點詞查義與發音'}
-                          </span>
-                          <span className="font-extrabold text-amber-600 dark:text-amber-400 group-hover:translate-x-1 transition-transform flex items-center gap-1">
-                            <span>立即閱讀</span>
-                            <span>→</span>
-                          </span>
+                          <div className="flex items-center justify-between pt-2 border-t border-[var(--vm-border)] text-xs">
+                            <span className="text-slate-400">
+                              {featuredArticle.savedWordTerms.length > 0
+                                ? `已收錄 ${featuredArticle.savedWordTerms.length} 個生詞`
+                                : '支援即時點詞查義與發音'}
+                            </span>
+                            <span className="font-extrabold text-amber-600 dark:text-amber-400 group-hover:translate-x-1 transition-transform flex items-center gap-1">
+                              <span>立即閱讀</span>
+                              <span>→</span>
+                            </span>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -2290,7 +2549,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           value={quickPos}
                           onChange={(e) => setQuickPos(e.target.value as POS)}
                           disabled={isEditMode}
-                          className="col-span-5 px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs font-bold outline-none cursor-pointer"
+                          className="col-span-5 px-2 py-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-xs font-bold focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                         >
                           <option value="n.">名詞 (n.)</option>
                           <option value="v.">動詞 (v.)</option>
@@ -2378,7 +2637,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <span>進入桌面編輯模式</span>
             </button>
             <button
-              onClick={onOpenAdd}
+              onClick={() => onOpenAdd()}
               className={`hover:${currentTheme.textAccent} transition flex items-center gap-1`}
             >
               <Plus className="w-3.5 h-3.5" />

@@ -5,7 +5,7 @@ import { POS } from '../types';
  * into one of VocabMin's recognized POS types: 'n.' | 'v.' | 'adj.' | 'adv.' | 'phr.' | 'other'
  */
 export function normalizePos(posStr?: string): POS {
-  if (!posStr) return 'n.';
+  if (!posStr) return 'other';
   const p = posStr.trim().toLowerCase();
   if (p === 'phr.' || p === 'phr' || p.startsWith('phr ') || p.includes('phrase') || p.includes('idiom') || p.includes('片語') || p.includes('詞組') || p.includes('短語')) return 'phr.';
   if (p === 'adv.' || p === 'adv' || p.startsWith('adv ') || p.includes('adverb') || p.includes('副詞')) return 'adv.';

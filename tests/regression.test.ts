@@ -1,0 +1,1368 @@
+/**
+ * VocabMin Round 2 Persistent Regression Test Suite
+ * Run with: npm test (tsx --test tests/regression.test.ts)
+ *
+ * Covers P0/P1 pure logic & firestore.rules compliance:
+ * - parseBulkText (JSON phonetic/isStarred/lastReview:0, mixed CSV + plain English, A-S1, A-S2)
+ * - reconcileLocalAndCloudData (dirty offline edits, newer SRS, offline reset, stats max, dirty settings)
+ * - toCloudSafeWord (firestore.rules hasOnly whitelist + deleteField sentinel preservation)
+ * - word meta delete/clear/rename lifecycle
+ * - cloze.ts (inflections, A-S4 multi-form, A-S6 phrases, leak-proof fallback)
+ * - srs.ts (interval=0 upgrade, A-S8 max 1-level decay, A-S9 Hard interval shortening)
+ * - sanitizeReadingQuizQuestions (remap after empty filter, drop invalid, 0-based explanation rewrite)
+ * - postProcessQuizCoachQuestions (drop invalid/short, inflected stem masking, anti-pattern shuffle)
+ * - parseJsonSafe & parseAiJson (B-小2 embedded fence / 1-item array, empty 502 guard)
+ * - isSameMeaning (cross-POS exact, substring ratio, parenthetical preservation, safe 'other')
+ * - filterExtractedVocabularyWithMeta (source-text grounding, basic word exclusion, A2-only relax)
+ * - sanitizeChineseDef (B-小3 idiom preservation + particle stutter fix)
+ * - validateWritingClinicResult (upgradedVocabulary grounding + demonstrative drift warning)
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// Provide a minimal in-memory localStorage stub BEFORE importing storage.ts
+const mockStore = new Map<string, string>();
+(globalThis as any).localStorage = {
+  getItem: (k: string) => (mockStore.has(k) ? mockStore.get(k)! : null),
+  setItem: (k: string, v: string) => {
+    mockStore.set(k, String(v));
+  },
+  removeItem: (k: string) => {
+    mockStore.delete(k);
+  },
+  clear: () => {
+    mockStore.clear();
+  }
+};
+
+import { storage, reconcileLocalAndCloudData, DEFAULT_SETTINGS } from '../src/services/storage';
+import { calculateNextReview, applySRSDecay } from '../src/services/srs';
+import { generateClozeData, isClozeAnswerCorrect } from '../src/utils/cloze';
+import { isSameMeaning } from '../src/utils/meaningDedupe';
+import {
+  parseJsonSafe,
+  parseAiJson,
+  sanitizeChineseDef,
+  normalizeTaiwanGrammarTerms,
+  normalizeOptionNumberReferences,
+  stripOptionPrefix,
+  sanitizeReadingQuizQuestions,
+  postProcessQuizCoachQuestions,
+  resolveWordAllMeaningsStatus,
+  sanitizeSmartCategorizeGroups,
+  filterExtractedVocabularyWithMeta,
+  validateWritingClinicResult
+} from '../src/utils/serverHelpers';
+import {
+  isValidFirestoreDocId,
+  mapBulkWordsToParsedItems,
+  mapSelectedBatchToPartialWords,
+  prepareWordsToAdd,
+  sanitizeExtensionWordPayload,
+  mergeImportedWords,
+  mergeDailyStats
+} from '../src/utils/wordBatch';
+import {
+  executeCloudPullReconciliation,
+  executeDeleteCategory,
+  executeManualPush,
+  executeRenameCategory,
+  executeUpdateTermsCategory,
+  type CloudPullPayload,
+  type SyncAdapter
+} from '../src/utils/syncOrchestrator';
+import {
+  syncInertForElement,
+  resolveTabTrapAction,
+  type MinimalDomNode
+} from '../src/utils/useDialogA11y';
+import type { AppSettings, Article, DailyStats, Word } from '../src/types';
+
+function makeWord(overrides: Partial<Word> = {}): Word {
+  const now = Date.now();
+  return {
+    id: overrides.id || 'w-test-1',
+    term: overrides.term || 'epiphany',
+    pos: overrides.pos || 'n.',
+    def: overrides.def || '頓悟',
+    defEn: overrides.defEn,
+    ex: overrides.ex || 'She had a sudden epiphany.',
+    category: overrides.category,
+    phonetic: overrides.phonetic,
+    isStarred: overrides.isStarred,
+    level: overrides.level ?? 0,
+    interval: overrides.interval ?? 1,
+    easeFactor: overrides.easeFactor ?? 2.5,
+    timestamp: overrides.timestamp ?? now,
+    lastReview: overrides.lastReview ?? now,
+    nextReview: overrides.nextReview ?? now + 86400000
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. parseBulkText (#1, #2, A-S1, A-S2)
+// ---------------------------------------------------------------------------
+test('parseBulkText: JSON preserves phonetic, isStarred, and lastReview: 0', () => {
+  const json = JSON.stringify([
+    {
+      term: 'resilient',
+      pos: 'adj.',
+      def: '有彈性的',
+      phonetic: '/rɪˈzɪljənt/',
+      isStarred: true,
+      level: 2,
+      interval: 14,
+      lastReview: 0,
+      timestamp: 1700000000000,
+      nextReview: 1700500000000
+    }
+  ]);
+  const res = storage.parseBulkText(json);
+  assert.equal(res.format, 'json');
+  assert.equal(res.added.length, 1);
+  assert.equal(res.added[0].phonetic, '/rɪˈzɪljənt/');
+  assert.equal(res.added[0].isStarred, true);
+  assert.equal(res.added[0].lastReview, 0);
+  assert.equal(res.added[0].timestamp, 1700000000000);
+});
+
+test('parseBulkText: mixed CSV + plain English list preserves invalidLines (#1)', () => {
+  const mixed = 'apple, n., 蘋果\nepiphany, resilient, flibberdaxle';
+  const res = storage.parseBulkText(mixed);
+  assert.equal(res.format, 'csv');
+  assert.equal(res.added.length, 1);
+  assert.equal(res.added[0].term, 'apple');
+  assert.deepEqual(res.invalidLines, ['epiphany, resilient, flibberdaxle']);
+});
+
+test('parseBulkText: valid 2-col CSV "apple, fruit" is NOT rejected (A-S1)', () => {
+  const res = storage.parseBulkText('apple, fruit');
+  assert.equal(res.added.length, 1);
+  assert.equal(res.added[0].term, 'apple');
+  assert.equal(res.added[0].def, 'fruit');
+  assert.equal(res.invalidLines.length, 0);
+});
+
+test('parseBulkText: 3-word plain English list is routed to invalidLines for AI lookup', () => {
+  const res = storage.parseBulkText('epiphany, resilient, flibberdaxle');
+  assert.equal(res.added.length, 0);
+  assert.equal(res.invalidLines.length, 1);
+});
+
+test('parseBulkText: multiline quoted CSV keeps record intact (A-S2)', () => {
+  const csv = 'word,pos,def,defEn,ex,level,interval,category\napple,n.,"蘋果\n紅色的水果","a round fruit","I ate an ""apple"".",1,3,水果';
+  const res = storage.parseBulkText(csv);
+  assert.equal(res.added.length, 1);
+  assert.equal(res.added[0].def, '蘋果\n紅色的水果');
+  assert.equal(res.added[0].ex, 'I ate an "apple".');
+  assert.equal(res.added[0].category, '水果');
+});
+
+// ---------------------------------------------------------------------------
+// 2. reconcileLocalAndCloudData (#3)
+// ---------------------------------------------------------------------------
+test('reconcileLocalAndCloudData: protects dirty offline edit, newer SRS, offline reset, stats max, and dirty settings', () => {
+  const base = 10000;
+  const cloudLastSyncedAt = 20000;
+
+  const cloudWords: Word[] = [
+    makeWord({ id: 'dirty-edit', term: 'alpha', def: 'old', lastReview: base }),
+    makeWord({ id: 'newer-srs', term: 'beta', def: 'same', level: 1, interval: 3, lastReview: 15000 }),
+    makeWord({ id: 'offline-reset', term: 'gamma', def: 'reset', level: 3, interval: 60, lastReview: 19000 })
+  ];
+  const localWords: Word[] = [
+    makeWord({ id: 'dirty-edit', term: 'alpha', def: 'edited offline', lastReview: base }),
+    makeWord({ id: 'newer-srs', term: 'beta', def: 'same', level: 2, interval: 14, lastReview: 25000 }),
+    makeWord({ id: 'offline-reset', term: 'gamma', def: 'reset', level: 0, interval: 1, lastReview: 0 })
+  ];
+
+  const rec = reconcileLocalAndCloudData({
+    localWords,
+    cloudWords,
+    localStats: { '2026-12-20': { added: 5, reviewed: 10, quizzes: 2 } },
+    cloudStats: { '2026-12-20': { added: 3, reviewed: 12, quizzes: 1 } },
+    localSettings: { ...DEFAULT_SETTINGS, darkMode: true, geminiApiKey: 'local-secret' },
+    cloudSettings: { darkMode: false, reviewLimit: 50 },
+    syncMeta: { dirtyWords: { 'dirty-edit': 25000, 'offline-reset': 26000 }, settingsDirtyAt: 27000 },
+    cloudLastSyncedAt
+  });
+
+  const byId = new Map(rec.mergedWords.map((w) => [w.id, w]));
+  assert.equal(byId.get('dirty-edit')?.def, 'edited offline');
+  assert.equal(byId.get('newer-srs')?.level, 2);
+  assert.equal(byId.get('offline-reset')?.level, 0);
+  assert.equal(byId.get('offline-reset')?.lastReview, 0);
+  assert.equal(rec.wordsToPush.length, 3);
+  assert.deepEqual(rec.mergedStats['2026-12-20'], { added: 5, reviewed: 12, quizzes: 2 });
+  assert.equal(rec.statsNeedPush, true);
+  assert.equal(rec.mergedSettings.darkMode, true);
+  assert.equal(rec.mergedSettings.geminiApiKey, 'local-secret');
+  assert.equal(rec.settingsNeedPush, true);
+});
+
+// ---------------------------------------------------------------------------
+// 3. toCloudSafeWord (#14) & word meta lifecycle (#15)
+// ---------------------------------------------------------------------------
+test('toCloudSafeWord: strips forbidden fields and preserves deleteField sentinel for cleared optional fields', () => {
+  const allowedKeys = new Set([
+    'id', 'term', 'pos', 'def', 'defEn', 'ex', 'category',
+    'level', 'interval', 'easeFactor', 'timestamp', 'lastReview', 'nextReview'
+  ]);
+  const w = makeWord({
+    phonetic: '/tɛst/',
+    isStarred: true,
+    category: undefined,
+    defEn: ''
+  });
+  const safe = storage.toCloudSafeWord({ ...w, updatedAt: 123 } as any, { clearEmptyOptional: true });
+  for (const k of Object.keys(safe)) {
+    assert.ok(allowedKeys.has(k), `Unexpected key in cloud payload: ${k}`);
+  }
+  assert.equal('phonetic' in safe, false);
+  assert.equal('isStarred' in safe, false);
+  assert.equal('updatedAt' in safe, false);
+  // deleteField() returns a Firestore FieldValue sentinel object (NOT stripped or turned into {})
+  assert.equal(typeof safe.category, 'object');
+  assert.notEqual(JSON.stringify(safe.category), '{}', 'deleteField sentinel must not be JSON-stringified');
+  assert.equal(typeof safe.defEn, 'object');
+});
+
+test('word meta lifecycle: rename and delete clean up sidecar storage (#15)', () => {
+  mockStore.clear();
+  storage.updateWordMeta('Apple', { phonetic: '/ˈæpəl/', isStarred: true }, 'u1');
+  storage.renameWordMeta('Apple', 'Pineapple', 'u1');
+  const afterRename = storage.getWordMetaMap('u1');
+  assert.equal(afterRename['apple'], undefined);
+  assert.equal(afterRename['pineapple']?.isStarred, true);
+  assert.equal(afterRename['pineapple']?.phonetic, '/ˈæpəl/');
+
+  storage.deleteWordMeta(['Pineapple'], 'u1');
+  assert.equal(storage.getWordMetaMap('u1')['pineapple'], undefined);
+  storage.updateWordMeta('Temp', { isStarred: true }, 'u1');
+  storage.clearWordMeta('u1');
+  assert.deepEqual(storage.getWordMetaMap('u1'), {});
+});
+
+// ---------------------------------------------------------------------------
+// 4. cloze.ts (inflections, A-S4, A-S6)
+// ---------------------------------------------------------------------------
+test('cloze.ts: collects multiple matched forms (A-S4) and returns intact fullSentence for phrases (A-S6)', () => {
+  const multi = generateClozeData({
+    term: 'negotiate',
+    pos: 'v.',
+    ex: 'They are negotiating now after having negotiated last week.'
+  });
+  assert.equal(multi.clozeSentence.includes('negotiating'), false);
+  assert.equal(multi.clozeSentence.includes('negotiated'), false);
+  assert.ok(isClozeAnswerCorrect('negotiate', multi.acceptableAnswers));
+  assert.ok(isClozeAnswerCorrect('negotiating', multi.acceptableAnswers));
+  assert.ok(isClozeAnswerCorrect('negotiated', multi.acceptableAnswers));
+
+  const phrase = generateClozeData({
+    term: 'take off',
+    pos: 'phr.',
+    ex: 'The plane took off on time.'
+  });
+  assert.equal(phrase.fullSentence, 'The plane took off on time.');
+  assert.equal(phrase.clozeSentence.toLowerCase().includes('took off'), false);
+
+  const fallback = generateClozeData({
+    term: 'epiphany',
+    pos: 'n.',
+    ex: 'This unrelated sentence mentions nothing relevant.'
+  });
+  assert.equal(fallback.clozeSentence.includes('unrelated'), false);
+  assert.equal(fallback.fullSentence.includes('epiphany'), true);
+});
+
+// ---------------------------------------------------------------------------
+// 5. srs.ts (interval=0 upgrade, A-S8 max 1-level decay, A-S9 Hard interval)
+// ---------------------------------------------------------------------------
+test('srs.ts: interval=0 upgrades on Good, Hard shortens interval (A-S9), decay steps down max 1 level (A-S8)', () => {
+  const newWord = makeWord({ level: 0, interval: 0, easeFactor: 2.5 });
+  const goodRes = calculateNextReview(newWord, 2);
+  assert.equal(goodRes.level, 1);
+
+  const familiar = makeWord({ level: 2, interval: 20, easeFactor: 2.5 });
+  const hardRes = calculateNextReview(familiar, 1);
+  assert.ok(hardRes.interval < 20, `Hard should shorten interval, got ${hardRes.interval}`);
+
+  const overdueMastered = makeWord({
+    id: 'm1',
+    level: 3,
+    interval: 60,
+    nextReview: Date.now() - 30 * 86400000
+  });
+  const { updated, count } = applySRSDecay([overdueMastered]);
+  assert.equal(count, 1);
+  assert.equal(updated[0].level, 2, 'Level 3 overdue >14d must step down at most 1 level to Level 2');
+});
+
+// ---------------------------------------------------------------------------
+// 6. sanitizeReadingQuizQuestions (#5) & postProcessQuizCoachQuestions (#6)
+// ---------------------------------------------------------------------------
+test('sanitizeReadingQuizQuestions: remaps index after filtering empty option, drops invalid, rewrites 選項 0', () => {
+  const result = sanitizeReadingQuizQuestions([
+    {
+      question: 'What is true?',
+      options: ['', 'Alpha', 'Beta', 'Gamma', 'Delta'],
+      correctAnswerIndex: 3, // 'Gamma' in pre-filter array -> index 2 after filtering ''
+      explanation: '選項 0 錯誤，正解符合原文。'
+    },
+    {
+      question: 'Bad index',
+      options: ['A', 'B', 'C', 'D'],
+      correctAnswerIndex: 9,
+      explanation: 'invalid'
+    },
+    {
+      question: 'Too few unique options',
+      options: ['Same', 'same', 'Beta', 'Gamma'],
+      correctAnswerIndex: 0,
+      explanation: 'dup'
+    }
+  ]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].options[result[0].correctAnswerIndex], 'Gamma');
+  assert.equal(result[0].explanation.includes('選項 0'), false);
+  assert.equal(result[0].explanation.includes('選項 A'), true);
+});
+
+test('postProcessQuizCoachQuestions: drops invalid index & <4 options, masks inflections, breaks patterns', () => {
+  const qs = postProcessQuizCoachQuestions(
+    [
+      {
+        stemEn: 'They negotiated a fair treaty yesterday.',
+        options: ['negotiate', 'abandon', 'consume', 'ignore'],
+        correctIndex: 0
+      },
+      {
+        stemEn: 'The invalid question has bad index.',
+        options: ['alpha', 'beta', 'gamma', 'delta'],
+        correctIndex: 5
+      },
+      {
+        stemEn: 'Only three options here.',
+        options: ['one', 'two', 'three'],
+        correctIndex: 0
+      }
+    ],
+    () => 0.5
+  );
+  assert.equal(qs.length, 1);
+  assert.equal(qs[0].stemEn.toLowerCase().includes('negotiated'), false);
+  assert.ok(qs[0].stemEn.includes('______'));
+  assert.equal(qs[0].options[qs[0].correctIndex], 'negotiate');
+});
+
+// ---------------------------------------------------------------------------
+// 7. parseJsonSafe (B-小2), parseAiJson (#7), sanitizeChineseDef (B-小3), grammar
+// ---------------------------------------------------------------------------
+test('parseJsonSafe & parseAiJson: handles embedded fence, 1-element array, and empty response', () => {
+  const embedded = 'Here is the JSON:\n```json\n[{"a":1}]\n```';
+  const arr = parseJsonSafe<any[]>(embedded);
+  assert.ok(Array.isArray(arr));
+  assert.equal(arr.length, 1);
+  assert.equal(arr[0].a, 1);
+
+  const empty = parseAiJson({ text: '   ' });
+  assert.equal(empty.ok, false);
+  if (!empty.ok) assert.equal(empty.reason, 'EMPTY_AI_RESPONSE');
+
+  const missingField = parseAiJson({ text: '{"title":"Hi","content":""}' }, ['title', 'content']);
+  assert.equal(missingField.ok, false);
+});
+
+test('sanitizeChineseDef preserves valid idioms (B-小3) and collapses particle stutter', () => {
+  assert.equal(sanitizeChineseDef('圓形的的水果'), '圓形的水果');
+  assert.equal(sanitizeChineseDef('是是非非'), '是是非非');
+  assert.equal(sanitizeChineseDef('了了分明'), '了了分明');
+  assert.equal(sanitizeChineseDef('在在皆是'), '在在皆是');
+  assert.equal(normalizeTaiwanGrammarTerms('獨立分句與同位語從句'), '獨立子句與同位語子句');
+});
+
+// ---------------------------------------------------------------------------
+// 8. meaningDedupe (#9), filterExtractedVocabulary (#11), writing clinic (#13)
+// ---------------------------------------------------------------------------
+test('isSameMeaning: allows cross-POS, short substring, distinct parentheses, and safe other', () => {
+  assert.equal(isSameMeaning({ pos: 'v.', def: '記錄' }, { pos: 'n.', def: '記錄' }), false);
+  assert.equal(isSameMeaning({ pos: 'n.', def: '行' }, { pos: 'n.', def: '銀行' }), false);
+  assert.equal(isSameMeaning({ pos: 'n.', def: '蘋果（公司）' }, { pos: 'n.', def: '蘋果（水果）' }), false);
+  assert.equal(isSameMeaning({ pos: 'other', def: '公司；夥伴' }, { pos: 'other', def: '公司；企業' }), false);
+  assert.equal(isSameMeaning({ pos: 'n.', def: '蘋果；蘋果樹' }, { pos: 'n.', def: '蘋果；蘋果樹' }), true);
+});
+
+test('filterExtractedVocabularyWithMeta: grounds terms in sourceText and drops basic words', () => {
+  const source = 'The resilient team reached a remarkable epiphany during the meeting.';
+  const res = filterExtractedVocabularyWithMeta(
+    [
+      { term: 'team', level: 'A1' },
+      { term: 'meeting', level: 'A2' },
+      { term: 'epiphany', level: 'C1' },
+      { term: 'hallucinatedword', level: 'C1' }
+    ],
+    source
+  );
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].term, 'epiphany');
+  assert.equal(res.relaxedFilter, false);
+});
+
+test('validateWritingClinicResult: drops ungrounded upgradedVocabulary and flags demonstrative drift', () => {
+  const checked = validateWritingClinicResult('I like this apple very much.', {
+    overallCommentZh: '不錯的句子。',
+    correctedVersion: { text: 'I really like these apples.' },
+    nativeNaturalVersion: { text: 'I really enjoy these apples.' },
+    advancedC1Version: { text: 'I am particularly fond of these apples.' },
+    diagnostics: [],
+    upgradedVocabulary: [
+      { term: 'particularly' },
+      { term: 'nonexistentterm' }
+    ]
+  });
+  assert.equal(checked.upgradedVocabulary.length, 1);
+  assert.equal(checked.upgradedVocabulary[0].term, 'particularly');
+  assert.ok(checked.qualityWarnings.length >= 2);
+});
+
+// ---------------------------------------------------------------------------
+// 9. Round 3 Severe #1: Batch JSON/CSV import SRS passthrough end-to-end
+// ---------------------------------------------------------------------------
+test('Round 3 #1: batch import preserves SRS fields through UI mapper pipeline', () => {
+  const json = JSON.stringify([
+    {
+      term: 'ubiquitous',
+      pos: 'adj.',
+      def: '無所不在的',
+      phonetic: '/juːˈbɪkwɪtəs/',
+      isStarred: true,
+      level: 3,
+      interval: 45,
+      easeFactor: 2.75,
+      timestamp: 1700000000000,
+      lastReview: 1700100000000,
+      nextReview: 1704000000000
+    }
+  ]);
+  const parsed = storage.parseBulkText(json);
+  assert.equal(parsed.added.length, 1);
+
+  const uiItems = mapBulkWordsToParsedItems(parsed.added, new Set());
+  const partials = mapSelectedBatchToPartialWords(uiItems, '學術');
+  const { created } = prepareWordsToAdd(partials, [], 1710000000000);
+
+  assert.equal(created.length, 1);
+  assert.equal(created[0].term, 'ubiquitous');
+  assert.equal(created[0].category, '學術');
+  assert.equal(created[0].phonetic, '/juːˈbɪkwɪtəs/');
+  assert.equal(created[0].isStarred, true);
+  assert.equal(created[0].level, 3);
+  assert.equal(created[0].interval, 45);
+  assert.equal(created[0].easeFactor, 2.75);
+  assert.equal(created[0].timestamp, 1700000000000);
+  assert.equal(created[0].lastReview, 1700100000000);
+  assert.equal(created[0].nextReview, 1704000000000);
+});
+
+// ---------------------------------------------------------------------------
+// 10. Round 3 Severe #2: Tombstones, cross-device delete, and clear-all sync
+// ---------------------------------------------------------------------------
+test('Round 3 #2: reconcileLocalAndCloudData handles tombstones, remote delete, remote clear-all, and pendingClearAt', () => {
+  // (a) Local tombstone suppresses cloud word and schedules cloud deletion
+  const tomb = reconcileLocalAndCloudData({
+    localWords: [],
+    cloudWords: [makeWord({ id: 'del-1', term: 'gone', timestamp: 10000 })],
+    localStats: {},
+    cloudStats: {},
+    localSettings: DEFAULT_SETTINGS,
+    cloudSettings: {},
+    syncMeta: { dirtyWords: {}, deletedIds: { 'del-1': 20000 } },
+    cloudLastSyncedAt: 15000,
+    cloudHasSynced: true,
+    cloudLastClearedAt: 0
+  });
+  assert.equal(tomb.mergedWords.length, 0);
+  assert.deepEqual(tomb.wordIdsToDeleteFromCloud, ['del-1']);
+
+  // (b) Cross-device delete removes non-dirty local word absent from synced cloud
+  const remoteDel = reconcileLocalAndCloudData({
+    localWords: [makeWord({ id: 'rem-del', term: 'old', timestamp: 10000 })],
+    cloudWords: [],
+    localStats: {},
+    cloudStats: {},
+    localSettings: DEFAULT_SETTINGS,
+    cloudSettings: {},
+    syncMeta: { dirtyWords: {} },
+    cloudLastSyncedAt: 20000,
+    cloudHasSynced: true,
+    cloudLastClearedAt: 0
+  });
+  assert.equal(remoteDel.mergedWords.length, 0);
+  assert.equal(remoteDel.wordsToPush.length, 0);
+
+  // (c) Remote clear-all clears older non-dirty local words
+  const remoteClear = reconcileLocalAndCloudData({
+    localWords: [makeWord({ id: 'old-1', term: 'before', timestamp: 10000 })],
+    cloudWords: [],
+    localStats: {},
+    cloudStats: {},
+    localSettings: DEFAULT_SETTINGS,
+    cloudSettings: {},
+    syncMeta: { dirtyWords: {} },
+    cloudLastSyncedAt: 30000,
+    cloudHasSynced: true,
+    cloudLastClearedAt: 25000
+  });
+  assert.equal(remoteClear.mergedWords.length, 0);
+
+  // (d) Local pendingClearAt wipes older cloud words and sets needsCloudClear
+  const localClear = reconcileLocalAndCloudData({
+    localWords: [],
+    cloudWords: [makeWord({ id: 'stale-cloud', term: 'stale', timestamp: 10000 })],
+    localStats: {},
+    cloudStats: {},
+    localSettings: DEFAULT_SETTINGS,
+    cloudSettings: {},
+    syncMeta: { dirtyWords: {}, pendingClearAt: 40000 },
+    cloudLastSyncedAt: 30000,
+    cloudHasSynced: true,
+    cloudLastClearedAt: 0
+  });
+  assert.equal(localClear.mergedWords.length, 0);
+  assert.equal(localClear.needsCloudClear, true);
+});
+
+// ---------------------------------------------------------------------------
+// 11. Round 3 Severe #3 & Moderate #4: Full-word payload + content-based dirty
+// ---------------------------------------------------------------------------
+test('Round 3 #3: toCloudSafeWord always preserves term and deletes cleared ex/category', () => {
+  const wordWithClearedEx: Word = {
+    ...makeWord({ id: 'cat-1', term: 'lucid', def: '清晰的', category: undefined }),
+    ex: ''
+  };
+  const safe = storage.toCloudSafeWord(wordWithClearedEx, { clearEmptyOptional: true });
+  assert.equal(safe.term, 'lucid');
+  assert.equal(typeof safe.ex, 'object');
+  assert.notEqual(JSON.stringify(safe.ex), '{}');
+  assert.equal(typeof safe.category, 'object');
+  assert.notEqual(JSON.stringify(safe.category), '{}');
+});
+
+test('Round 3 #4: content-based dirty check resists clock skew and clears already-synced dirty IDs', () => {
+  const diffCloud = makeWord({ id: 'skew-1', term: 'focus', def: 'cloud def', lastReview: 999999 });
+  const diffLocal = makeWord({ id: 'skew-1', term: 'focus', def: 'local def', lastReview: 1000 });
+  const sameCloud = makeWord({ id: 'same-1', term: 'calm', def: '平靜的', lastReview: 5000 });
+  const sameLocal = makeWord({ id: 'same-1', term: 'calm', def: '平靜的', lastReview: 5000 });
+
+  const rec = reconcileLocalAndCloudData({
+    localWords: [diffLocal, sameLocal],
+    cloudWords: [diffCloud, sameCloud],
+    localStats: {},
+    cloudStats: {},
+    localSettings: DEFAULT_SETTINGS,
+    cloudSettings: {},
+    syncMeta: { dirtyWords: { 'skew-1': 500, 'same-1': 500 } },
+    cloudLastSyncedAt: 999999999,
+    cloudHasSynced: true,
+    cloudLastClearedAt: 0
+  });
+  const byId = new Map(rec.mergedWords.map((w) => [w.id, w]));
+  assert.equal(byId.get('skew-1')?.def, 'local def');
+  assert.ok(rec.wordsToPush.some((w) => w.id === 'skew-1'));
+  assert.ok(rec.alreadySyncedDirtyWordIds.includes('same-1'));
+});
+
+// ---------------------------------------------------------------------------
+// 12. Round 3 Moderate #7 & #8: ID collision, clamping, extension sanitize, meta clear
+// ---------------------------------------------------------------------------
+test('Round 3 #7: prepareWordsToAdd regenerates colliding IDs & clamps SRS; sanitizeExtensionWordPayload validates', () => {
+  const existing = [makeWord({ id: 'dup-id', term: 'existing', def: '既有' })];
+  const { created } = prepareWordsToAdd(
+    [
+      {
+        id: 'dup-id',
+        term: 'fresh',
+        pos: 'adj.',
+        def: '新鮮的',
+        level: 99,
+        interval: -5,
+        easeFactor: 0.2
+      }
+    ],
+    existing,
+    1710000000000
+  );
+  assert.equal(created.length, 1);
+  assert.notEqual(created[0].id, 'dup-id');
+  assert.equal(created[0].level, 3);
+  assert.equal(created[0].interval, 1);
+  assert.equal(created[0].easeFactor, 1.3);
+
+  assert.equal(sanitizeExtensionWordPayload({ term: '', def: 'empty' }), null);
+  assert.equal(sanitizeExtensionWordPayload({ term: 'x'.repeat(201), def: 'too long' }), null);
+  const validExt = sanitizeExtensionWordPayload({ term: '  serendipity ', def: ' 意外發現 ', pos: 'noun' });
+  assert.ok(validExt);
+  assert.equal(validExt?.term, 'serendipity');
+  assert.equal(validExt?.def, '意外發現');
+  assert.equal(validExt?.pos, 'n.');
+});
+
+test('Round 3 #8: clearing phonetic in updateWordMeta clears cached wordAnalyses phonetic', () => {
+  mockStore.clear();
+  const uid = 'u-phonetic';
+  const cacheKey = `vocabmin_word_analyses_v1_${uid}`;
+  mockStore.set(cacheKey, JSON.stringify({ epiphany: { term: 'epiphany', phonetic: '/ɪˈpɪfəni/' } }));
+  storage.updateWordMeta('epiphany', { phonetic: '' }, uid);
+  const after = JSON.parse(mockStore.get(cacheKey) || '{}');
+  assert.equal(after.epiphany.phonetic, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// 13. Round 3 Moderate #12 & Smalls: stripOptionPrefix, parseBulkText, quiz & clinic
+// ---------------------------------------------------------------------------
+test('Round 3 #12: stripOptionPrefix preserves "A dog runs" and strips punctuated prefixes', () => {
+  assert.equal(stripOptionPrefix('A dog runs'), 'A dog runs');
+  assert.equal(stripOptionPrefix('A. apple'), 'apple');
+  assert.equal(stripOptionPrefix('B) banana'), 'banana');
+  assert.equal(stripOptionPrefix('C、cat'), 'cat');
+  assert.equal(stripOptionPrefix('D: dog'), 'dog');
+});
+
+test('Round 3 smalls: parseBulkText leading blank, 3-col English CSV, null lastReview, negative easeFactor', () => {
+  const withBlankHeader = '\nword,pos,def\nclarity,n.,清晰';
+  const res1 = storage.parseBulkText(withBlankHeader);
+  assert.equal(res1.added.length, 1);
+  assert.equal(res1.added[0].term, 'clarity');
+
+  const engCsv = 'apple, red fruit, eat it';
+  const res2 = storage.parseBulkText(engCsv);
+  assert.equal(res2.added.length, 1);
+  assert.equal(res2.added[0].term, 'apple');
+  assert.equal(res2.added[0].def, 'red fruit');
+  assert.equal(res2.added[0].ex, 'eat it');
+
+  const badNums = JSON.stringify([
+    { term: 'test', def: '測試', lastReview: null, easeFactor: -3 }
+  ]);
+  const res3 = storage.parseBulkText(badNums);
+  assert.equal(res3.added.length, 1);
+  // parseFiniteNumber(null) -> undefined -> defaults to current timestamp (not epoch 0)
+  assert.ok(res3.added[0].lastReview > 1700000000000);
+  assert.equal(res3.added[0].easeFactor, 2.5);
+});
+
+test('Round 3 smalls: quiz 1-based rewrite, targetTerm leak drop, grammar norm, and sensory adjective warning', () => {
+  const q1 = sanitizeReadingQuizQuestions([
+    {
+      question: 'Which is best?',
+      options: ['A', 'B', 'C', 'D'],
+      correctAnswerIndex: 3,
+      explanation: '選項 4 是唯一符合段落主旨的說法。'
+    }
+  ]);
+  assert.equal(q1.length, 1);
+  assert.ok(q1[0].explanation.includes('選項 D'));
+
+  const coach = postProcessQuizCoachQuestions(
+    [
+      {
+        stemEn: 'She offered a vivid ______ about the vivid scene.',
+        options: ['account', 'ignore', 'abandon', 'cancel'],
+        correctIndex: 0,
+        targetTerm: 'vivid',
+        explanationZh: '獨立分句與主要分句呼應。'
+      },
+      {
+        stemEn: 'They tried to ______ the treaty last year.',
+        options: ['ratify', 'abandon', 'ignore', 'cancel'],
+        correctIndex: 0,
+        explanationZh: '獨立分句中需要及物動詞。'
+      }
+    ],
+    () => 0.25
+  );
+  // Both pass only if targetTerm is masked cleanly; verify no Mainland grammar terms remain
+  assert.ok(coach.length >= 1);
+  assert.ok(coach.every((q) => !q.explanationZh?.includes('獨立分句')));
+  assert.ok(coach.every((q) => q.explanationZh?.includes('獨立子句')));
+
+  const sensory = validateWritingClinicResult('I ate an apple.', {
+    overallCommentZh: '句構正確。',
+    correctedVersion: { text: 'I ate a crisp juicy apple.' },
+    nativeNaturalVersion: { text: 'I ate an apple.' },
+    advancedC1Version: { text: 'I enjoyed an apple.' },
+    diagnostics: [],
+    upgradedVocabulary: []
+  });
+  assert.ok(sensory.qualityWarnings.some((w) => w.includes('感官形容詞')));
+});
+
+// ---------------------------------------------------------------------------
+// 14. Round 4 Integration Helper: In-Memory Cloud Store backed by REAL storage SyncMeta
+// ---------------------------------------------------------------------------
+function createMockCloudHarness(initial?: {
+  words?: Word[];
+  stats?: DailyStats;
+  settings?: AppSettings;
+  articles?: Article[];
+  lastSyncedAt?: number;
+  hasSynced?: boolean;
+  lastClearedAt?: number;
+}) {
+  const cloudWords = new Map<string, Word>();
+  for (const w of initial?.words || []) cloudWords.set(w.id, { ...w });
+  let cloudStats: DailyStats | undefined = initial?.stats ? { ...initial.stats } : undefined;
+  let cloudSettings: AppSettings | undefined = initial?.settings ? { ...initial.settings } : undefined;
+  let cloudArticles: Article[] | undefined = initial?.articles ? [...initial.articles] : undefined;
+  let lastSyncedAt = initial?.lastSyncedAt ?? 0;
+  let hasSynced = initial?.hasSynced ?? false;
+  let lastClearedAt = initial?.lastClearedAt ?? 0;
+
+  let failSettingsSave = false;
+  let failWordsSave = false;
+  let renameHook: (() => Promise<void>) | null = null;
+  let syncToCloudHook: (() => void) | null = null;
+
+  const adapter: SyncAdapter = {
+    syncFromCloud: async (): Promise<CloudPullPayload> => ({
+      words: Array.from(cloudWords.values()).map((w) => ({ ...w })),
+      stats: cloudStats ? { ...cloudStats } : undefined,
+      settings: cloudSettings ? { ...cloudSettings } : undefined,
+      articles: cloudArticles ? [...cloudArticles] : undefined,
+      lastSyncedAt,
+      hasSynced,
+      lastClearedAt
+    }),
+    syncToCloud: async (words, stats, settings, articles, _hc, _rs, _uid, opts) => {
+      if (!opts?.forceOverwrite && opts?.expectedLastSyncedAt !== undefined && lastSyncedAt > opts.expectedLastSyncedAt) {
+        return {
+          success: false,
+          wordCount: 0,
+          conflict: true,
+          code: 'sync-conflict',
+          error: 'conflict'
+        };
+      }
+      if (syncToCloudHook) syncToCloudHook();
+      cloudWords.clear();
+      for (const w of words) cloudWords.set(w.id, { ...w });
+      cloudStats = { ...stats };
+      cloudSettings = { ...settings };
+      if (articles) cloudArticles = [...articles];
+      lastSyncedAt = Math.max(Date.now(), lastSyncedAt + 1);
+      hasSynced = true;
+      return { success: true, wordCount: words.length, lastSyncedAt };
+    },
+    clearCloudWords: async (_uid, opts) => {
+      const cutoff = opts?.clearBeforeTimestamp ?? Date.now();
+      for (const [id, w] of Array.from(cloudWords.entries())) {
+        if ((w.timestamp || 0) <= cutoff) {
+          cloudWords.delete(id);
+        }
+      }
+      lastClearedAt = Math.max(lastClearedAt, cutoff);
+      lastSyncedAt = Math.max(Date.now(), lastSyncedAt + 1);
+      hasSynced = true;
+      return true;
+    },
+    deleteCloudWordsByIds: async (ids) => {
+      for (const id of ids) cloudWords.delete(id);
+      lastSyncedAt = Math.max(Date.now(), lastSyncedAt + 1);
+      return true;
+    },
+    upsertCloudWords: async (words) => {
+      if (failWordsSave) return false;
+      for (const w of words) cloudWords.set(w.id, { ...w });
+      lastSyncedAt = Math.max(Date.now(), lastSyncedAt + 1);
+      hasSynced = true;
+      return true;
+    },
+    saveCloudStats: async (stats) => {
+      cloudStats = { ...stats };
+      return true;
+    },
+    saveCloudSettings: async (settings) => {
+      if (failSettingsSave) return false;
+      cloudSettings = { ...settings };
+      return true;
+    },
+    saveCloudArticles: async (articles) => {
+      cloudArticles = [...articles];
+    },
+    saveCloudHomeConfig: async () => {},
+    saveCloudReaderSettings: async () => {},
+    renameCloudCategory: async (_oldCat, _newCat, affected) => {
+      if (renameHook) await renameHook();
+      if (failWordsSave) return false;
+      for (const w of affected) cloudWords.set(w.id, { ...w });
+      return true;
+    },
+    deleteCloudCategory: async (_cat, affected) => {
+      if (failWordsSave) return false;
+      for (const w of affected) cloudWords.set(w.id, { ...w });
+      return true;
+    },
+    batchUpdateCloudWordsCategory: async (affected) => {
+      if (failWordsSave) return false;
+      for (const w of affected) cloudWords.set(w.id, { ...w });
+      return true;
+    },
+    getSyncMeta: (uid) => storage.getSyncMeta(uid),
+    getLastCloudSyncedAt: (uid) => storage.getLastCloudSyncedAt(uid),
+    setLastCloudSyncedAt: (ts, uid) => storage.setLastCloudSyncedAt(ts, uid),
+    markWordsDirty: (ids, uid) => storage.markWordsDirty(ids, uid),
+    clearDirtyWords: (ids, uid, upTo) => storage.clearDirtyWords(ids, uid, upTo),
+    clearDeletedWords: (ids, uid, upTo) => storage.clearDeletedWords(ids, uid, upTo),
+    clearPendingClearAll: (uid, upTo) => storage.clearPendingClearAll(uid, upTo),
+    markSettingsDirty: (uid) => storage.markSettingsDirty(uid),
+    clearSettingsDirty: (uid, upTo) => storage.clearSettingsDirty(uid, upTo),
+    clearStatsDirty: (uid, upTo) => storage.clearStatsDirty(uid, upTo),
+    deleteWordMeta: (terms, uid) => storage.deleteWordMeta(terms, uid),
+    saveLocalWords: (w, uid) => storage.saveLocalWords(w, uid),
+    saveLocalStats: (st, uid) => storage.saveLocalStats(st, uid),
+    saveLocalSettings: (se, uid) => storage.saveLocalSettings(se, uid),
+    saveLocalArticles: (ar, uid) => storage.saveLocalArticles(ar, uid),
+    saveLocalHomeConfig: () => {},
+    saveLocalReaderSettings: (rs, uid) => storage.saveLocalReaderSettings(rs, uid),
+    getLocalReaderSettings: (uid) => storage.getLocalReaderSettings(uid),
+    applyDecay: (w) => ({ updated: w, count: 0, decayedWords: [] }),
+    mergeArticles: (local, cloud) => {
+      const map = new Map<string, Article>();
+      for (const a of cloud) map.set(a.id, a);
+      for (const a of local) if (!map.has(a.id)) map.set(a.id, a);
+      return { merged: Array.from(map.values()), changed: map.size !== cloud.length };
+    }
+  };
+
+  return {
+    adapter,
+    get cloudWords() { return cloudWords; },
+    get cloudStats() { return cloudStats; },
+    get cloudSettings() { return cloudSettings; },
+    get lastSyncedAt() { return lastSyncedAt; },
+    get lastClearedAt() { return lastClearedAt; },
+    setFailSettingsSave: (v: boolean) => { failSettingsSave = v; },
+    setFailWordsSave: (v: boolean) => { failWordsSave = v; },
+    setRenameHook: (fn: (() => Promise<void>) | null) => { renameHook = fn; },
+    setSyncToCloudHook: (fn: (() => void) | null) => { syncToCloudHook = fn; }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 15. Round 4 S-A1 & M-A5: Manual Pull preserves dirty/tombstones/stats & missing settings doc
+// ---------------------------------------------------------------------------
+test('Round 4 S-A1 & M-A5: manual pull reconciles tombstones, dirty words, higher stats, and missing cloud settings', async () => {
+  mockStore.clear();
+  const uid = 'u-pull-1';
+  storage.markWordsDirty(['dirty-local'], uid);
+  storage.markWordsDeleted(['tomb-1'], uid);
+  const settingsTs = storage.markSettingsDirty(uid);
+  storage.markStatsDirty(uid);
+
+  const h = createMockCloudHarness({
+    words: [
+      makeWord({ id: 'tomb-1', term: 'deleted', def: 'should vanish', timestamp: 1000 }),
+      makeWord({ id: 'dirty-local', term: 'alpha', def: 'cloud old', timestamp: 1000 })
+    ],
+    stats: { '2026-12-20': { added: 1, reviewed: 5, quizzes: 0 } },
+    settings: undefined, // Missing cloud settings doc (M-A5)
+    lastSyncedAt: 2000,
+    hasSynced: true
+  });
+  h.setFailSettingsSave(true);
+
+  let appliedWords: Word[] = [];
+  let appliedStats: DailyStats = {};
+  const res1 = await executeCloudPullReconciliation({
+    uid,
+    adapter: h.adapter,
+    getLocalSnapshot: () => ({
+      words: [makeWord({ id: 'dirty-local', term: 'alpha', def: 'local edited', timestamp: 1000 })],
+      stats: { '2026-12-20': { added: 4, reviewed: 2, quizzes: 1 } },
+      settings: { ...DEFAULT_SETTINGS, darkMode: true, geminiApiKey: 'local-only' },
+      articles: []
+    }),
+    onApplyLocalState: (st) => {
+      appliedWords = st.words;
+      appliedStats = st.stats;
+    }
+  });
+
+  assert.equal(res1.ok, true);
+  assert.equal(res1.cloudError, true); // settings save failed
+  assert.equal(appliedWords.length, 1);
+  assert.equal(appliedWords[0].def, 'local edited');
+  assert.equal(h.cloudWords.has('tomb-1'), false, 'Tombstoned word must be deleted from cloud');
+  assert.deepEqual(appliedStats['2026-12-20'], { added: 4, reviewed: 5, quizzes: 1 });
+  assert.deepEqual(h.cloudStats?.['2026-12-20'], { added: 4, reviewed: 5, quizzes: 1 });
+  // M-A5: settingsDirtyAt MUST remain intact when cloud settings doc was missing and save failed
+  assert.equal(storage.getSyncMeta(uid).settingsDirtyAt, settingsTs);
+
+  // Retry succeeds -> clears settingsDirtyAt
+  h.setFailSettingsSave(false);
+  await executeCloudPullReconciliation({
+    uid,
+    adapter: h.adapter,
+    getLocalSnapshot: () => ({
+      words: appliedWords,
+      stats: appliedStats,
+      settings: { ...DEFAULT_SETTINGS, darkMode: true, geminiApiKey: 'local-only' },
+      articles: []
+    }),
+    onApplyLocalState: () => {}
+  });
+  assert.equal(storage.getSyncMeta(uid).settingsDirtyAt, undefined);
+  assert.equal(h.cloudSettings?.darkMode, true);
+});
+
+// ---------------------------------------------------------------------------
+// 16. Round 4 M-A1 & M-A4: Manual Push conflict guard & mid-await dirty race
+// ---------------------------------------------------------------------------
+test('Round 4 M-A1 & M-A4: manual push aborts on remote conflict and preserves mid-await concurrent edit', async () => {
+  mockStore.clear();
+  const uid = 'u-push-1';
+  storage.setLastCloudSyncedAt(1000, uid);
+  storage.markWordsDirty(['w1'], uid);
+
+  const h = createMockCloudHarness({
+    words: [makeWord({ id: 'remote-new', term: 'other', def: 'device B', timestamp: 2000 })],
+    lastSyncedAt: 2000, // newer than local expectedLastSyncedAt=1000
+    hasSynced: true
+  });
+
+  const conflictRes = await executeManualPush({
+    uid,
+    adapter: h.adapter,
+    words: [makeWord({ id: 'w1', term: 'stale', def: 'local', timestamp: 500 })],
+    stats: {},
+    settings: DEFAULT_SETTINGS
+  });
+  assert.equal(conflictRes.success, false);
+  assert.equal(conflictRes.conflict, true);
+  assert.equal(h.cloudWords.has('remote-new'), true, 'Conflict must NOT overwrite cloud');
+  assert.ok(storage.getSyncMeta(uid).dirtyWords['w1'] !== undefined, 'Conflict must preserve dirty flag');
+
+  // Now align expectedLastSyncedAt and simulate a concurrent edit on w1 during push
+  storage.setLastCloudSyncedAt(2000, uid);
+  let concurrentTs = 0;
+  h.setSyncToCloudHook(() => {
+    concurrentTs = storage.markWordsDirty(['w1'], uid);
+  });
+
+  const okRes = await executeManualPush({
+    uid,
+    adapter: h.adapter,
+    words: [makeWord({ id: 'w1', term: 'stale', def: 'v1', timestamp: 500 })],
+    stats: {},
+    settings: DEFAULT_SETTINGS
+  });
+  assert.equal(okRes.success, true);
+  assert.equal(storage.getSyncMeta(uid).dirtyWords['w1'], concurrentTs, 'Concurrent edit during push MUST stay dirty');
+});
+
+// ---------------------------------------------------------------------------
+// 17. Round 4 M-A2: pendingClear deletes only pre-clear words, keeps Device-B newer word
+// ---------------------------------------------------------------------------
+test('Round 4 M-A2: pendingClear preserves cloud words added after pendingClearAt and sets lastClearedAt=pendingClearAt', async () => {
+  mockStore.clear();
+  const uid = 'u-clear-1';
+  const clearTs = 50000;
+  mockStore.set(`vocabmin_sync_meta_${uid}`, JSON.stringify({ dirtyWords: {}, deletedIds: {}, pendingClearAt: clearTs }));
+
+  const h = createMockCloudHarness({
+    words: [
+      makeWord({ id: 'old-pre', term: 'old', def: 'before clear', timestamp: 10000 }),
+      makeWord({ id: 'device-b-new', term: 'newer', def: 'after clear', timestamp: 60000 })
+    ],
+    lastSyncedAt: 60000,
+    hasSynced: true
+  });
+
+  const postClearLocal = makeWord({ id: 'local-after', term: 'fresh', def: 'added after clear', timestamp: 55000 });
+  const res = await executeCloudPullReconciliation({
+    uid,
+    adapter: h.adapter,
+    getLocalSnapshot: () => ({
+      words: [postClearLocal],
+      stats: {},
+      settings: DEFAULT_SETTINGS,
+      articles: []
+    }),
+    onApplyLocalState: () => {}
+  });
+
+  assert.equal(res.pendingClearRan, true);
+  assert.equal(h.cloudWords.has('old-pre'), false);
+  assert.equal(h.cloudWords.has('device-b-new'), true, 'Device-B word added after pendingClearAt MUST survive');
+  assert.equal(h.cloudWords.has('local-after'), true);
+  assert.equal(h.lastClearedAt, clearTs, 'lastClearedAt must equal pendingClearAt, NOT reconnect Date.now()');
+  assert.equal(storage.getSyncMeta(uid).pendingClearAt, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// 18. Round 4 M-A4: Category dirty handlers (partial failure + mid-await race)
+// ---------------------------------------------------------------------------
+test('Round 4 M-A4: category dirty handlers handle partial failures and mid-await word edits', async () => {
+  mockStore.clear();
+  const uid = 'u-cat-1';
+  const w1 = makeWord({ id: 'w1', term: 'one', def: '一', category: '工作' });
+  const w2 = makeWord({ id: 'w2', term: 'two', def: '二', category: '工作' });
+
+  const h = createMockCloudHarness({ words: [w1, w2], hasSynced: true });
+
+  // Partial failure: wordsOk=false, settingsOk=true -> settings cleared, words stay dirty
+  h.setFailWordsSave(true);
+  const delRes = await executeDeleteCategory({
+    uid,
+    adapter: h.adapter,
+    category: '工作',
+    nextSettings: { ...DEFAULT_SETTINGS, customCategories: [] },
+    affectedWords: [{ ...w1, category: undefined }, { ...w2, category: undefined }]
+  });
+  assert.equal(delRes.wordsOk, false);
+  assert.equal(delRes.settingsOk, true);
+  assert.equal(storage.getSyncMeta(uid).settingsDirtyAt, undefined);
+  assert.ok(storage.getSyncMeta(uid).dirtyWords['w1'] !== undefined);
+  assert.ok(storage.getSyncMeta(uid).dirtyWords['w2'] !== undefined);
+
+  // Mid-await race during rename: w1 edited concurrently stays dirty, untouched w2 clears
+  h.setFailWordsSave(false);
+  let concurrentW1Ts = 0;
+  h.setRenameHook(async () => {
+    concurrentW1Ts = storage.markWordsDirty(['w1'], uid);
+  });
+  const renRes = await executeRenameCategory({
+    uid,
+    adapter: h.adapter,
+    oldName: '工作',
+    newName: '職場',
+    nextSettings: { ...DEFAULT_SETTINGS, customCategories: ['職場'] },
+    affectedWords: [{ ...w1, category: '職場' }, { ...w2, category: '職場' }]
+  });
+  assert.equal(renRes.wordsOk, true);
+  assert.equal(renRes.settingsOk, true);
+  assert.equal(storage.getSyncMeta(uid).dirtyWords['w1'], concurrentW1Ts);
+  assert.equal(storage.getSyncMeta(uid).dirtyWords['w2'], undefined);
+
+  // Batch update category clears dirty on success
+  h.setRenameHook(null);
+  storage.clearDirtyWords(['w1'], uid);
+  const batchOk = await executeUpdateTermsCategory({
+    uid,
+    adapter: h.adapter,
+    affectedWords: [{ ...w1, category: '商業' }],
+    newCategory: '商業',
+    terms: ['one']
+  });
+  assert.equal(batchOk, true);
+  assert.equal(storage.getSyncMeta(uid).dirtyWords['w1'], undefined);
+});
+
+// ---------------------------------------------------------------------------
+// 19. Round 4 M-A6 & M-A7: importJSON (SRS timestamp rule, ID match, invalid IDs, dedupe, O(N))
+// ---------------------------------------------------------------------------
+test('Round 4 M-A6 & M-A7: mergeImportedWords, isValidFirestoreDocId, mergeDailyStats, and 2k O(N) perf', () => {
+  assert.equal(isValidFirestoreDocId('valid-id_123'), true);
+  assert.equal(isValidFirestoreDocId('a/b'), false);
+  assert.equal(isValidFirestoreDocId('.'), false);
+  assert.equal(isValidFirestoreDocId('..'), false);
+  assert.equal(isValidFirestoreDocId('__reserved__'), false);
+  assert.equal(isValidFirestoreDocId('x'.repeat(201)), false);
+
+  const current: Word[] = [
+    makeWord({ id: 'keep-newer-srs', term: 'alpha', pos: 'n.', def: '舊釋義', level: 1, interval: 3, lastReview: 50000 }),
+    makeWord({ id: 'update-me', term: 'beta', pos: 'n.', def: '舊', level: 1, interval: 3, lastReview: 10000 })
+  ];
+
+  const incoming = [
+    // Higher level (3) BUT older lastReview (20000 < 50000) -> MUST NOT overwrite SRS
+    { id: 'keep-newer-srs', term: 'alpha', pos: 'n.', def: '新釋義', level: 3, interval: 60, lastReview: 20000 },
+    // Strictly newer lastReview (90000 > 10000) + changed term/pos/def -> MUST update all
+    { id: 'update-me', term: 'beta-renamed', pos: 'v.', def: '新', level: 2, interval: 14, lastReview: 90000 },
+    // Duplicate entry in same file for new word -> count added=1, updated=0
+    { id: 'bad/id', term: 'gamma', pos: 'adj.', def: '伽瑪' },
+    { id: 'bad/id', term: 'gamma', pos: 'adj.', def: '伽瑪', phonetic: '/ˈɡæmə/' }
+  ];
+
+  const res = mergeImportedWords(incoming, current, 100000);
+  const byId = new Map(res.merged.map((w) => [w.id, w]));
+
+  assert.equal(byId.get('keep-newer-srs')?.level, 1, 'Older backup with higher level must NOT overwrite newer SRS');
+  assert.equal(byId.get('keep-newer-srs')?.def, '新釋義', 'ID match updates def');
+  assert.equal(byId.get('update-me')?.term, 'beta-renamed', 'ID match updates term');
+  assert.equal(byId.get('update-me')?.pos, 'v.', 'ID match updates pos');
+  assert.equal(byId.get('update-me')?.level, 2, 'Newer lastReview adopts SRS');
+  assert.equal(res.renamedTerms.length, 1);
+  assert.deepEqual(res.renamedTerms[0], { oldTerm: 'beta', newTerm: 'beta-renamed' });
+  assert.equal(res.importedCount, 1);
+  assert.equal(res.updatedCount, 2, 'Newly added duplicate must NOT inflate updatedCount');
+  assert.ok(res.merged.every((w) => isValidFirestoreDocId(w.id)));
+
+  // Linear O(N) check for 2,000 imported words
+  const bigBatch = Array.from({ length: 2000 }, (_, i) => ({
+    id: `bulk-${i}`,
+    term: `term${i}`,
+    pos: 'n.',
+    def: `釋義${i}`
+  }));
+  const t0 = Date.now();
+  const bigRes = mergeImportedWords(bigBatch, [], 100000);
+  const elapsed = Date.now() - t0;
+  assert.equal(bigRes.importedCount, 2000);
+  assert.ok(elapsed < 1000, `Expected O(N) import < 1000ms, got ${elapsed}ms`);
+
+  // mergeDailyStats keeps Math.max and drops geminiApiKey
+  const mergedStats = mergeDailyStats(
+    { '2026-12-20': { added: 10, reviewed: 2, quizzes: 1 } },
+    { '2026-12-20': { added: 4, reviewed: 9, quizzes: 0 }, geminiApiKey: { added: 1 } }
+  );
+  assert.deepEqual(mergedStats, { '2026-12-20': { added: 10, reviewed: 9, quizzes: 1 } });
+});
+
+// ---------------------------------------------------------------------------
+// 20. Round 4 M-A4: Monotonic dirty clearing timestamps
+// ---------------------------------------------------------------------------
+test('Round 4 M-A4: monotonic timestamps prevent earlier clear from wiping newer same-ms edit', () => {
+  mockStore.clear();
+  const uid = 'u-race';
+  const ts1 = storage.markWordsDirty(['w1'], uid);
+  const ts2 = storage.markWordsDirty(['w1'], uid);
+  assert.ok(ts2 > ts1, 'Same-ms mutations must receive strictly increasing timestamps');
+  storage.clearDirtyWords(['w1'], uid, ts1);
+  assert.equal(storage.getSyncMeta(uid).dirtyWords['w1'], ts2);
+  storage.clearDirtyWords(['w1'], uid, ts2);
+  assert.equal(storage.getSyncMeta(uid).dirtyWords['w1'], undefined);
+
+  const s1 = storage.markSettingsDirty(uid);
+  const s2 = storage.markSettingsDirty(uid);
+  assert.ok(s2 > s1);
+  storage.clearSettingsDirty(uid, s1);
+  assert.equal(storage.getSyncMeta(uid).settingsDirtyAt, s2);
+  storage.clearSettingsDirty(uid, s2);
+  assert.equal(storage.getSyncMeta(uid).settingsDirtyAt, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// 21. Round 4 M-B1: breakAnswerPatterns keeps explanationZh letters synced & dedupe indexMap
+// ---------------------------------------------------------------------------
+test('Round 4 M-B1: explanationZh stays synced after breakAnswerPatterns swaps & pre-filter dedupe indexMap', () => {
+  const ascending = postProcessQuizCoachQuestions(
+    [
+      {
+        stemEn: 'They will ______ the contract tomorrow.',
+        options: ['ratify', 'abandon', 'ignore', 'cancel'],
+        correctIndex: 0,
+        explanationZh: '選項 0 為正解，選項 1 語意不符。'
+      },
+      {
+        stemEn: 'Her ______ approach solved the crisis.',
+        options: ['fragile', 'pragmatic', 'hostile', 'trivial'],
+        correctIndex: 1,
+        explanationZh: '選項 0 錯誤，選項 1 最符合語境。'
+      },
+      {
+        stemEn: 'The committee reached a ______ decision.',
+        options: ['vague', 'hasty', 'unanimous', 'reckless'],
+        correctIndex: 2,
+        explanationZh: '選項 0 與 選項 3 不符，選項 2 為正解。'
+      }
+    ],
+    () => 0.99
+  );
+  assert.equal(ascending.length, 3);
+  const q3 = ascending[2];
+  assert.equal(q3.correctIndex, 3);
+  assert.equal(q3.options[3], 'unanimous');
+  assert.equal(q3.options[2], 'reckless');
+  assert.ok(q3.explanationZh.includes('選項 A'), `Expected 選項 A, got: ${q3.explanationZh}`);
+  assert.ok(q3.explanationZh.includes('選項 C 不符'), `Expected 選項 C 不符, got: ${q3.explanationZh}`);
+  assert.ok(q3.explanationZh.includes('選項 D 為正解'), `Expected 選項 D 為正解, got: ${q3.explanationZh}`);
+
+  const dominant = postProcessQuizCoachQuestions(
+    [
+      { stemEn: 'Please ______ the report.', options: ['submit', 'omit', 'delay', 'refuse'], correctIndex: 0, explanationZh: '' },
+      { stemEn: 'We must ______ the risk.', options: ['mitigate', 'worsen', 'ignore', 'provoke'], correctIndex: 0, explanationZh: '' },
+      { stemEn: 'They tried to ______ the plan.', options: ['implement', 'discard', 'freeze', 'oppose'], correctIndex: 0, explanationZh: '' }
+    ],
+    () => 0.99
+  );
+  assert.equal(dominant.length, 3);
+  const d3 = dominant[2];
+  assert.equal(d3.correctIndex, 3);
+  assert.equal(d3.options[3], 'implement');
+  assert.equal(d3.explanationZh, '正確答案為 D. implement。');
+
+  const deduped = postProcessQuizCoachQuestions(
+    [
+      {
+        stemEn: 'Choose ______ for this context.',
+        options: ['alpha', 'Alpha', 'beta', 'gamma', 'delta'],
+        correctIndex: 2,
+        explanationZh: '選項 0 錯誤，選項 2 正確。'
+      }
+    ],
+    () => 0.99
+  );
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].correctIndex, 1);
+  assert.equal(deduped[0].options[1], 'beta');
+  assert.ok(deduped[0].explanationZh.includes('選項 A 錯誤'));
+  assert.ok(deduped[0].explanationZh.includes('選項 B 正確'));
+});
+
+// ---------------------------------------------------------------------------
+// 22. Round 4 M-B2, M-B3, Small 2: unknown status, hallucinated terms, ambiguity heuristic
+// ---------------------------------------------------------------------------
+test('Round 4 M-B2: resolveWordAllMeaningsStatus rejects unknown/missing status instead of coercing to valid', () => {
+  assert.deepEqual(resolveWordAllMeaningsStatus('valid', false), { action: 'use', status: 'valid' });
+  assert.deepEqual(resolveWordAllMeaningsStatus('  Inflected ', true), { action: 'use', status: 'inflected' });
+  assert.deepEqual(resolveWordAllMeaningsStatus('TYPO', false), { action: 'use', status: 'typo' });
+  assert.deepEqual(resolveWordAllMeaningsStatus('invalid', true), { action: 'use', status: 'invalid' });
+
+  for (const bad of ['unknown', 'ambiguous', 'error', '', null, undefined, 123]) {
+    const forced = resolveWordAllMeaningsStatus(bad, true);
+    assert.equal(forced.action, 'reject_502');
+    assert.equal(forced.reason, 'INVALID_AI_STATUS');
+
+    const nonForced = resolveWordAllMeaningsStatus(bad, false);
+    assert.equal(nonForced.action, 'fallback');
+    assert.equal(nonForced.reason, 'INVALID_AI_STATUS');
+  }
+});
+
+test('Round 4 M-B3: sanitizeSmartCategorizeGroups drops AI-hallucinated terms and empty groups', () => {
+  const validWords = [
+    { term: 'Resilient' },
+    { term: 'Epiphany' },
+    { term: 'Pragmatic' }
+  ];
+  const groups = sanitizeSmartCategorizeGroups(
+    [
+      { category: '', terms: ['resilient'], reasonZh: 'empty category must not steal valid term' },
+      { category: '心態特質', terms: ['resilient', 'hallucinatedWord', 'PRAGMATIC'], reasonZh: '特質詞彙' },
+      { category: '幻覺分類', terms: ['madeUpTerm1', 'madeUpTerm2'], reasonZh: '全幻覺應移除' },
+      { category: '重複與新字', terms: ['Resilient', 'epiphany'], reasonZh: '去重並保留原大小寫' }
+    ],
+    validWords
+  );
+  assert.deepEqual(groups, [
+    { category: '心態特質', terms: ['Resilient', 'Pragmatic'], reasonZh: '特質詞彙' },
+    { category: '重複與新字', terms: ['Epiphany'], reasonZh: '去重並保留原大小寫' }
+  ]);
+  assert.deepEqual(
+    sanitizeSmartCategorizeGroups([{ category: '幻想', terms: ['ghost1'], reasonZh: 'fake' }], validWords),
+    []
+  );
+});
+
+test('Round 4 Small 2: normalizeOptionNumberReferences avoids corrupting ambiguous 1-based distractors', () => {
+  assert.equal(
+    normalizeOptionNumberReferences('選項 2 錯誤，原文未提及此事。', 2, 2),
+    '選項 2 錯誤，原文未提及此事。'
+  );
+  assert.equal(
+    normalizeOptionNumberReferences('選項 1 與文意不符。', 1, 3, new Map([[0, 2], [1, 3], [2, 0], [3, 1]])),
+    '選項 1 與文意不符。'
+  );
+  assert.equal(
+    normalizeOptionNumberReferences('選項 0 錯誤，選項 2 為正解。', 2, 1, new Map([[0, 3], [1, 0], [2, 1], [3, 2]])),
+    '選項 D 錯誤，選項 B 為正解。'
+  );
+  assert.equal(
+    normalizeOptionNumberReferences('Option 1 is wrong; Option 4 is correct.', 3, 0, new Map([[0, 2], [1, 3], [2, 1], [3, 0]])),
+    'Option C is wrong; Option A is correct.'
+  );
+  assert.equal(
+    normalizeOptionNumberReferences('選項 0 與 選項 4 皆誤。', 1, 1, new Map([[0, 0], [1, 1], [2, 2], [3, 3]])),
+    '選項 0 與 選項 4 皆誤。'
+  );
+  assert.equal(
+    normalizeOptionNumberReferences('選項 10 超出範圍，option 0.5 非選項。', 0, 0),
+    '選項 10 超出範圍，option 0.5 非選項。'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 23. Round 4 M-C2 & Small UI: inert ancestor-sibling diffing & Tab trap from container
+// ---------------------------------------------------------------------------
+function makeFakeNode(tagName = 'DIV', initialAttrs: Record<string, string> = {}): MinimalDomNode {
+  const attrs = new Map<string, string>(Object.entries(initialAttrs));
+  return {
+    tagName,
+    parentElement: null,
+    children: [],
+    inert: attrs.has('inert'),
+    getAttribute: (name) => (attrs.has(name) ? attrs.get(name)! : null),
+    setAttribute: (name, value) => attrs.set(name, value),
+    removeAttribute: (name) => attrs.delete(name),
+    hasAttribute: (name) => attrs.has(name)
+  };
+}
+
+function appendChild(parent: MinimalDomNode, child: MinimalDomNode) {
+  child.parentElement = parent;
+  (parent.children as MinimalDomNode[]).push(child);
+}
+
+test('Round 4 M-C2 & Small UI: syncInertForElement handles stacked/cross-depth dialogs and resolveTabTrapAction wraps from container', () => {
+  const body = makeFakeNode('BODY');
+  const script = makeFakeNode('SCRIPT');
+  const root = makeFakeNode('DIV');
+  const header = makeFakeNode('HEADER');
+  const main = makeFakeNode('MAIN');
+  const decorative = makeFakeNode('DIV', { 'aria-hidden': 'true' });
+  const modal1 = makeFakeNode('DIV');
+  const modal2 = makeFakeNode('DIV');
+  const confirmModal = makeFakeNode('DIV');
+
+  appendChild(body, root);
+  appendChild(body, script);
+  appendChild(root, header);
+  appendChild(root, main);
+  appendChild(root, decorative);
+  appendChild(root, confirmModal);
+  appendChild(main, modal1);
+  appendChild(main, modal2);
+
+  const managed = new Map();
+
+  // Open modal1 inside <main>: header, decorative, confirmModal, modal2 become inert; script untouched
+  syncInertForElement(modal1, body, managed);
+  assert.equal(header.inert, true);
+  assert.equal(header.getAttribute('aria-hidden'), 'true');
+  assert.equal(modal2.inert, true);
+  assert.equal(modal1.inert, false);
+  assert.equal(script.inert, false);
+
+  // Stack modal2 on top of modal1: modal1 becomes inert, modal2 un-inerted
+  syncInertForElement(modal2, body, managed);
+  assert.equal(modal1.inert, true);
+  assert.equal(modal2.inert, false);
+
+  // Open cross-depth confirmModal (sibling of <main>): <main> inerted, inner modal1/modal2 un-inerted
+  syncInertForElement(confirmModal, body, managed);
+  assert.equal(main.inert, true);
+  assert.equal(modal1.inert, false);
+  assert.equal(modal2.inert, false);
+  assert.equal(confirmModal.inert, false);
+
+  // Close all: everything restored cleanly, pre-existing aria-hidden="true" on decorative preserved!
+  syncInertForElement(null, body, managed);
+  assert.equal(managed.size, 0);
+  assert.equal(main.inert, false);
+  assert.equal(header.inert, false);
+  assert.equal(header.getAttribute('aria-hidden'), null);
+  assert.equal(decorative.getAttribute('aria-hidden'), 'true');
+
+  // resolveTabTrapAction when initial focus lands on container itself
+  const c = { id: 'dialog' };
+  const f1 = { id: 'close' };
+  const f2 = { id: 'save' };
+  assert.equal(resolveTabTrapAction({ shiftKey: true, active: c, container: c, focusables: [f1, f2] }), 'focus-last');
+  assert.equal(resolveTabTrapAction({ shiftKey: false, active: c, container: c, focusables: [f1, f2] }), 'focus-first');
+  assert.equal(resolveTabTrapAction({ shiftKey: false, active: f2, container: c, focusables: [f1, f2] }), 'focus-first');
+  assert.equal(resolveTabTrapAction({ shiftKey: true, active: f1, container: c, focusables: [f1, f2] }), 'focus-last');
+  assert.equal(resolveTabTrapAction({ shiftKey: false, active: f1, container: c, focusables: [f1, f2] }), 'none');
+  assert.equal(resolveTabTrapAction({ shiftKey: false, active: c, container: c, focusables: [] }), 'focus-container');
+});

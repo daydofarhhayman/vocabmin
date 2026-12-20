@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   X,
   Plus,
@@ -25,6 +25,7 @@ import {
   WidgetId,
   COLOR_THEMES
 } from '../utils/homeConfig';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface WidgetGalleryDrawerProps {
   isOpen: boolean;
@@ -40,6 +41,9 @@ export const WidgetGalleryDrawer: React.FC<WidgetGalleryDrawerProps> = ({
   onAddWidget
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<'all' | 'core' | 'review' | 'tools'>('all');
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(isOpen, onClose, dialogRef);
 
   if (!isOpen) return null;
 
@@ -99,7 +103,12 @@ export const WidgetGalleryDrawer: React.FC<WidgetGalleryDrawerProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-slate-800 rounded-t-3xl sm:rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200/90 dark:border-slate-700/80 overflow-hidden flex flex-col max-h-[85vh] sm:max-h-[80vh]"
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="小工具庫"
+        className="vm-modal-surface rounded-t-3xl sm:rounded-3xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[85vh] sm:max-h-[80vh] focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drawer Header */}
@@ -124,8 +133,10 @@ export const WidgetGalleryDrawer: React.FC<WidgetGalleryDrawerProps> = ({
           </div>
 
           <button
+            type="button"
+            aria-label="關閉小工具庫"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+            className="vm-btn-ghost p-1.5"
           >
             <X className="w-5 h-5" />
           </button>
@@ -134,41 +145,37 @@ export const WidgetGalleryDrawer: React.FC<WidgetGalleryDrawerProps> = ({
         {/* Category Filter Chips */}
         <div className="px-5 sm:px-6 py-2.5 bg-slate-50/80 dark:bg-slate-900/40 border-b border-slate-100 dark:border-slate-700/60 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
           <button
+            type="button"
             onClick={() => setSelectedCategory('all')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              selectedCategory === 'all'
-                ? `${currentTheme.btnClass} shadow-xs`
-                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+            className={`px-3 py-1 text-xs font-bold whitespace-nowrap ${
+              selectedCategory === 'all' ? 'vm-chip-active' : 'vm-chip'
             }`}
           >
             全部 ({inactiveWidgets.length})
           </button>
           <button
+            type="button"
             onClick={() => setSelectedCategory('core')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              selectedCategory === 'core'
-                ? `${currentTheme.btnClass} shadow-xs`
-                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+            className={`px-3 py-1 text-xs font-bold whitespace-nowrap ${
+              selectedCategory === 'core' ? 'vm-chip-active' : 'vm-chip'
             }`}
           >
             核心模組
           </button>
           <button
+            type="button"
             onClick={() => setSelectedCategory('review')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              selectedCategory === 'review'
-                ? `${currentTheme.btnClass} shadow-xs`
-                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+            className={`px-3 py-1 text-xs font-bold whitespace-nowrap ${
+              selectedCategory === 'review' ? 'vm-chip-active' : 'vm-chip'
             }`}
           >
             學習與進度
           </button>
           <button
+            type="button"
             onClick={() => setSelectedCategory('tools')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              selectedCategory === 'tools'
-                ? `${currentTheme.btnClass} shadow-xs`
-                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700'
+            className={`px-3 py-1 text-xs font-bold whitespace-nowrap ${
+              selectedCategory === 'tools' ? 'vm-chip-active' : 'vm-chip'
             }`}
           >
             實用工具
@@ -203,7 +210,7 @@ export const WidgetGalleryDrawer: React.FC<WidgetGalleryDrawerProps> = ({
                       e.dataTransfer.setData('text/plain', `vocabmin_widget:${widget.id}`);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    className="p-4 rounded-2xl border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 flex flex-col justify-between gap-3 shadow-xs hover:border-indigo-400 dark:hover:border-indigo-500 transition group cursor-grab active:cursor-grabbing hover:shadow-md"
+                    className="vm-card vm-card-interactive p-4 flex flex-col justify-between gap-3 group cursor-grab active:cursor-grabbing"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2 mb-2">
@@ -250,8 +257,9 @@ export const WidgetGalleryDrawer: React.FC<WidgetGalleryDrawerProps> = ({
         <div className="px-5 sm:px-6 py-3 bg-slate-50/80 dark:bg-slate-900/60 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-xs text-slate-400">
           <span>主畫面已包含 {activeIds.size} 個小工具</span>
           <button
+            type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold transition"
+            className="vm-btn-secondary px-4 py-1.5 text-xs"
           >
             返回主畫面
           </button>

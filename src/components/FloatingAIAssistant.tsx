@@ -30,6 +30,9 @@ import { storage, getAllWordCategories } from '../services/storage';
 import { normalizePos } from '../utils/pos';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { buildAIStudyContextStats } from '../utils/aiContext';
+import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
+import { AILoadingStatus } from './AILoadingStatus';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface FloatingAIAssistantProps {
   userUid?: string | null;
@@ -42,31 +45,8 @@ interface FloatingAIAssistantProps {
   activeStudyQuestion?: ActiveStudyQuestion | null;
   activeInspectedWord?: string | null;
   onAddWords: (newWords: Partial<Word>[]) => any;
-  onUpdateWordGroup: (oldTerm: string, updatedList: Partial<Word>[], category?: string) => any;
-  onBatchStandardizeWords: (updatedWords: Partial<Word>[]) => any;
-  onOpenCambridge: (term: string) => void;
   onNavigateToTab: (tab: ViewTab) => void;
   settings?: AppSettings;
-  onClearAllArticles?: () => any;
-  onDeleteArticle?: (titleOrId: string) => any;
-  onClearAllWords?: () => any;
-  onDeleteWordGroup?: (term: string, skipConfirm?: boolean) => any;
-  onDeduplicateWords?: () => any;
-  onResetAllMastery?: () => any;
-  onSaveArticle?: (article: Article) => any;
-  onOpenArticleInReader?: (article: Article) => any;
-  onUpdateTermCategory?: (term: string, category?: string) => any;
-  onBatchUpdateTermsCategory?: (terms: string[], category?: string) => any;
-  onAddCategory?: (cat: string) => any;
-  onRenameCategory?: (oldCat: string, newCat: string) => any;
-  onDeleteCategory?: (cat: string) => any;
-  onRequestConfirm?: (config: {
-    title: string;
-    message: string;
-    type?: 'danger' | 'warning' | 'info';
-    confirmText?: string;
-    onConfirm: () => void;
-  }) => void;
 }
 
 interface CopilotWord {
@@ -102,10 +82,30 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
   settings
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isScrolling, setIsScrolling] = useState(false);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [savedToastMap, setSavedToastMap] = useState<Record<string, boolean>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogA11y(isOpen && currentTab !== 'ai', () => setIsOpen(false), dialogRef);
+
+  // Scroll-aware dim/shrink on mobile so FAB interferes less with scrolled content (#17 / #21)
+  useEffect(() => {
+    if (isOpen) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handleScroll = () => {
+      setIsScrolling(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setIsScrolling(false), 700);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll, true);
+      if (timer) clearTimeout(timer);
+    };
+  }, [isOpen]);
 
   const speak = (text: string) => {
     tts.speak(text, {
@@ -114,7 +114,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
     });
   };
 
-  const apiFetch = async (url: string, options: RequestInit = {}) => {
+  const apiFetch = async (url: string, options: RequestInit = {}, externalSignal?: AbortSignal) => {
     const currentSettings = settings || storage.getLocalSettings(userUid || undefined);
     const apiKey = currentSettings?.geminiApiKey?.trim();
     const headers: Record<string, string> = {
@@ -124,11 +124,19 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
     if (apiKey) {
       headers['x-gemini-api-key'] = apiKey;
     }
-    return fetch(url, {
+    return fetchWithTimeout(url, {
       ...options,
-      headers
+      headers,
+      timeoutMs: 45000,
+      externalSignal
     });
   };
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const storageScope = userUid || 'guest';
   const storageKey = `vocabmin_copilot_v2_${storageScope}`;
@@ -146,7 +154,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
         id: 'copilot-init',
         role: 'model',
         content:
-          '嗨！我是您的 **隨身情境英語助教**。\n我會自動感知您目前正在進行的**複習題目**、**閱讀文章**或**檢視單字**，隨時為您提供精準的繁體中文解析！'
+          '嗨！我是您的 **隨身英語助教**。\n我會參考您正在進行的**速測／複習題目**、**閱讀文章**或**檢視單字**，隨時提供繁體中文解析（AI 回覆僅供學習參考）！'
       }
     ];
   });
@@ -185,7 +193,14 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
         `幫我用「${activeInspectedWord}」造 3 個不同情境的實用句子`
       ];
     }
-    if ((currentTab === 'review' || currentTab === 'quiz') && activeStudyQuestion) {
+    if ((currentTab === 'home' || currentTab === 'review' || currentTab === 'quiz') && activeStudyQuestion) {
+      if (!activeStudyQuestion.isAnswered && activeStudyQuestion.mode === 'cloze') {
+        return [
+          '這題挖空句子的語境線索與詞性提示是什麼？',
+          '幫我分析這個句子的文法結構（不要直接給答案）',
+          '有哪些常見搭配詞可以幫我縮小思考範圍？'
+        ];
+      }
       const t = activeStudyQuestion.term;
       return [
         `解析這道題目的語境與「${t}」的用法`,
@@ -217,10 +232,16 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
         label: `當前鎖定單字：${activeInspectedWord}`
       };
     }
-    if ((currentTab === 'review' || currentTab === 'quiz') && activeStudyQuestion) {
+    if ((currentTab === 'home' || currentTab === 'review' || currentTab === 'quiz') && activeStudyQuestion) {
+      const prefix = activeStudyQuestion.mode === 'speedQuiz' ? '首頁速測題目' : '當前測驗目標';
+      const hideTarget = !activeStudyQuestion.isAnswered && activeStudyQuestion.mode === 'cloze';
       return {
         icon: <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
-        label: `當前測驗目標：${activeStudyQuestion.term} (${activeStudyQuestion.def})`
+        label: activeStudyQuestion.isAnswered
+          ? `${prefix}：${activeStudyQuestion.term} (${activeStudyQuestion.def})`
+          : hideTarget
+          ? `${prefix}：挖空作答中（已遮蔽答案）`
+          : `${prefix}：${activeStudyQuestion.term}`
       };
     }
     if (activeArticle) {
@@ -272,52 +293,76 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
 
     setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const studyStats = buildAIStudyContextStats(words, dailyStats);
-      const response = await apiFetch('/api/ai/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'tutor',
-          userPrompt: promptText,
-          messages: historyForApi,
-          currentArticle: activeArticle,
-          existingWordsSummary: studyStats.existingWordsSummary,
-          screenContext: {
-            currentTab,
-            totalWordsCount: studyStats.totalWordsCount,
-            totalDefinitionsCount: studyStats.totalDefinitionsCount,
-            dueWordsCount,
-            dailyStreak: studyStats.dailyStreak,
-            levelDistribution: studyStats.levelDistribution,
-            categoryBreakdown: studyStats.categoryBreakdown,
-            totalArticlesCount: articles.length,
-            isReadingArticle: !!activeArticle,
-            activeArticleTitle: activeArticle?.title,
-            activeStudyQuestion:
-              currentTab === 'review' || currentTab === 'quiz' ? activeStudyQuestion : null,
-            activeInspectedWord,
-            allCategories: getAllWordCategories(words, settings)
-          }
-        })
-      });
+      const response = await apiFetch(
+        '/api/ai/assistant',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'tutor',
+            userPrompt: promptText,
+            messages: historyForApi,
+            currentArticle: activeArticle,
+            existingWordsSummary: studyStats.existingWordsSummary,
+            screenContext: {
+              currentTab,
+              totalWordsCount: studyStats.totalWordsCount,
+              totalDefinitionsCount: studyStats.totalDefinitionsCount,
+              dueWordsCount,
+              dailyStreak: studyStats.dailyStreak,
+              levelDistribution: studyStats.levelDistribution,
+              categoryBreakdown: studyStats.categoryBreakdown,
+              totalArticlesCount: articles.length,
+              isReadingArticle: !!activeArticle,
+              activeArticleTitle: activeArticle?.title,
+              activeStudyQuestion:
+                (currentTab === 'home' || currentTab === 'review' || currentTab === 'quiz') && activeStudyQuestion
+                  ? activeStudyQuestion.isAnswered
+                    ? activeStudyQuestion
+                    : {
+                        ...activeStudyQuestion,
+                        term: activeStudyQuestion.mode === 'cloze' ? '' : activeStudyQuestion.term,
+                        def: '',
+                        defEn: undefined,
+                        options: activeStudyQuestion.mode === 'cloze' ? [] : activeStudyQuestion.options
+                      }
+                  : null,
+              activeInspectedWord,
+              allCategories: getAllWordCategories(words, settings)
+            }
+          })
+        },
+        controller.signal
+      );
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.error || 'AI 助教暫時無法回應');
+      }
+
+      const replyText = typeof data.reply === 'string' ? data.reply.trim() : '';
+      const recWords = Array.isArray(data.recommendedWords) ? data.recommendedWords : [];
+      if (!replyText && recWords.length === 0) {
+        throw new Error(data.error || 'AI 未回傳有效內容，請稍後重試。');
       }
 
       const botMsg: CopilotMessage = {
         id: `cb-${Date.now()}`,
         role: 'model',
-        content: data.reply || '已為您整理分析結果。',
-        recommendedWords: Array.isArray(data.recommendedWords) ? data.recommendedWords : [],
+        content: replyText || '以下為您整理的相關單字：',
+        recommendedWords: recWords,
         followUpSuggestions: Array.isArray(data.followUpSuggestions) ? data.followUpSuggestions : []
       };
 
       setMessages((prev) => [...prev, botMsg]);
     } catch (err: any) {
+      if (isAbortError(err)) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -328,18 +373,27 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
         }
       ]);
     } finally {
-      setIsLoading(false);
+      if (abortRef.current === controller) {
+        setIsLoading(false);
+      }
     }
   };
 
   return (
     <>
-      {/* Floating Trigger Button */}
+      {/* Floating Trigger Button (48px mobile target, scroll-aware dim, hidden on mobile during unanswered active quiz #21) */}
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-40 group flex items-center gap-2.5 pl-3.5 pr-4 py-3 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white shadow-xl shadow-indigo-500/30 hover:scale-105 active:scale-95 transition-all"
-          title="開啟隨身 AI 情境助教"
+          className={`fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-40 group items-center justify-center sm:gap-2.5 w-12 h-12 p-0 sm:w-auto sm:h-auto sm:pl-3.5 sm:pr-4 sm:py-2.5 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white shadow-xl shadow-indigo-500/30 hover:scale-105 active:scale-95 transition-all cursor-pointer ${
+            (currentTab === 'home' || currentTab === 'review' || currentTab === 'quiz') &&
+            activeStudyQuestion &&
+            !activeStudyQuestion.isAnswered
+              ? 'hidden sm:flex'
+              : 'flex'
+          } ${isScrolling ? 'opacity-45 scale-90 sm:opacity-100 sm:scale-100' : 'opacity-100 scale-100'}`}
+          title="開啟隨身 AI 助教"
+          aria-label="開啟隨身 AI 助教"
         >
           <div className="relative flex items-center justify-center">
             <Sparkles className="w-5 h-5" />
@@ -347,22 +401,35 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
               <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-indigo-600" />
             )}
           </div>
-          <span className="text-xs sm:text-sm font-black tracking-wide">AI 隨身助教</span>
+          <span className="hidden sm:inline text-xs sm:text-sm font-black tracking-wide">AI 隨身助教</span>
         </button>
       )}
 
       {/* Copilot Drawer */}
       {isOpen && (
-        <div className="fixed inset-x-3 bottom-20 sm:inset-x-auto sm:bottom-6 sm:right-6 z-50 sm:w-[430px] h-[72vh] max-h-[640px] bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden animate-enter">
+        <div
+          ref={dialogRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label="VocabMin 隨身英語助教"
+          className="fixed inset-x-3 bottom-20 lg:bottom-6 sm:inset-x-auto sm:right-6 z-50 sm:w-[430px] h-[72vh] max-h-[640px] vm-modal-surface flex flex-col overflow-hidden animate-enter focus:outline-none"
+        >
           {/* Header */}
           <div className="px-4 py-3 bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center">
-                <Bot className="w-4 h-4" />
-              </div>
+              <img
+                src="/assets/ui/mascot-logo.png"
+                alt="VocabMin 助教"
+                width={32}
+                height={32}
+                loading="lazy"
+                decoding="async"
+                className="w-8 h-8 rounded-xl object-cover ring-1 ring-white/40 shadow-xs shrink-0"
+              />
               <div>
-                <div className="text-sm font-black leading-tight">VocabMin 隨身情境助教</div>
-                <div className="text-[11px] text-indigo-100">即時感知畫面・繁體中文精準解析</div>
+                <div className="text-sm font-black leading-tight">VocabMin 隨身英語助教</div>
+                <div className="text-[11px] text-indigo-100">結合當前題目與閱讀內容・繁體中文解析</div>
               </div>
             </div>
 
@@ -423,7 +490,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
                   </div>
                 )}
 
-                <div className="max-w-[85%] space-y-2">
+                <div className="min-w-0 max-w-[85%] space-y-2">
                   <div
                     className={`rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed ${
                       m.role === 'user'
@@ -517,10 +584,14 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
             ))}
 
             {isLoading && (
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-                <span>正在根據您當前的學習畫面分析解答...</span>
-              </div>
+              <AILoadingStatus
+                compact
+                label="正在分析並整理繁體中文解答"
+                onCancel={() => {
+                  abortRef.current?.abort();
+                  setIsLoading(false);
+                }}
+              />
             )}
 
             <div ref={messagesEndRef} />

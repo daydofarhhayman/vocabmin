@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Edit2, Plus, Trash2, X, Check, Sparkles, Loader2 } from 'lucide-react';
+import { useDialogA11y } from '../utils/useDialogA11y';
 import { POS, Word } from '../types';
 import { TRANSLATIONS } from '../utils/translations';
 import { normalizePos } from '../utils/pos';
@@ -270,6 +271,10 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
     }
   }, [word, allWords]);
 
+  // Rules of Hooks: keep dialogRef & useDialogA11y ABOVE early return
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(isOpen && Boolean(word), onClose, dialogRef);
+
   if (!isOpen || !word) return null;
 
   const handleAddDefinition = () => {
@@ -324,10 +329,15 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
     const cleanCategory = category.trim();
     const finalCategory = !cleanCategory || cleanCategory === '未分類' ? undefined : cleanCategory;
 
-    // Preserve existing SRS intervals, easeFactor, and review dates
+    // Preserve existing SRS intervals, easeFactor, phonetic, and review dates
+    const preservedPhonetic =
+      allWords.find(
+        (m) => m.term.trim().toLowerCase() === word.term.trim().toLowerCase() && m.phonetic
+      )?.phonetic || word.phonetic;
     const updatedWords: Partial<Word>[] = validDefs.map((d) => ({
       id: d.id,
       term: cleanTerm,
+      ...(preservedPhonetic ? { phonetic: preservedPhonetic } : {}),
       pos: d.pos,
       def: d.def.trim(),
       defEn: (d.defEn || '').trim() || undefined,
@@ -346,8 +356,16 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-enter">
-      <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-slate-100 dark:border-slate-700 max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-enter" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="編輯單字"
+        className="vm-modal-surface max-w-xl w-full p-6 sm:p-7 max-h-[90vh] flex flex-col focus:outline-none"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-700 mb-4 flex-shrink-0">
           <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400 font-black text-xl">
@@ -400,7 +418,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                       ) : (
                         <Sparkles className="w-3.5 h-3.5" />
                       )}
-                      <span>{isAiFetchMeaningsLoading ? '檢索中...' : '補齊多義 (優先劍橋/AI)'}</span>
+                      <span>{isAiFetchMeaningsLoading ? '檢索中...' : '補齊多義 (詞典/AI)'}</span>
                     </button>
                   </>
                 )}
@@ -409,6 +427,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
             <input
               type="text"
               required
+              maxLength={120}
               value={term}
               onChange={(e) => {
                 setTerm(e.target.value);
@@ -417,7 +436,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
               className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 font-bold text-base outline-none focus:ring-2 focus:ring-teal-500/20"
             />
             {editFeedback && (
-              <div className="mt-2 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-200 dark:border-amber-800 animate-enter">
+              <div className="mt-2 min-w-0 flex-1 overflow-hidden [overflow-wrap:anywhere] break-all text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-200 dark:border-amber-800 animate-enter">
                 {editFeedback}
               </div>
             )}
@@ -440,7 +459,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                         setCategory(e.target.value);
                       }
                     }}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-white focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 outline-none cursor-pointer"
                   >
                     <option value="未分類">未分類 (預設)</option>
                     {availableCategories.map((c) => (
@@ -461,7 +480,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                   placeholder="輸入新類別名稱..."
                   maxLength={20}
                   autoFocus
-                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-indigo-500 text-xs font-bold text-slate-800 dark:text-white outline-none"
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-indigo-500 text-xs font-bold text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500/40 outline-none"
                 />
                 <button
                   type="button"
@@ -528,7 +547,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                     <select
                       value={item.pos}
                       onChange={(e) => handleChange(idx, 'pos', e.target.value as POS)}
-                      className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-bold outline-none cursor-pointer"
+                      className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-bold focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 outline-none cursor-pointer"
                     >
                       <option value="n.">名詞 (n.)</option>
                       <option value="v.">動詞 (v.)</option>
@@ -549,7 +568,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                       value={item.def}
                       onChange={(e) => handleChange(idx, 'def', e.target.value)}
                       placeholder="中文解釋"
-                      className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium outline-none"
+                      className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 outline-none"
                     />
                   </div>
 
@@ -558,7 +577,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                     <select
                       value={item.level}
                       onChange={(e) => handleChange(idx, 'level', parseInt(e.target.value, 10))}
-                      className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-bold outline-none cursor-pointer"
+                      className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-bold focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 outline-none cursor-pointer"
                     >
                       <option value="0">陌生 (Lvl 0)</option>
                       <option value="1">學習中 (Lvl 1)</option>
@@ -577,7 +596,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                     value={item.defEn || ''}
                     onChange={(e) => handleChange(idx, 'defEn', e.target.value)}
                     placeholder="例：to make something less severe (英英釋義)"
-                    className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium outline-none"
+                    className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 outline-none"
                   />
                 </div>
 
@@ -590,7 +609,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                     onChange={(e) => handleChange(idx, 'ex', e.target.value)}
                     placeholder="例句..."
                     rows={2}
-                    className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs outline-none resize-none leading-relaxed"
+                    className="w-full p-2 rounded-lg bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 outline-none resize-none leading-relaxed"
                   />
                 </div>
               </div>

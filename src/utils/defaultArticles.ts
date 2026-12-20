@@ -73,10 +73,10 @@ To cultivate flow in daily life, eliminate external interruptions and delineate 
       {
         question: 'According to the article, when does the flow state most readily occur?',
         options: [
-          'When a task is trivially easy and requires minimal effort',
+          'When a task is overly familiar and requires minimal concentration',
           'When the challenge slightly outpaces one’s current skill level',
-          'When an individual is experiencing overwhelming anxiety',
-          'Only when listening to classical music in silence'
+          'When an individual feels overwhelmed by excessive difficulty',
+          'When a task is completed solely for external rewards'
         ],
         correctAnswerIndex: 1,
         explanation: '文章明確指出，心流最常發生於任務挑戰度略高於個人現有技能水準的交界處（frontier）。'
@@ -84,10 +84,10 @@ To cultivate flow in daily life, eliminate external interruptions and delineate 
       {
         question: 'What is "transient hypofrontality" as described in the passage?',
         options: [
-          'A permanent damage to memory centers',
-          'A rapid increase in anxiety and self-doubt',
+          'A long-term reduction in neural plasticity and memory retention',
+          'A sudden spike in analytical self-monitoring and hesitation',
           'A temporary downregulation of the prefrontal cortex quieting self-criticism',
-          'An inability to perceive visual colors during exercise'
+          'An elevated stress response caused by demanding deadlines'
         ],
         correctAnswerIndex: 2,
         explanation: '「暫時性低額葉功能 (transient hypofrontality)」是指前額葉皮質暫時性降調，使內在批判與自我懷疑靜音的腦神經現象。'
@@ -166,10 +166,10 @@ However, this technological renaissance demands critical vigilance. Over-relianc
       {
         question: 'What is the main danger of over-relying on automated AI tutors mentioned in the article?',
         options: [
-          'Students might stop using electronic devices entirely',
+          'Adaptive platforms may fail to adjust difficulty for advanced learners',
           'It could weaken critical inquiry and creative cognitive friction',
-          'Schools would run out of electrical power',
-          'Teachers would immediately lose their professional licenses'
+          'Traditional classrooms would become overly focused on social skills',
+          'Private tutoring costs would rise sharply for affluent households'
         ],
         correctAnswerIndex: 1,
         explanation: '文章提醒，過度依賴自動化解答可能會削弱學習者真正的批判性思考（critical inquiry）與創造性的認知碰撞。'
@@ -177,10 +177,10 @@ However, this technological renaissance demands critical vigilance. Over-relianc
       {
         question: 'According to the author, what is the ideal role of human educators in the AI era?',
         options: [
-          'To manually grade standardized bubble sheets faster than computers',
+          'To design rigid, standardized curricula shared across all age groups',
           'To serve as custodians of empathy, ethics, and inspirational wisdom alongside AI tools',
-          'To prohibit students from using adaptive learning platforms',
-          'To teach every student at the exact same fixed pace'
+          'To replace automated diagnostic drills with manual paper exams',
+          'To restrict student access to conversational tutoring outside school hours'
         ],
         correctAnswerIndex: 1,
         explanation: '文章結論提出人機「共生（symbiotic）」模式：讓 AI 負責自動化演練與診斷，人類教師則專注於同理心、倫理引導與啟發智慧。'
@@ -259,10 +259,10 @@ Next time you cradle a warm porcelain cup, appreciate both the agricultural toil
       {
         question: 'What happens if coffee is extracted for an excessive duration?',
         options: [
-          'It loses all caffeine entirely',
+          'Bright fruit acids and floral notes become overly concentrated',
           'Harsh, astringent tannins and bitter flavors overwhelm the cup',
-          'It turns completely into sweet fruit juice',
-          'The water cools down instantly below freezing'
+          'Caramel sugars fail to dissolve properly into the hot water',
+          'The brew turns noticeably sour and underdeveloped'
         ],
         correctAnswerIndex: 1,
         explanation: '萃取時間過長（過度萃取）會釋放出大量單寧酸與苦味生物鹼，掩蓋掉原本宜人的果香與焦糖甜味。'
@@ -271,9 +271,9 @@ Next time you cradle a warm porcelain cup, appreciate both the agricultural toil
         question: 'Why do different brewing methods require distinct grind sizes?',
         options: [
           'Grind consistency directly controls water flow rate and extraction efficiency',
-          'Coarser beans contain substantially more caffeine than fine grounds',
-          'Fine grounds prevent hot water from dissolving any organic acids',
-          'French press filters dissolve when touching dark roast espresso beans'
+          'Coarser grounds dissolve sugars faster than ultra-fine espresso grounds',
+          'Fine grounds reduce the amount of pressure needed in immersion brewing',
+          'Coarse grounds help protect fragile aromatics from boiling water temperatures'
         ],
         correctAnswerIndex: 0,
         explanation: '文中有提及研磨均勻度與粗細會決定水流速度：法式濾壓壺等浸泡法適合粗研磨，而高壓濃縮咖啡則需要極細研磨。'
@@ -352,10 +352,10 @@ If microbes thrive in the perpetual darkness of extraterrestrial seafloors, life
       {
         question: 'How does Europa maintain liquid water despite being far away from the sun?',
         options: [
-          'Through nuclear reactors built by ancient civilizations',
+          'Through steady radioactive decay inside a thin frozen crust',
           'Through tidal heating caused by gravitational friction from Jupiter',
-          'Because its surface is made of greenhouse plastic polymers',
-          'Solar mirrors reflect intense light onto its north pole'
+          'Through warm atmospheric winds trapped near its polar regions',
+          'Through focused sunlight reflected off Jupiter’s cloud layers'
         ],
         correctAnswerIndex: 1,
         explanation: '木星龐大的重力引力會持續拉扯與彎折木衛二的岩石核心，透過潮汐加熱（tidal heating）產生維持液態海洋所需的地熱。'
@@ -363,10 +363,10 @@ If microbes thrive in the perpetual darkness of extraterrestrial seafloors, life
       {
         question: 'What did spacecraft samples from Enceladus’s cryovolcanic plumes reveal?',
         options: [
-          'Evidence of artificial satellites buried under the crater',
+          'High concentrations of molten rock beneath the equatorial plain',
           'Seafloor hydrothermal vents remarkably similar to those on early Earth',
-          'Thick layers of breathable oxygen surrounding its equator',
-          'Proof that liquid water cannot exist anywhere near Saturn'
+          'Frozen sheets of carbon dioxide replacing all liquid reservoirs',
+          'Rapidly cooling geysers devoid of any organic compounds'
         ],
         correctAnswerIndex: 1,
         explanation: '土衛二南極「虎紋」裂縫噴發的羽流採樣證實其海底存在熱液噴口，環境與早期地球生命可能起源的海底山脊極為相似。'
@@ -445,10 +445,10 @@ The future of architecture does not lie in sterile towers isolated from the elem
       {
         question: 'According to biophilic research, what physiological effect does exposure to greenery produce?',
         options: [
-          'It dramatically increases cortisol levels and stress',
+          'It slightly raises cortisol levels while sharpening short-term alertness',
           'It stabilizes blood pressure and reduces cortisol stress hormones',
-          'It triggers immediate hearing loss',
-          'It prevents humans from falling asleep permanently'
+          'It increases indoor humidity without affecting mental focus',
+          'It lowers employee productivity in dense office environments'
         ],
         correctAnswerIndex: 1,
         explanation: '文章引用的臨床研究顯示，接觸自然綠植、陽光與流水有助於降低皮質醇壓力荷爾蒙、穩定血壓並提升專注力。'
@@ -456,10 +456,10 @@ The future of architecture does not lie in sterile towers isolated from the elem
       {
         question: 'Beyond aesthetics, how do sky terraces and vertical greenery benefit cities like Singapore?',
         options: [
-          'They completely replace public subways and highway systems',
+          'They reduce the structural cost of constructing high-rise steel towers',
           'They mitigate the urban heat island effect, filter air pollutants, and support biodiversity',
-          'They lower concrete curing time by fifteen minutes',
-          'They absorb all ocean waves along coastal highways'
+          'They eliminate the need for natural sunlight inside modern offices',
+          'They allow cities to expand outward without any land regulations'
         ],
         correctAnswerIndex: 1,
         explanation: '第三段說明這些空中與垂直植栽設施並非單純裝飾，更能有效緩解城市熱島效應、過濾大氣污染物並促進城市生物多樣性。'
@@ -538,10 +538,10 @@ As French microbiologist Louis Pasteur famously proclaimed, "Fortune favors the 
       {
         question: 'What did Alexander Fleming observe in the contaminated petri dish that led to penicillin?',
         options: [
-          'The bacteria had multiplied and destroyed the mold completely',
+          'The bacteria had adapted rapidly to grow directly on top of the mold',
           'A halo of bacterial dissolution encircling the fungal mold colony',
-          'The glass dish had shattered into glowing crystals',
-          'The mold had turned into edible blue cheese'
+          'A sudden color change indicating the dish had dried out completely',
+          'Trace amounts of chemical residue left over from laboratory cleaning'
         ],
         correctAnswerIndex: 1,
         explanation: '弗萊明敏銳觀察到青黴菌菌落周圍出現一圈使細菌無法生長並溶解的環狀區域，進而開啟了抗生素世代。'
@@ -549,10 +549,10 @@ As French microbiologist Louis Pasteur famously proclaimed, "Fortune favors the 
       {
         question: 'What does Louis Pasteur’s quote "Fortune favors the prepared mind" imply about serendipity?',
         options: [
-          'Scientific breakthroughs depend purely on blind luck with no observation needed',
+          'Major discoveries generally arise from pure chance regardless of preparation',
           'Serendipity requires keen perceptive readiness and active curiosity to recognize chance clues',
-          'Scientists should avoid taking vacations so experiments never get contaminated',
-          'Only writers from Persia can coin scientific terminology'
+          'Strict adherence to fixed laboratory procedures prevents accidental insights',
+          'Historical breakthroughs rarely occur outside carefully planned experiments'
         ],
         correctAnswerIndex: 1,
         explanation: '文章強調 serendipity 並非被動等待好運，而是當隨機巧遇發生時，擁有充分準備與好奇洞察力的心靈才能看見其中的突破契機。'

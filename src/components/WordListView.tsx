@@ -6,16 +6,15 @@ import {
   List as ListIcon,
   Volume2,
   ChevronRight,
-  Clock,
-  Sparkles,
   Tag,
   FolderPlus,
   CheckSquare,
   Square,
-  Check,
-  X
+  X,
+  Star,
+  Trash2
 } from 'lucide-react';
-import { Word, WordGroup, AppSettings, POS } from '../types';
+import { Word, WordGroup, AppSettings } from '../types';
 import { TRANSLATIONS } from '../utils/translations';
 import { tts } from '../services/tts';
 import { storage, getAllWordCategories } from '../services/storage';
@@ -35,6 +34,8 @@ interface WordListViewProps {
   onOpenCambridge: (word: string) => void;
   onUpdateTermCategory?: (term: string, newCategory: string) => void;
   onBatchUpdateTermsCategory?: (terms: string[], newCategory: string) => void;
+  onBatchDeleteGroups?: (terms: string[], onConfirmed?: () => void) => void;
+  onToggleStarTerm?: (term: string) => void;
   onAddCategory?: (categoryName: string) => void;
   onRenameCategory?: (oldName: string, newName: string) => void;
   onDeleteCategory?: (categoryName: string) => void;
@@ -53,6 +54,8 @@ export const WordListView: React.FC<WordListViewProps> = ({
   onOpenCambridge,
   onUpdateTermCategory,
   onBatchUpdateTermsCategory,
+  onBatchDeleteGroups,
+  onToggleStarTerm,
   onAddCategory,
   onRenameCategory,
   onDeleteCategory
@@ -86,7 +89,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
     } catch {}
     return 'time';
   });
-  const [pageSize, setPageSize] = useState<number>(48);
+  const [pageSize] = useState<number>(48);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Category Manager Modal state
@@ -132,18 +135,22 @@ export const WordListView: React.FC<WordListViewProps> = ({
         interval: avgInterval,
         nextReview: minNextReview,
         lastReview: maxLastReview,
-        category
+        category,
+        phonetic: entries.find((e) => e.phonetic)?.phonetic,
+        isStarred: entries.some((e) => Boolean(e.isStarred))
       };
     });
 
     return groups;
   }, [words]);
 
-  // Calculate counts for categories based on word groups
+    // Calculate counts for categories based on word groups
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     let uncategorized = 0;
+    let starred = 0;
     groupedWords.forEach((g) => {
+      if (g.isStarred) starred++;
       const cleanCat = (g.category || '').trim();
       if (!cleanCat || cleanCat === '未分類') {
         uncategorized++;
@@ -151,7 +158,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
         counts[cleanCat] = (counts[cleanCat] || 0) + 1;
       }
     });
-    return { counts, uncategorized, total: groupedWords.length };
+    return { counts, uncategorized, starred, total: groupedWords.length };
   }, [groupedWords]);
 
   // Filter & Search
@@ -184,9 +191,11 @@ export const WordListView: React.FC<WordListViewProps> = ({
       result = result.filter((g) => g.entries.some((e) => (e.level || 0) === lvl));
     }
 
-    // Category filter
+    // Category / Starred filter
     if (categoryFilter !== 'ALL') {
-      if (categoryFilter === 'UNCATEGORIZED') {
+      if (categoryFilter === 'STARRED') {
+        result = result.filter((g) => Boolean(g.isStarred));
+      } else if (categoryFilter === 'UNCATEGORIZED') {
         result = result.filter((g) => {
           const cleanCat = (g.category || '').trim();
           return !cleanCat || cleanCat === '未分類';
@@ -372,7 +381,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
                 setPosFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none outline-none cursor-pointer text-slate-700 dark:text-slate-200"
+              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none focus:ring-2 focus:ring-indigo-500/40 outline-none cursor-pointer text-slate-700 dark:text-slate-200"
             >
               <option value="ALL">全部詞性</option>
               <option value="n.">名詞 (n.)</option>
@@ -389,7 +398,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
                 setLevelFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none outline-none cursor-pointer text-slate-700 dark:text-slate-200"
+              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none focus:ring-2 focus:ring-indigo-500/40 outline-none cursor-pointer text-slate-700 dark:text-slate-200"
             >
               <option value="ALL">全部熟練度</option>
               <option value="3">精通 (Lvl 3)</option>
@@ -409,7 +418,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
                 } catch {}
                 setCurrentPage(1);
               }}
-              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none outline-none cursor-pointer text-slate-700 dark:text-slate-200"
+              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none focus:ring-2 focus:ring-indigo-500/40 outline-none cursor-pointer text-slate-700 dark:text-slate-200"
             >
               <option value="time">最新加入</option>
               <option value="alpha">字母 A-Z</option>
@@ -424,7 +433,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
             {/* Add Word Button */}
             <button
               onClick={() => onOpenAdd()}
-              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-md shadow-indigo-500/10 transition active:scale-95 cursor-pointer"
+              className="vm-btn-primary px-3.5 py-2 text-xs min-h-[38px]"
             >
               <Plus className="w-4 h-4" />
               <span className="hidden sm:inline">{t.btn_input}</span>
@@ -448,6 +457,23 @@ export const WordListView: React.FC<WordListViewProps> = ({
           >
             <span>全部單字</span>
             <span className="text-[10px] opacity-80 font-mono tabular-nums">({categoryCounts.total})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCategoryFilter('STARRED');
+              setCurrentPage(1);
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
+              categoryFilter === 'STARRED'
+                ? 'bg-amber-500 text-white shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+            }`}
+          >
+            <Star className={`w-3.5 h-3.5 ${categoryFilter === 'STARRED' ? 'fill-current' : 'text-amber-500'}`} />
+            <span>收藏</span>
+            <span className="text-[10px] opacity-80 font-mono tabular-nums">({categoryCounts.starred})</span>
           </button>
 
           <button
@@ -508,15 +534,24 @@ export const WordListView: React.FC<WordListViewProps> = ({
             <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-4 shadow-inner">
               <Plus className="w-8 h-8" />
             </div>
-            <h4 className="text-base font-bold text-slate-800 dark:text-slate-200 mb-1.5">
+            <img
+              src="/assets/ui/empty-words.jpg"
+              alt="單字庫空白插圖"
+              width={128}
+              height={128}
+              loading="lazy"
+              decoding="async"
+              className="w-32 h-32 rounded-3xl object-cover shadow-sm ring-1 ring-black/5 dark:ring-white/10 mb-4"
+            />
+            <h4 className="text-base font-extrabold text-slate-800 dark:text-slate-100 mb-1.5">
               單字庫是完全乾淨的
             </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mb-5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mb-5 leading-relaxed">
               目前尚未加入任何單字。您可以隨時點擊手動新增，打造您的專屬個人單字庫。
             </p>
             <button
               onClick={() => onOpenAdd()}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-xs font-bold transition shadow-sm cursor-pointer"
+              className="vm-btn-primary px-5 py-2.5 min-h-[44px] text-xs"
             >
               + 新增第一筆單字
             </button>
@@ -632,23 +667,46 @@ export const WordListView: React.FC<WordListViewProps> = ({
                         )}
                       </div>
 
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          tts.speak(group.term);
-                        }}
-                        className="p-1 text-slate-300 hover:text-indigo-600 dark:text-slate-500 dark:hover:text-indigo-400 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition"
-                        title="發音朗讀"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5">
+                        {onToggleStarTerm && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleStarTerm(group.term);
+                            }}
+                            className={`p-1 rounded-lg transition cursor-pointer ${
+                              group.isStarred
+                                ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                                : 'text-slate-300 hover:text-amber-500 dark:text-slate-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                            }`}
+                            title={group.isStarred ? '取消收藏' : '加入收藏'}
+                          >
+                            <Star className={`w-3.5 h-3.5 ${group.isStarred ? 'fill-current' : ''}`} />
+                          </button>
+                        )}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            tts.speak(group.term);
+                          }}
+                          className="p-1 text-slate-300 hover:text-indigo-600 dark:text-slate-500 dark:hover:text-indigo-400 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition"
+                          title="發音朗讀"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     {/* Main: English Word & Category pill */}
                     <div className="my-auto py-1">
-                      <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-white capitalize tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">
+                      <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">
                         {group.term}
                       </h3>
+                      {group.phonetic && (
+                        <div className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate">
+                          {group.phonetic}
+                        </div>
+                      )}
 
                       {/* Category pill if assigned or if sorting by category */}
                       {group.category ? (
@@ -709,7 +767,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
               return (
                 <React.Fragment key={group.term}>
                   {showCategoryHeader && (
-                    <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-750/90 flex items-center justify-between border-y border-slate-100 dark:border-slate-700/80 text-slate-700 dark:text-slate-200">
+                    <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/90 flex items-center justify-between border-y border-slate-100 dark:border-slate-700/80 text-slate-700 dark:text-slate-200">
                       <div className="flex items-center gap-2">
                         <div
                           className={`w-5 h-5 rounded-md flex items-center justify-center text-xs ${
@@ -760,9 +818,31 @@ export const WordListView: React.FC<WordListViewProps> = ({
                         />
                       )}
 
-                      <span className="text-base font-bold text-slate-800 dark:text-white capitalize tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">
+                      <span className="text-base font-bold text-slate-800 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">
                         {group.term}
                       </span>
+                      {group.phonetic && (
+                        <span className="hidden md:inline text-[11px] font-mono text-slate-400 dark:text-slate-500 shrink-0">
+                          {group.phonetic}
+                        </span>
+                      )}
+
+                      {onToggleStarTerm && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleStarTerm(group.term);
+                          }}
+                          className={`p-1 rounded-lg transition shrink-0 cursor-pointer ${
+                            group.isStarred
+                              ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                              : 'text-slate-300 hover:text-amber-500 dark:text-slate-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50'
+                          }`}
+                          title={group.isStarred ? '取消收藏' : '加入收藏'}
+                        >
+                          <Star className={`w-3.5 h-3.5 ${group.isStarred ? 'fill-current' : ''}`} />
+                        </button>
+                      )}
 
                       <button
                         onClick={(e) => {
@@ -860,7 +940,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
 
       {/* Floating Multi-Select Action Toolbar */}
       {isMultiSelectMode && selectedTerms.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 dark:bg-slate-800/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex flex-wrap items-center gap-3 animate-slideUp text-xs font-bold">
+        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-[95vw] bg-slate-900/95 dark:bg-slate-800/95 backdrop-blur-md text-white px-4 sm:px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 animate-slideUp text-xs font-bold">
           <span className="text-indigo-300">已選取 {selectedTerms.size} 個單字</span>
 
           <button
@@ -890,7 +970,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
                 setIsMultiSelectMode(false);
               }}
               defaultValue=""
-              className="bg-transparent text-white text-xs font-bold py-1 px-2 border-none outline-none cursor-pointer"
+              className="bg-transparent text-white text-xs font-bold py-1 px-2 border-none focus:ring-2 focus:ring-white/60 rounded-lg outline-none cursor-pointer"
             >
               <option value="" disabled className="text-slate-800">
                 批次設定分類至 ▾
@@ -905,6 +985,22 @@ export const WordListView: React.FC<WordListViewProps> = ({
               ))}
             </select>
           </div>
+
+          {onBatchDeleteGroups && (
+            <button
+              type="button"
+              onClick={() => {
+                onBatchDeleteGroups(Array.from(selectedTerms), () => {
+                  setSelectedTerms(new Set());
+                  setIsMultiSelectMode(false);
+                });
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>批次刪除 ({selectedTerms.size})</span>
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -931,6 +1027,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
           onDeleteSingleWord={onDeleteSingleWord}
           onAddWords={onAddWords}
           onUpdateWordGroup={onUpdateWordGroup}
+          onToggleStarTerm={onToggleStarTerm}
           onOpenCambridge={onOpenCambridge}
           onPrevWord={() => {
             if (selectedIndex > 0) {

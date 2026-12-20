@@ -8,9 +8,6 @@ import {
   Settings,
   Sun,
   Moon,
-  Cloud,
-  CloudCheck,
-  User as UserIcon,
   LogIn,
   LogOut
 } from 'lucide-react';
@@ -49,22 +46,29 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="glass-panel sticky top-0 z-40 flex-shrink-0 transition-colors duration-300">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2">
         {/* Brand */}
         <div
           onClick={() => setTab('home')}
-          className="flex items-center gap-3 cursor-pointer group select-none"
+          className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group select-none min-w-0"
         >
-          <div className={`w-10 h-10 bg-gradient-to-tr ${theme.primaryGradient} rounded-xl flex items-center justify-center text-white shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform duration-200`}>
-            <BookOpen className="w-5 h-5" />
+          <div className="w-10 h-10 shrink-0 rounded-2xl overflow-hidden shadow-md shadow-indigo-500/20 ring-1 ring-black/5 dark:ring-white/10 group-hover:scale-105 transition-transform duration-200 bg-indigo-100 dark:bg-indigo-950">
+            <img
+              src="/assets/ui/mascot-logo.png"
+              alt="VocabMin 吉祥物"
+              width={40}
+              height={40}
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className={`text-xl font-extrabold tracking-tight bg-gradient-to-r ${theme.primaryGradient} bg-clip-text text-transparent`}>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`text-xl font-extrabold tracking-tight bg-gradient-to-r ${theme.primaryGradient} bg-clip-text text-transparent truncate`}>
                 {brandName}
               </span>
             </div>
-            <p className="text-[10px] text-slate-400 hidden sm:block font-medium">
+            <p className="text-[10px] text-slate-400 hidden sm:block font-medium truncate">
               {t.app_tagline}
             </p>
           </div>
@@ -139,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Right Tools: Auth, Dark Mode, Settings */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {/* User Status / Login */}
           {user ? (
             user.isAnonymous ? (

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Volume2,
@@ -14,14 +14,19 @@ import {
   Plus,
   Check,
   Loader2,
-  AlertCircle,
-  Tag
+  Tag,
+  Star
 } from 'lucide-react';
 import { WordGroup, Word, POS, AppSettings } from '../types';
 import { tts } from '../services/tts';
 import { getWordDisplayDef, getWordSecondaryDef } from '../utils/wordLang';
 import { TRANSLATIONS } from '../utils/translations';
 import { storage } from '../services/storage';
+import { normalizePos } from '../utils/pos';
+import { isSameMeaning, normalizeDefKey } from '../utils/meaningDedupe';
+import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
+import { AILoadingStatus } from './AILoadingStatus';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface WordDetailModalProps {
   group: WordGroup | null;
@@ -33,6 +38,7 @@ interface WordDetailModalProps {
   onDeleteSingleWord?: (wordId: string, term: string, defSnippet?: string) => void;
   onAddWords?: (newWords: Partial<Word>[]) => void;
   onUpdateWordGroup?: (oldTerm: string, updatedList: Partial<Word>[]) => void;
+  onToggleStarTerm?: (term: string) => void;
   onOpenCambridge: (word: string) => void;
   onPrevWord?: () => void;
   onNextWord?: () => void;
@@ -58,6 +64,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
   onDeleteGroup,
   onDeleteSingleWord,
   onAddWords,
+  onToggleStarTerm,
   onOpenCambridge,
   onPrevWord,
   onNextWord,
@@ -78,12 +85,17 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
   // AI Discover Polysemy / other meanings state
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [aiDiscoveredMeanings, setAiDiscoveredMeanings] = useState<DiscoveredMeaning[]>([]);
-  const [discoveredSource, setDiscoveredSource] = useState<'merriam-webster' | 'cambridge' | 'ai' | null>(null);
+  const [discoveredSource, setDiscoveredSource] = useState<'merriam-webster' | 'cambridge' | 'dictionary' | 'ai' | null>(null);
   const [aiQueried, setAiQueried] = useState(false);
+  const [polysemyError, setPolysemyError] = useState<string | null>(null);
+  const [polysemyCancelled, setPolysemyCancelled] = useState(false);
   const [addedAiIndices, setAddedAiIndices] = useState<Record<number, boolean>>({});
 
-  // Reset local state when modal opens or word group changes
+  // Reset local state & abort pending polysemy lookup when modal opens/closes or word changes (B-小7)
   useEffect(() => {
+    polysemyAbortRef.current?.abort();
+    polysemyAbortRef.current = null;
+    setIsAiLoading(false);
     setIsAddingDef(false);
     setNewPos('n.');
     setNewDef('');
@@ -91,6 +103,8 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
     setNewEx('');
     setAiDiscoveredMeanings([]);
     setAiQueried(false);
+    setPolysemyError(null);
+    setPolysemyCancelled(false);
     setAddedAiIndices({});
   }, [group?.term, isOpen]);
 
@@ -104,9 +118,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
         return;
       }
 
-      if (e.key === 'Escape') {
-        onClose();
-      } else if (e.key === 'ArrowLeft' && hasPrev && onPrevWord) {
+      if (e.key === 'ArrowLeft' && hasPrev && onPrevWord) {
         onPrevWord();
       } else if (e.key === 'ArrowRight' && hasNext && onNextWord) {
         onNextWord();
@@ -119,6 +131,16 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, group, hasPrev, hasNext, onPrevWord, onNextWord, onClose]);
+
+  // Rules of Hooks: keep dialogRef, useDialogA11y, and polysemyAbortRef ABOVE early return
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const polysemyAbortRef = useRef<AbortController | null>(null);
+  useDialogA11y(isOpen && Boolean(group), onClose, dialogRef);
+  useEffect(() => {
+    return () => {
+      polysemyAbortRef.current?.abort();
+    };
+  }, []);
 
   if (!isOpen || !group) return null;
 
@@ -199,19 +221,32 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
     setIsAddingDef(false);
   };
 
+  const isMeaningAlreadyCovered = (candidate: DiscoveredMeaning, entries: Word[]): boolean => {
+    return entries.some((e) => isSameMeaning(candidate, e));
+  };
+
   // AI Discover Polysemy (一詞多義)
   const handleDiscoverPolysemy = async () => {
     if (isAiLoading) return;
+    polysemyAbortRef.current?.abort();
+    const controller = new AbortController();
+    polysemyAbortRef.current = controller;
+
     setIsAiLoading(true);
     setAiQueried(true);
+    setPolysemyError(null);
+    setPolysemyCancelled(false);
+    setAddedAiIndices({});
 
     const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
     const apiKey = currentSettings?.geminiApiKey;
     const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
     try {
-      const res = await fetch('/api/ai/word-all-meanings', {
+      const res = await fetchWithTimeout('/api/ai/word-all-meanings', {
         method: 'POST',
+        timeoutMs: 35000,
+        externalSignal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
@@ -227,74 +262,85 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
       if (!res.ok) throw new Error('Query failed');
       const data = await res.json();
 
+      if (typeof data?.phonetic === 'string' && data.phonetic.trim() && !group.phonetic) {
+        storage.updateWordMeta(group.term, { phonetic: data.phonetic.trim() }, storage.getCurrentUser()?.uid);
+      }
+
       if (Array.isArray(data.meanings)) {
         setDiscoveredSource(
           data.source === 'merriam-webster'
             ? 'merriam-webster'
             : data.source === 'cambridge'
             ? 'cambridge'
+            : data.source === 'dictionary'
+            ? 'dictionary'
             : 'ai'
         );
-        // Filter out definitions that the user already has in group.entries or contain template junk
-        const existingDefs = group.entries.map((e) => ({
-          pos: (e.pos || '').trim().toLowerCase(),
-          def: e.def.trim().toLowerCase()
-        }));
 
-        const missing = (data.meanings as DiscoveredMeaning[]).filter((m) => {
-          if (!m || typeof m.def !== 'string') return false;
-          const def = m.def.trim();
-          const defEn = (m.defEn || '').trim();
-          if (
-            def.includes('{{') ||
-            def.includes('}}') ||
-            def.includes('英語文法') ||
-            def.includes('西班牙語') ||
-            def.includes('Beta') ||
-            defEn.includes('{{') ||
-            defEn.includes('}}') ||
-            defEn.includes('Beta')
-          ) {
-            return false;
-          }
-
-          const normDef = def.toLowerCase();
-          const normPos = (m.pos || '').trim().toLowerCase();
-          // Check if any existing entry matches or substantially overlaps
-          const isAlreadyCovered = existingDefs.some((e) => {
-            if (e.pos === normPos) {
-              return (
-                e.def === normDef ||
-                e.def.includes(normDef) ||
-                normDef.includes(e.def)
-              );
+        const seenNormalized = new Set<string>();
+        const missing = (data.meanings as unknown[])
+          .filter((m): m is DiscoveredMeaning => !!m && typeof m === 'object' && typeof (m as any).def === 'string')
+          .map((m) => ({
+            ...m,
+            pos: normalizePos(m.pos)
+          }))
+          .filter((m) => {
+            const def = m.def.trim();
+            const defEn = (m.defEn || '').trim();
+            if (
+              !def ||
+              def.includes('{{') ||
+              def.includes('}}') ||
+              def.includes('英語文法') ||
+              def.includes('西班牙語') ||
+              def.includes('Beta') ||
+              defEn.includes('{{') ||
+              defEn.includes('}}') ||
+              defEn.includes('Beta')
+            ) {
+              return false;
             }
-            return false;
+
+            if (isMeaningAlreadyCovered(m, group.entries)) return false;
+
+            const dedupKey = `${m.pos}||${normalizeDefKey(def)}`;
+            if (seenNormalized.has(dedupKey)) return false;
+            seenNormalized.add(dedupKey);
+            return true;
           });
-          return !isAlreadyCovered;
-        });
 
         setAiDiscoveredMeanings(missing);
+      } else {
+        setAiDiscoveredMeanings([]);
+        setPolysemyError('回傳格式不完整，請稍後重試。');
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (isAbortError(err)) {
+        setPolysemyCancelled(true);
+        return;
+      }
       console.warn('Polysemy discovery error:', err);
       setAiDiscoveredMeanings([]);
+      setPolysemyError(err?.message === 'Query failed' ? '查詢失敗，請稍後重試。' : '無法連線至查詢服務，請檢查網路後重試。');
     } finally {
-      setIsAiLoading(false);
+      if (polysemyAbortRef.current === controller) {
+        setIsAiLoading(false);
+      }
     }
   };
 
   // 1-Click Add Discovered AI Meaning
   const handleAddAiMeaning = (m: DiscoveredMeaning, idx: number) => {
-    if (!onAddWords || addedAiIndices[idx]) return;
+    if (!onAddWords || addedAiIndices[idx] || isMeaningAlreadyCovered(m, group.entries)) return;
 
     onAddWords([
       {
         term: group.term,
-        pos: m.pos,
+        pos: normalizePos(m.pos),
         def: m.def.trim(),
         defEn: m.defEn ? m.defEn.trim() : undefined,
         ex: m.ex ? m.ex.trim() : undefined,
+        phonetic: group.phonetic,
         category:
           group.category || group.entries.find((entry) => entry.category && entry.category.trim())?.category,
         level: 0,
@@ -312,7 +358,12 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-slate-800 rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden flex flex-col max-h-[90vh]"
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="單字詳細資料"
+        className="vm-modal-surface max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh] focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top bar with count indicator and close button */}
@@ -375,12 +426,33 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                   <span>{group.category || '未分類'}</span>
                 </span>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white capitalize tracking-tight truncate">
-                {group.term}
-              </h2>
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight truncate">
+                  {group.term}
+                </h2>
+                {group.phonetic && (
+                  <span className="text-xs sm:text-sm font-mono text-slate-400 dark:text-slate-400">
+                    {group.phonetic}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {onToggleStarTerm && (
+                <button
+                  type="button"
+                  onClick={() => onToggleStarTerm(group.term)}
+                  className={`p-3 rounded-2xl border shadow-sm active:scale-95 transition cursor-pointer ${
+                    group.isStarred
+                      ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-500'
+                      : 'bg-white dark:bg-slate-700 border-slate-200/80 dark:border-slate-600 text-slate-400 hover:text-amber-500'
+                  }`}
+                  title={group.isStarred ? '取消收藏' : '加入收藏'}
+                >
+                  <Star className={`w-5 h-5 ${group.isStarred ? 'fill-current' : ''}`} />
+                </button>
+              )}
               <button
                 onClick={() => tts.speak(group.term)}
                 className="p-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl shadow-md shadow-indigo-500/20 active:scale-95 transition"
@@ -464,14 +536,14 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                   onClick={handleDiscoverPolysemy}
                   disabled={isAiLoading}
                   className="text-xs font-bold text-purple-600 dark:text-purple-400 hover:text-purple-700 flex items-center gap-1 px-2.5 py-1 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200/60 dark:border-purple-800/60 transition active:scale-95 disabled:opacity-50"
-                  title="優先由劍橋字典查詢，若無則由 AI 查詢此單字其他常見詞性與釋義"
+                  title="查詢此單字其他常見詞性與釋義（詞典／AI）"
                 >
                   {isAiLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Sparkles className="w-3.5 h-3.5" />
                   )}
-                  <span>{isAiLoading ? '探索中...' : '探索更多釋義 (優先劍橋/AI)'}</span>
+                  <span>{isAiLoading ? '探索中...' : '探索更多釋義 (詞典/AI)'}</span>
                 </button>
               </div>
             </div>
@@ -501,7 +573,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                     <select
                       value={newPos}
                       onChange={(e) => setNewPos(e.target.value as POS)}
-                      className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold outline-none cursor-pointer"
+                      className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                     >
                       <option value="n.">名詞 (n.)</option>
                       <option value="v.">動詞 (v.)</option>
@@ -522,7 +594,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                       value={newDef}
                       onChange={(e) => setNewDef(e.target.value)}
                       placeholder="例如：銀行、河岸、把...存入銀行..."
-                      className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium outline-none"
+                      className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                     />
                   </div>
                 </div>
@@ -536,7 +608,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                     value={newDefEn}
                     onChange={(e) => setNewDefEn(e.target.value)}
                     placeholder="English definition..."
-                    className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium outline-none"
+                    className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                   />
                 </div>
 
@@ -549,7 +621,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                     value={newEx}
                     onChange={(e) => setNewEx(e.target.value)}
                     placeholder="Short natural example sentence..."
-                    className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium outline-none"
+                    className="w-full p-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-medium focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                   />
                 </div>
 
@@ -586,6 +658,8 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                         ? '韋氏權威辭典 (Merriam-Webster) 探測到此單字的其他常用釋義：'
                         : discoveredSource === 'cambridge'
                         ? '劍橋字典 (Cambridge) 探測到此單字的其他常用釋義：'
+                        : discoveredSource === 'dictionary'
+                        ? '雙語辭典備援查詢到此單字的其他常用釋義：'
                         : 'AI 智能解析此單字的其他常用釋義：'}
                     </span>
                   </span>
@@ -598,9 +672,34 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                 </div>
 
                 {isAiLoading ? (
-                  <div className="py-4 text-center text-xs text-purple-600 dark:text-purple-400 flex items-center justify-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>正在優先檢索權威字典（若無則啟用 AI 生成）...</span>
+                  <AILoadingStatus
+                    compact
+                    label="正在查詢其他常用釋義"
+                    onCancel={() => {
+                      polysemyAbortRef.current?.abort();
+                      setIsAiLoading(false);
+                      setPolysemyCancelled(true);
+                    }}
+                  />
+                ) : polysemyError ? (
+                  <div className="flex items-center justify-between gap-2 py-1 text-xs text-rose-600 dark:text-rose-400">
+                    <span>⚠️ {polysemyError}</span>
+                    <button
+                      onClick={handleDiscoverPolysemy}
+                      className="vm-btn-secondary px-2.5 py-1 text-xs shrink-0"
+                    >
+                      重試
+                    </button>
+                  </div>
+                ) : polysemyCancelled ? (
+                  <div className="flex items-center justify-between gap-2 py-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span>已取消查詢。</span>
+                    <button
+                      onClick={handleDiscoverPolysemy}
+                      className="vm-btn-secondary px-2.5 py-1 text-xs shrink-0"
+                    >
+                      重新查詢
+                    </button>
                   </div>
                 ) : aiDiscoveredMeanings.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
@@ -609,7 +708,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
                 ) : (
                   <div className="space-y-2">
                     {aiDiscoveredMeanings.map((m, idx) => {
-                      const isAdded = !!addedAiIndices[idx];
+                      const isAdded = !!addedAiIndices[idx] || isMeaningAlreadyCovered(m, group.entries);
                       return (
                         <div
                           key={idx}

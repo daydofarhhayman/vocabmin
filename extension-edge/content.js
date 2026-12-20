@@ -647,7 +647,7 @@
         source: 'VOCABMIN_EXTENSION',
         action: request.action,
         payload: request.word || request.words
-      }, '*');
+      }, window.location.origin);
       sendResponse({ success: true, forwarded: true });
     }
   });

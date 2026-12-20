@@ -39,38 +39,96 @@ export function getWordSecondaryDef(
 }
 
 /**
- * Safe fallback distractors when user's vocabulary library or filtered category
- * does not have enough distinct words to form 4 non-overlapping options.
+ * POS-keyed realistic dictionary fallback distractors when user's vocabulary library
+ * or filtered category does not have enough distinct words to form 4 options.
  */
 export const SAFE_QUIZ_FALLBACK_DISTRACTORS: Record<'zh' | 'en', string[]> = {
   zh: [
-    '持續堅持與專注',
-    '微小但明確的進展',
-    '深刻而清晰的認知',
-    '靈光一現的巧思',
-    '廣泛涉獵各領域',
-    '縝密審視細節',
-    '靈活調適與應對',
-    '嚴謹客觀的分析',
-    '突破常規的視角',
-    '沉著穩健的決策',
-    '深遠悠長的影響',
-    '獨樹一幟的風格'
+    '協議；合約',
+    '動機；誘因',
+    '期限；截止日',
+    '證據；根據',
+    '評估；判斷',
+    '維持；保養',
+    '確認；證實',
+    '延遲；耽擱',
+    '明顯的；清楚的',
+    '謹慎的；小心的',
+    '短暫的；臨時的',
+    '公平的；合理的'
   ],
   en: [
-    'steadfast persistence and unwavering focus',
-    'incremental yet definite progress',
-    'profound and crystal-clear understanding',
-    'a sudden spark of ingenious insight',
-    'broad exploration across diverse domains',
-    'meticulous examination of intricate details',
-    'flexible adaptation to evolving contexts',
-    'rigorous and objective empirical analysis',
-    'unconventional and innovative perspective',
-    'calm and deliberate decision-making',
-    'far-reaching and enduring global impact',
-    'distinctive and recognizable aesthetic'
+    'a formal agreement or contract between parties',
+    'a reason or incentive for taking action',
+    'the final date or time by which something is due',
+    'facts or signs that help prove something is true',
+    'to judge or determine the value or quality of something',
+    'to keep something in good condition over time',
+    'to establish the truth or correctness of something',
+    'to make something happen later than planned',
+    'easily seen, recognized, or understood',
+    'taking care to avoid danger or mistakes',
+    'lasting for only a limited period of time',
+    'fair, reasonable, and based on good judgment'
   ]
+};
+
+const POS_FALLBACK_BANK: Record<string, Record<'zh' | 'en', string[]>> = {
+  'n.': {
+    zh: ['協議；合約', '動機；誘因', '期限；截止日', '證據；根據', '資源；物資', '影響；後果'],
+    en: [
+      'a formal agreement or contract between parties',
+      'a reason or incentive for taking action',
+      'the final date by which something must be completed',
+      'facts or information indicating whether something is true',
+      'a supply of materials or support that can be used',
+      'an effect or result of an action or condition'
+    ]
+  },
+  'v.': {
+    zh: ['評估；判斷', '維持；保持', '確認；證實', '延遲；耽擱', '拒絕；回絕', '促進；推動'],
+    en: [
+      'to judge or determine the value or quality of something',
+      'to keep something in good condition over time',
+      'to establish the truth or correctness of something',
+      'to postpone or make something happen later than planned',
+      'to refuse to accept or consider something',
+      'to encourage or help something progress'
+    ]
+  },
+  'adj.': {
+    zh: ['明顯的；清楚的', '謹慎的；小心的', '短暫的；臨時的', '公平的；合理的', '嚴格的；嚴密的', '複雜的；繁複的'],
+    en: [
+      'easily seen, recognized, or understood',
+      'taking care to avoid danger or mistakes',
+      'lasting for only a limited period of time',
+      'fair, reasonable, and based on good judgment',
+      'demanding exact compliance with rules',
+      'consisting of many interconnected parts'
+    ]
+  },
+  'adv.': {
+    zh: ['明顯地；顯著地', '謹慎地；小心地', '暫時地；臨時地', '頻繁地；經常地', '逐漸地；逐步地', '刻意地；故意地'],
+    en: [
+      'in a way that is easy to notice or understand',
+      'with great attention to avoiding risk or error',
+      'for a limited period rather than permanently',
+      'happening regularly or many times',
+      'slowly and steadily over a period of time',
+      'done consciously and on purpose'
+    ]
+  },
+  'phr.': {
+    zh: ['提出建議', '達成共識', '採取行動', '負責處理', '保持聯繫', '妥善安排'],
+    en: [
+      'to put forward a suggestion or plan',
+      'to reach mutual agreement among participants',
+      'to take practical steps toward a goal',
+      'to take responsibility for handling something',
+      'to stay in communication over time',
+      'to organize details in advance'
+    ]
+  }
 };
 
 /**
@@ -189,8 +247,15 @@ export function generateSafeQuizOptions(
   const seenOptionTexts = new Set<string>();
   seenOptionTexts.add(normalizeDefComparison(targetDef));
 
-  // 1. Shuffle all words to pick random distractors
-  const shuffledCandidates = [...allWords].sort(() => Math.random() - 0.5);
+  // 1. Prioritize same-POS words from the library, then other-POS words
+  const targetPos = (targetWord.pos || 'other').toLowerCase().trim();
+  const samePosCandidates = allWords
+    .filter((w) => (w.pos || 'other').toLowerCase().trim() === targetPos)
+    .sort(() => Math.random() - 0.5);
+  const otherPosCandidates = allWords
+    .filter((w) => (w.pos || 'other').toLowerCase().trim() !== targetPos)
+    .sort(() => Math.random() - 0.5);
+  const shuffledCandidates = [...samePosCandidates, ...otherPosCandidates];
 
   for (const candidate of shuffledCandidates) {
     if (candidate.term.trim().toLowerCase() === normTerm) continue;
@@ -209,8 +274,11 @@ export function generateSafeQuizOptions(
     if (chosenDistractors.length >= 3) break;
   }
 
-  // 2. Fallbacks if we still don't have 3 distractors
-  const fallbackList = SAFE_QUIZ_FALLBACK_DISTRACTORS[lang] || SAFE_QUIZ_FALLBACK_DISTRACTORS.zh;
+  // 2. POS-aware realistic dictionary fallbacks if library has fewer than 4 distinct words
+  const posBucket = POS_FALLBACK_BANK[targetPos]?.[lang];
+  const fallbackList = posBucket && posBucket.length >= 3
+    ? posBucket
+    : SAFE_QUIZ_FALLBACK_DISTRACTORS[lang] || SAFE_QUIZ_FALLBACK_DISTRACTORS.zh;
   const shuffledFallbacks = [...fallbackList].sort(() => Math.random() - 0.5);
 
   for (const fb of shuffledFallbacks) {

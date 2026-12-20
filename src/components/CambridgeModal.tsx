@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ExternalLink, X, BookOpen, Volume2 } from 'lucide-react';
 import { tts } from '../services/tts';
+import { useDialogA11y } from '../utils/useDialogA11y';
 
 interface CambridgeModalProps {
   word: string;
@@ -10,6 +11,9 @@ interface CambridgeModalProps {
 }
 
 export const CambridgeModal: React.FC<CambridgeModalProps> = ({ word, isOpen, onClose, lang = 'en' }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(isOpen && Boolean(word), onClose, dialogRef);
+
   if (!isOpen || !word) return null;
 
   const normalizedWord = word.trim().toLowerCase();
@@ -20,8 +24,16 @@ export const CambridgeModal: React.FC<CambridgeModalProps> = ({ word, isOpen, on
 
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-enter">
-      <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 dark:border-slate-700">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-enter" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="劍橋字典查詢"
+        className="vm-modal-surface max-w-lg w-full p-6 focus:outline-none"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-700 mb-4">
           <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-lg">
             <BookOpen className="w-5 h-5" />
@@ -39,7 +51,7 @@ export const CambridgeModal: React.FC<CambridgeModalProps> = ({ word, isOpen, on
           <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/50 flex items-center justify-between">
             <div>
               <span className="text-xs uppercase font-bold text-indigo-500 tracking-wider">查詢詞彙</span>
-              <h2 className="text-2xl font-black text-slate-900 dark:text-white capitalize">{word}</h2>
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white">{word}</h2>
             </div>
             <button
               onClick={() => tts.speak(word)}

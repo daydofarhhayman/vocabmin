@@ -1,7 +1,16 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
-import { Word, WordGroup, DailyStats, AppSettings, ViewTab, POS, Article } from './types';
-import { storage, DEFAULT_SETTINGS, DEFAULT_CATEGORIES, getLocalDateString, getAllWordCategories } from './services/storage';
+import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import { Word, WordGroup, DailyStats, AppSettings, ViewTab, Article } from './types';
+import { storage, DEFAULT_SETTINGS, getLocalDateString, getAllWordCategories } from './services/storage';
 import { applySRSDecay } from './services/srs';
+import { prepareWordsToAdd, sanitizeExtensionWordPayload, mergeImportedWords, mergeDailyStats } from './utils/wordBatch';
+import {
+  executeCloudPullReconciliation,
+  executeDeleteCategory,
+  executeManualPush,
+  executeRenameCategory,
+  executeUpdateTermsCategory,
+  type SyncAdapter
+} from './utils/syncOrchestrator';
 import { Header } from './components/Header';
 import { MobileNav } from './components/MobileNav';
 import { HomeView } from './components/HomeView';
@@ -142,11 +151,59 @@ export default function App() {
     articlesRef.current = articles;
   }, [articles]);
   const [dailyStats, setDailyStats] = useState<DailyStats>({});
+  const dailyStatsRef = useRef<DailyStats>({});
+  useEffect(() => {
+    dailyStatsRef.current = dailyStats;
+  }, [dailyStats]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  const homeConfigRef = useRef<HomeConfig>(DEFAULT_HOME_CONFIG);
+
+  const syncAdapter = useMemo<SyncAdapter>(
+    () => ({
+      syncFromCloud: (uid) => storage.syncFromCloud(uid),
+      syncToCloud: (w, st, se, ar, hc, rs, uid, opts) =>
+        storage.syncToCloud(w, st, se, ar, hc, rs, uid, opts),
+      clearCloudWords: (uid, opts) => storage.clearCloudWords(uid, opts),
+      deleteCloudWordsByIds: (ids, uid) => storage.deleteCloudWordsByIds(ids, uid),
+      upsertCloudWords: (w, uid) => storage.upsertCloudWords(w, uid),
+      saveCloudStats: (st, uid) => storage.saveCloudStats(st, uid),
+      saveCloudSettings: (se, uid) => storage.saveCloudSettings(se, uid),
+      saveCloudArticles: (ar, uid) => storage.saveCloudArticles(ar, uid),
+      saveCloudHomeConfig: (hc, uid) => storage.saveCloudHomeConfig(hc, uid),
+      saveCloudReaderSettings: (rs, uid) => storage.saveCloudReaderSettings(rs, uid),
+      renameCloudCategory: (oldCat, newCat, affected, uid) =>
+        storage.renameCloudCategory(oldCat, newCat, affected, uid),
+      deleteCloudCategory: (cat, affected, uid) => storage.deleteCloudCategory(cat, affected, uid),
+      batchUpdateCloudWordsCategory: (affected, newCat, terms, uid) =>
+        storage.batchUpdateCloudWordsCategory(affected, newCat, terms, uid),
+      getSyncMeta: (uid) => storage.getSyncMeta(uid),
+      getLastCloudSyncedAt: (uid) => storage.getLastCloudSyncedAt(uid),
+      setLastCloudSyncedAt: (ts, uid) => storage.setLastCloudSyncedAt(ts, uid),
+      markWordsDirty: (ids, uid) => storage.markWordsDirty(ids, uid),
+      clearDirtyWords: (ids, uid, upTo) => storage.clearDirtyWords(ids, uid, upTo),
+      clearDeletedWords: (ids, uid, upTo) => storage.clearDeletedWords(ids, uid, upTo),
+      clearPendingClearAll: (uid, upTo) => storage.clearPendingClearAll(uid, upTo),
+      markSettingsDirty: (uid) => storage.markSettingsDirty(uid),
+      clearSettingsDirty: (uid, upTo) => storage.clearSettingsDirty(uid, upTo),
+      clearStatsDirty: (uid, upTo) => storage.clearStatsDirty(uid, upTo),
+      deleteWordMeta: (terms, uid) => storage.deleteWordMeta(terms, uid),
+      saveLocalWords: (w, uid) => storage.saveLocalWords(w, uid),
+      saveLocalStats: (st, uid) => storage.saveLocalStats(st, uid),
+      saveLocalSettings: (se, uid) => storage.saveLocalSettings(se, uid),
+      saveLocalArticles: (ar, uid) => storage.saveLocalArticles(ar, uid),
+      saveLocalHomeConfig: (hc, uid) => saveHomeConfig(hc, uid),
+      saveLocalReaderSettings: (rs, uid) => storage.saveLocalReaderSettings(rs, uid),
+      getLocalReaderSettings: (uid) => storage.getLocalReaderSettings(uid),
+      applyDecay: (w) => applySRSDecay(w),
+      mergeArticles: (local, cloud) => mergeArticleRecords(cloud, local)
+    }),
+    []
+  );
   const allCategories = useMemo(
     () => getAllWordCategories(words, settings),
     [words, settings]
@@ -173,6 +230,9 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHomeEditMode, setIsHomeEditMode] = useState(false);
   const [homeConfig, setHomeConfig] = useState<HomeConfig>(() => loadHomeConfig());
+  useEffect(() => {
+    homeConfigRef.current = homeConfig;
+  }, [homeConfig]);
   const [cambridgeWord, setCambridgeWord] = useState<string | null>(null);
   const [detailWordGroup, setDetailWordGroup] = useState<WordGroup | null>(null);
 
@@ -192,6 +252,8 @@ export default function App() {
       term: selectedWord.term,
       entries,
       category: entries.find((e) => e.category)?.category || selectedWord.category,
+      phonetic: entries.find((e) => e.phonetic)?.phonetic || selectedWord.phonetic,
+      isStarred: entries.some((e) => e.isStarred),
       minLevel,
       interval: avgInterval,
       nextReview: minNextReview,
@@ -215,6 +277,8 @@ export default function App() {
       term: matchingEntries[0].term,
       entries: matchingEntries,
       category: matchingEntries.find((e) => e.category)?.category,
+      phonetic: matchingEntries.find((e) => e.phonetic)?.phonetic,
+      isStarred: matchingEntries.some((e) => e.isStarred),
       minLevel,
       interval: avgInterval,
       nextReview: minNextReview,
@@ -227,14 +291,6 @@ export default function App() {
     saveHomeConfig(newConfig, user?.uid);
     if (user) {
       storage.saveCloudHomeConfig(newConfig, user.uid).catch(console.error);
-    }
-  }, [user]);
-
-  const handleResetHomeConfig = useCallback(() => {
-    setHomeConfig(DEFAULT_HOME_CONFIG);
-    saveHomeConfig(DEFAULT_HOME_CONFIG, user?.uid);
-    if (user) {
-      storage.saveCloudHomeConfig(DEFAULT_HOME_CONFIG, user.uid).catch(console.error);
     }
   }, [user]);
 
@@ -340,80 +396,33 @@ export default function App() {
         wordsRef.current = updated;
         setWords(updated);
 
-        // 2. Reconcile with cloud database (Firestore is authoritative, but protect unsynced local words)
+        // 2. Reconcile with cloud via shared orchestrator (S-A1, M-A2, M-A4, M-A5)
         try {
-          const cloudData = await storage.syncFromCloud(currentUser.uid);
-          if (cloudData) {
-            let authoritativeWords: Word[];
-
-            if (cloudData.words.length === 0 && localWords.length > 0) {
-              const lastSyncedAt = cloudData.lastSyncedAt || 0;
-              const hasUnsyncedLocal =
-                !lastSyncedAt || localWords.some((lw) => (lw.timestamp || 0) > lastSyncedAt);
-              if (hasUnsyncedLocal) {
-                // Cloud has 0 words, but local has unsynced words (e.g. first login or offline creation):
-                // Seed local words into cloud rather than wiping them out!
-                authoritativeWords = localWords;
-                storage.saveCloudWordsOnly(localWords, currentUser.uid).catch(console.error);
-              } else {
-                authoritativeWords = [];
-              }
-            } else if (cloudData.words.length > 0) {
-              const cloudIds = new Set(cloudData.words.map((w) => w.id));
-              const lastSyncedAt = cloudData.lastSyncedAt || 0;
-              // Detect any words created locally after lastSyncedAt that haven't reached cloud yet;
-              // older local words missing from cloud were deleted on another device.
-              const localUnsynced = localWords.filter(
-                (lw) => !cloudIds.has(lw.id) && (lw.timestamp || 0) > lastSyncedAt
-              );
-              if (localUnsynced.length > 0) {
-                authoritativeWords = [...localUnsynced, ...cloudData.words];
-                storage.saveCloudWordsOnly(authoritativeWords, currentUser.uid).catch(console.error);
-              } else {
-                authoritativeWords = cloudData.words;
-              }
-            } else {
-              authoritativeWords = [];
-            }
-
-            // Apply SRS decay to authoritative words so overdue cards decay accurately
-            const { updated: cloudWordsDecayed, count: decayedCount } = applySRSDecay(authoritativeWords);
-            wordsRef.current = cloudWordsDecayed;
-            setWords(cloudWordsDecayed);
-            storage.saveLocalWords(cloudWordsDecayed, currentUser.uid);
-            if (decayedCount > 0) {
-              storage.saveCloudWordsOnly(cloudWordsDecayed, currentUser.uid).catch(console.error);
-            }
-
-            if (cloudData.articles !== undefined) {
-              const { merged: mergedArticles, changed: articlesChanged } = mergeArticleRecords(
-                cloudData.articles,
-                localArticles,
-                cloudData.lastSyncedAt
-              );
-              articlesRef.current = mergedArticles;
-              setArticles(mergedArticles);
-              storage.saveLocalArticles(mergedArticles, currentUser.uid);
-              if (articlesChanged) {
-                storage.saveCloudArticles(mergedArticles, currentUser.uid).catch(console.error);
+          await executeCloudPullReconciliation({
+            uid: currentUser.uid,
+            adapter: syncAdapter,
+            getLocalSnapshot: () => ({
+              words: wordsRef.current,
+              stats: dailyStatsRef.current,
+              settings: settingsRef.current,
+              articles: articlesRef.current,
+              homeConfig: homeConfigRef.current
+            }),
+            onApplyLocalState: (state) => {
+              wordsRef.current = state.words;
+              setWords(state.words);
+              dailyStatsRef.current = state.stats;
+              setDailyStats(state.stats);
+              settingsRef.current = state.settings;
+              setSettings(state.settings);
+              articlesRef.current = state.articles;
+              setArticles(state.articles);
+              if (state.homeConfig) {
+                homeConfigRef.current = state.homeConfig;
+                setHomeConfig(state.homeConfig);
               }
             }
-            if (cloudData.stats) {
-              setDailyStats(cloudData.stats);
-              storage.saveLocalStats(cloudData.stats, currentUser.uid);
-            }
-            if (cloudData.settings) {
-              setSettings(cloudData.settings);
-              storage.saveLocalSettings(cloudData.settings, currentUser.uid);
-            }
-            if ((cloudData as any).homeConfig) {
-              setHomeConfig((cloudData as any).homeConfig);
-              saveHomeConfig((cloudData as any).homeConfig, currentUser.uid);
-            }
-            if ((cloudData as any).readerSettings) {
-              storage.saveLocalReaderSettings((cloudData as any).readerSettings, currentUser.uid);
-            }
-          }
+          });
         } catch (syncErr) {
           console.warn('Initial cloud sync error:', syncErr);
         }
@@ -456,22 +465,29 @@ export default function App() {
     return words.filter((w) => (w.nextReview || 0) <= now).length;
   }, [words]);
 
-  // Record daily activity helper
+  // Record daily activity helper (with monotonic statsDirtyAt tracking)
   const recordActivity = useCallback(
     (type: 'added' | 'reviewed' | 'quizzes', increment: number = 1) => {
       const today = getLocalDateString();
       setDailyStats((prev) => {
-        const current = prev[today] || { added: 0, reviewed: 0, quizzes: 0 };
+        const base = dailyStatsRef.current || prev;
+        const current = base[today] || { added: 0, reviewed: 0, quizzes: 0 };
         const updated = {
-          ...prev,
+          ...base,
           [today]: {
             ...current,
             [type]: (current[type] || 0) + increment
           }
         };
+        dailyStatsRef.current = updated;
         storage.saveLocalStats(updated, user?.uid);
+        const statsTs = storage.markStatsDirty(user?.uid);
         if (user) {
-          storage.saveCloudStats(updated, user.uid).catch(console.error);
+          storage.saveCloudStats(updated, user.uid)
+            .then((ok) => {
+              if (ok) storage.clearStatsDirty(user.uid, statsTs);
+            })
+            .catch(console.error);
         }
         return updated;
       });
@@ -487,8 +503,13 @@ export default function App() {
         const merged = { ...base, ...newSettings };
         settingsRef.current = merged;
         storage.saveLocalSettings(merged, user?.uid);
+        const settingsTs = storage.markSettingsDirty(user?.uid);
         if (user) {
-          storage.saveCloudSettings(merged, user.uid);
+          Promise.resolve(storage.saveCloudSettings(merged, user.uid))
+            .then((ok) => {
+              if (ok) storage.clearSettingsDirty(user.uid, settingsTs);
+            })
+            .catch(console.error);
         }
         return merged;
       });
@@ -505,53 +526,14 @@ export default function App() {
     [user]
   );
 
-  // Add words (with deduplication against identical term + pos + def)
+  // Add words (shared wordBatch helper: dedupe, clamping, ID-collision regen #1, #7)
   const handleAddWords = useCallback(
     (newWordItems: Partial<Word>[]) => {
-      const now = Date.now();
       const currentWords = wordsRef.current;
-      const existingKeys = new Set(
-        currentWords.map(
-          (w) =>
-            `${w.term.trim().toLowerCase()}||${(w.pos || '').trim().toLowerCase()}||${w.def
-              .trim()
-              .toLowerCase()}`
-        )
-      );
-
-      const created: Word[] = [];
-      for (let idx = 0; idx < newWordItems.length; idx++) {
-        const item = newWordItems[idx];
-        const term = (item.term || '').trim();
-        const pos = normalizePos(item.pos);
-        const def = (item.def || '').trim();
-        if (!term || !def) continue;
-
-        const key = `${term.toLowerCase()}||${pos.toLowerCase()}||${def.toLowerCase()}`;
-        if (existingKeys.has(key)) {
-          continue;
-        }
-        existingKeys.add(key);
-
-        created.push({
-          id: item.id || `w-${now}-${Math.random().toString(36).substring(2, 7)}-${idx}`,
-          term,
-          pos,
-          def,
-          defEn: (item.defEn || '').trim() || undefined,
-          ex: (item.ex || '').trim(),
-          category: normalizeCategory(item.category),
-          level: item.level !== undefined ? item.level : 0,
-          interval: item.interval || 1,
-          easeFactor: item.easeFactor || 2.5,
-          timestamp: now,
-          lastReview: now,
-          nextReview: now + 86400000
-        });
-      }
+      const { created, newUniqueTerms } = prepareWordsToAdd(newWordItems, currentWords, Date.now());
 
       if (created.length === 0) {
-        showToast('所選單字已全部存在於單字庫中，未重複新增。');
+        showToast('所選單字或釋義已存在於單字庫中，未重複新增。');
         return;
       }
 
@@ -559,26 +541,101 @@ export default function App() {
       wordsRef.current = updated;
       setWords(updated);
       storage.saveLocalWords(updated, user?.uid);
-      recordActivity('added', created.length);
-      showToast(`成功新增 ${created.length} 個單字！`);
+      storage.syncWordMetaFromWords(created, user?.uid);
+      const createdIds = created.map((w) => w.id);
+      const dirtyTs = storage.markWordsDirty(createdIds, user?.uid);
+      if (newUniqueTerms.size > 0) {
+        recordActivity('added', newUniqueTerms.size);
+      }
+      showToast(
+        newUniqueTerms.size > 0 && newUniqueTerms.size < created.length
+          ? `成功新增 ${newUniqueTerms.size} 個新單字（共 ${created.length} 筆釋義）！`
+          : `成功新增 ${created.length} 筆${newUniqueTerms.size > 0 ? '單字' : '新釋義'}！`
+      );
 
       if (user) {
-        storage.upsertCloudWords(created, user.uid).catch(console.error);
+        storage.upsertCloudWords(created, user.uid)
+          .then((ok) => {
+            if (ok) storage.clearDirtyWords(createdIds, user.uid, dirtyTs);
+          })
+          .catch(console.error);
       }
     },
     [user, recordActivity, showToast]
   );
 
-  // Listen for words synced from VocabMin Companion Chrome Extension
+  // Toggle favorite star for a word term (stored in user-scoped local sidecar for Firestore hasOnly safety)
+  const handleToggleStarTerm = useCallback(
+    (term: string) => {
+      const clean = (term || '').trim().toLowerCase();
+      if (!clean) return;
+      const currentWords = wordsRef.current;
+      const currentlyStarred = currentWords.some(
+        (w) => (w.term || '').trim().toLowerCase() === clean && Boolean(w.isStarred)
+      );
+      const nextStarred = !currentlyStarred;
+      const updated = currentWords.map((w) => {
+        if ((w.term || '').trim().toLowerCase() === clean) {
+          if (nextStarred) {
+            return { ...w, isStarred: true };
+          }
+          const copy = { ...w };
+          delete copy.isStarred;
+          return copy;
+        }
+        return w;
+      });
+      wordsRef.current = updated;
+      setWords(updated);
+      storage.updateWordMeta(term, { isStarred: nextStarred }, user?.uid);
+      storage.saveLocalWords(updated, user?.uid);
+      showToast(nextStarred ? `⭐ 已收藏「${term}」` : `已取消收藏「${term}」`);
+    },
+    [user, showToast]
+  );
+
+  // Listen for words synced from VocabMin Companion Chrome Extension (strict origin check #16)
   useEffect(() => {
     const handleExtensionMessage = (event: MessageEvent) => {
-      if (event.data?.source === 'VOCABMIN_EXTENSION') {
-        if (event.data.action === 'VOCABMIN_NEW_WORD_ADDED' && event.data.payload) {
-          handleAddWords([event.data.payload]);
-          showToast(`已從擴充功能收錄單字：${event.data.payload.term}`);
-        } else if (event.data.action === 'VOCABMIN_SYNC_WORDS_BULK' && Array.isArray(event.data.payload)) {
-          handleAddWords(event.data.payload);
-          showToast(`已成功同步 ${event.data.payload.length} 個擴充功能收錄的單字！`);
+      if (
+        event.source !== window ||
+        !event.origin ||
+        event.origin === 'null' ||
+        event.origin !== window.location.origin
+      ) {
+        return;
+      }
+      if (event.data?.source !== 'VOCABMIN_EXTENSION') return;
+
+      if (event.data.action === 'VOCABMIN_NEW_WORD_ADDED') {
+        const sanitized = sanitizeExtensionWordPayload(event.data.payload);
+        if (!sanitized) {
+          showToast('⚠️ 擴充功能傳入的單字格式不符規範，已略過。');
+          return;
+        }
+        handleAddWords([sanitized]);
+        showToast(`已從擴充功能收錄單字：${sanitized.term}`);
+      } else if (
+        event.data.action === 'VOCABMIN_SYNC_WORDS_BULK' &&
+        Array.isArray(event.data.payload)
+      ) {
+        const rawSlice = event.data.payload.slice(0, 500);
+        const safePayload: Partial<Word>[] = [];
+        let skippedInvalid = 0;
+        for (const item of rawSlice) {
+          const sanitized = sanitizeExtensionWordPayload(item);
+          if (sanitized) safePayload.push(sanitized);
+          else skippedInvalid++;
+        }
+        if (safePayload.length > 0) {
+          handleAddWords(safePayload);
+          showToast(
+            skippedInvalid > 0
+              ? `已同步 ${safePayload.length} 個擴充功能單字（略過 ${skippedInvalid} 筆格式異常項目）`
+              : `已成功同步 ${safePayload.length} 個擴充功能收錄的單字！`
+          );
+        } else if (skippedInvalid > 0) {
+          showToast(`⚠️ 擴充功能傳入的 ${skippedInvalid} 筆單字格式不符規範，未匯入。`);
         }
       }
     };
@@ -586,16 +643,28 @@ export default function App() {
     return () => window.removeEventListener('message', handleExtensionMessage);
   }, [handleAddWords, showToast]);
 
-  // Single word review update
+  // Single word review update (upsert full Word so missing cloud docs pass firestore.rules #17)
   const handleUpdateWordReview = useCallback(
     (wordId: string, updates: Partial<Word>, skipStatsCount: boolean = false) => {
       const currentWords = wordsRef.current;
-      const updated = currentWords.map((w) => (w.id === wordId ? { ...w, ...updates } : w));
+      let updatedWord: Word | null = null;
+      const updated = currentWords.map((w) => {
+        if (w.id === wordId) {
+          updatedWord = { ...w, ...updates };
+          return updatedWord;
+        }
+        return w;
+      });
       wordsRef.current = updated;
       setWords(updated);
       storage.saveLocalWords(updated, user?.uid);
-      if (user) {
-        storage.updateCloudWord(wordId, updates, user.uid).catch(console.error);
+      const dirtyTs = storage.markWordsDirty([wordId], user?.uid);
+      if (user && updatedWord) {
+        storage.upsertCloudWords([updatedWord], user.uid)
+          .then((ok) => {
+            if (ok) storage.clearDirtyWords([wordId], user.uid, dirtyTs);
+          })
+          .catch(console.error);
       }
       if (!skipStatsCount) {
         recordActivity('reviewed', 1);
@@ -604,22 +673,31 @@ export default function App() {
     [user, recordActivity]
   );
 
-  // Batch word review updates
+  // Batch word review updates (upsert full Word objects #17)
   const handleBatchUpdateReview = useCallback(
     (batch: { id: string; data: Partial<Word> }[]) => {
       const currentWords = wordsRef.current;
       const map = new Map(batch.map((b) => [b.id, b.data]));
+      const updatedObjects: Word[] = [];
       const updated = currentWords.map((w) => {
         if (map.has(w.id)) {
-          return { ...w, ...map.get(w.id)! };
+          const next = { ...w, ...map.get(w.id)! };
+          updatedObjects.push(next);
+          return next;
         }
         return w;
       });
       wordsRef.current = updated;
       setWords(updated);
       storage.saveLocalWords(updated, user?.uid);
-      if (user) {
-        storage.batchUpdateCloudWords(batch, user.uid).catch(console.error);
+      const ids = updatedObjects.map((w) => w.id);
+      const dirtyTs = storage.markWordsDirty(ids, user?.uid);
+      if (user && updatedObjects.length > 0) {
+        storage.upsertCloudWords(updatedObjects, user.uid)
+          .then((ok) => {
+            if (ok) storage.clearDirtyWords(ids, user.uid, dirtyTs);
+          })
+          .catch(console.error);
       }
       recordActivity('reviewed', batch.length);
     },
@@ -649,6 +727,7 @@ export default function App() {
       );
 
       const newEntries: Word[] = [];
+      let skippedDuplicates = 0;
       updatedList.forEach((item, idx) => {
         const matchedOld =
           (item.id && oldEntries.find((o) => o.id === item.id)) ||
@@ -667,11 +746,18 @@ export default function App() {
 
         // Deduplicate if renamed into an existing term/definition or duplicated in the edit list
         if (seenIds.has(candidateId) || seenSemanticKeys.has(semanticKey)) {
+          skippedDuplicates++;
           return;
         }
         seenIds.add(candidateId);
         seenSemanticKeys.add(semanticKey);
 
+        const preservedPhonetic =
+          'phonetic' in item
+            ? (typeof item.phonetic === 'string' ? item.phonetic.trim() : '') || undefined
+            : (matchedOld?.phonetic || '').trim() || undefined;
+        const preservedStarred =
+          typeof item.isStarred === 'boolean' ? item.isStarred : matchedOld?.isStarred;
         newEntries.push({
           id: candidateId,
           term: nextTerm,
@@ -683,11 +769,13 @@ export default function App() {
             item.category !== undefined
               ? normalizeCategory(item.category)
               : normalizeCategory(matchedOld?.category),
+          ...(preservedPhonetic ? { phonetic: preservedPhonetic } : {}),
+          ...(preservedStarred ? { isStarred: true } : {}),
           level: item.level !== undefined ? item.level : matchedOld?.level ?? 0,
           interval: item.interval || matchedOld?.interval || 1,
           easeFactor: item.easeFactor || matchedOld?.easeFactor || 2.5,
           timestamp: matchedOld?.timestamp || item.timestamp || now,
-          lastReview: matchedOld?.lastReview || item.lastReview || now,
+          lastReview: matchedOld?.lastReview !== undefined ? matchedOld.lastReview : (item.lastReview !== undefined ? item.lastReview : now),
           nextReview: matchedOld?.nextReview || item.nextReview || now + 86400000
         });
       });
@@ -696,14 +784,49 @@ export default function App() {
       wordsRef.current = finalWords;
       setWords(finalWords);
       storage.saveLocalWords(finalWords, user?.uid);
+      const newEntryIds = newEntries.map((e) => e.id);
+      const newEntryIdSet = new Set(newEntryIds);
+      const removedOldIds = oldEntries.map((o) => o.id).filter((id) => !newEntryIdSet.has(id));
+      const dirtyTs = storage.markWordsDirty(newEntryIds, user?.uid);
+      const deletedTs = removedOldIds.length > 0
+        ? storage.markWordsDeleted(removedOldIds, user?.uid)
+        : 0;
       if (user) {
-        storage.reconcileCloudWordGroup(oldEntries.map((o) => o.id), newEntries, user.uid).catch(console.error);
+        storage.reconcileCloudWordGroup(oldEntries.map((o) => o.id), newEntries, user.uid)
+          .then((ok) => {
+            if (ok) {
+              storage.clearDirtyWords(newEntryIds, user.uid, dirtyTs);
+              if (removedOldIds.length > 0) storage.clearDeletedWords(removedOldIds, user.uid, deletedTs);
+            }
+          })
+          .catch(console.error);
       }
 
-      // If oldTerm was renamed completely away, update savedWordTerms in articles
+      // Sync, clear, & move local word meta on rename/edit (#8, #15)
       const stillHasOldTerm = finalWords.some(
         (w) => w.term.trim().toLowerCase() === cleanOldTerm
       );
+      if (!stillHasOldTerm && newEntries[0]?.term) {
+        storage.renameWordMeta(oldTerm, newEntries[0].term, user?.uid);
+      } else if (!stillHasOldTerm) {
+        storage.deleteWordMeta([oldTerm], user?.uid);
+      }
+      if (newEntries.length > 0) {
+        const targetMetaTerm = newEntries[0].term;
+        const oldHadStar = oldEntries.some((o) => Boolean(o.isStarred));
+        const newHasStar = newEntries.some((e) => Boolean(e.isStarred));
+        const oldHadPhonetic = oldEntries.some((o) => Boolean(o.phonetic && o.phonetic.trim()));
+        const newHasPhonetic = newEntries.some((e) => Boolean(e.phonetic && e.phonetic.trim()));
+        storage.syncWordMetaFromWords(newEntries, user?.uid);
+        if (oldHadStar && !newHasStar) {
+          storage.updateWordMeta(targetMetaTerm, { isStarred: false }, user?.uid);
+        }
+        if (oldHadPhonetic && !newHasPhonetic) {
+          storage.updateWordMeta(targetMetaTerm, { phonetic: '' }, user?.uid);
+        }
+      }
+
+      // If oldTerm was renamed completely away, update savedWordTerms in articles
       if (!stillHasOldTerm && articlesRef.current.length > 0) {
         const renamedToTerm = newEntries[0]?.term?.trim();
         let articlesChanged = false;
@@ -737,14 +860,18 @@ export default function App() {
         }
       }
 
-      showToast('單字修改成功！');
+      showToast(
+        skippedDuplicates > 0
+          ? `單字修改成功！（已自動合併移除 ${skippedDuplicates} 筆重複釋義）`
+          : '單字修改成功！'
+      );
     },
     [user, showToast]
   );
 
-  // Category Management Handlers
+  // Category Management Handlers (dirty tracking + full-Word upsert + truthful failure toast #3, #5)
   const handleAddCategory = useCallback(
-    (newCat: string) => {
+    async (newCat: string) => {
       const clean = newCat.trim();
       if (!clean || clean === '未分類') return;
       const baseSettings = settingsRef.current || settings;
@@ -752,10 +879,19 @@ export default function App() {
       if (currentCats.some((c) => c.trim().toLowerCase() === clean.toLowerCase())) return;
 
       const updated = [...currentCats, clean];
-      handleUpdateSettings({ customCategories: updated });
-      showToast(`已建立分類「${clean}」`);
+      const nextSettings = { ...baseSettings, customCategories: updated };
+      settingsRef.current = nextSettings;
+      setSettings(nextSettings);
+      storage.saveLocalSettings(nextSettings, user?.uid);
+      const settingsTs = storage.markSettingsDirty(user?.uid);
+      let cloudOk = true;
+      if (user) {
+        cloudOk = await storage.saveCloudSettings(nextSettings, user.uid);
+        if (cloudOk) storage.clearSettingsDirty(user.uid, settingsTs);
+      }
+      showToast(cloudOk ? `已建立分類「${clean}」` : `已在本機建立分類「${clean}」（雲端同步失敗，將於連線後重試）`);
     },
-    [settings, handleUpdateSettings, showToast]
+    [settings, user, showToast]
   );
 
   const handleRenameCategory = useCallback(
@@ -775,11 +911,12 @@ export default function App() {
       storage.saveLocalSettings(updatedSettings, user?.uid);
 
       const currentWords = wordsRef.current;
-      const affectedIds: string[] = [];
+      const affectedWords: Word[] = [];
       const nextWords = currentWords.map((w) => {
         if (w.category && w.category.trim().toLowerCase() === cleanOld.toLowerCase()) {
-          affectedIds.push(w.id);
-          return { ...w, category: cleanNew };
+          const updatedW = { ...w, category: cleanNew };
+          affectedWords.push(updatedW);
+          return updatedW;
         }
         return w;
       });
@@ -788,19 +925,29 @@ export default function App() {
       setWords(nextWords);
       storage.saveLocalWords(nextWords, user?.uid);
 
-      // DIRECT CLOUD MUTATION (Immediate Firestore Execution):
+      let cloudOk = true;
       if (user) {
-        try {
-          await storage.renameCloudCategory(cleanOld, cleanNew, affectedIds, user.uid);
-          await storage.saveCloudSettings(updatedSettings, user.uid);
-        } catch (err) {
-          console.error('Failed to rename cloud category directly:', err);
-        }
+        const res = await executeRenameCategory({
+          uid: user.uid,
+          adapter: syncAdapter,
+          oldName: cleanOld,
+          newName: cleanNew,
+          nextSettings: updatedSettings,
+          affectedWords
+        });
+        cloudOk = res.wordsOk && res.settingsOk;
+      } else {
+        storage.markSettingsDirty();
+        if (affectedWords.length > 0) storage.markWordsDirty(affectedWords.map((w) => w.id));
       }
 
-      showToast(`已將分類「${cleanOld}」更名為「${cleanNew}」`);
+      showToast(
+        cloudOk
+          ? `已將分類「${cleanOld}」更名為「${cleanNew}」`
+          : `已在本機將分類更名為「${cleanNew}」（雲端同步失敗，將於連線後重試）`
+      );
     },
-    [settings, user, showToast]
+    [settings, user, showToast, syncAdapter]
   );
 
   const handleDeleteCategory = useCallback(
@@ -817,12 +964,12 @@ export default function App() {
       storage.saveLocalSettings(updatedSettings, user?.uid);
 
       const currentWords = wordsRef.current;
-      const affectedIds: string[] = [];
+      const affectedWords: Word[] = [];
       const nextWords = currentWords.map((w) => {
         if (w.category && w.category.trim().toLowerCase() === clean.toLowerCase()) {
-          affectedIds.push(w.id);
           const copy = { ...w };
           delete copy.category;
+          affectedWords.push(copy);
           return copy;
         }
         return w;
@@ -832,19 +979,28 @@ export default function App() {
       setWords(nextWords);
       storage.saveLocalWords(nextWords, user?.uid);
 
-      // DIRECT CLOUD MUTATION (Immediate Firestore Execution):
+      let cloudOk = true;
       if (user) {
-        try {
-          await storage.deleteCloudCategory(clean, affectedIds, user.uid);
-          await storage.saveCloudSettings(updatedSettings, user.uid);
-        } catch (err) {
-          console.error('Failed to delete cloud category directly:', err);
-        }
+        const res = await executeDeleteCategory({
+          uid: user.uid,
+          adapter: syncAdapter,
+          category: clean,
+          nextSettings: updatedSettings,
+          affectedWords
+        });
+        cloudOk = res.wordsOk && res.settingsOk;
+      } else {
+        storage.markSettingsDirty();
+        if (affectedWords.length > 0) storage.markWordsDirty(affectedWords.map((w) => w.id));
       }
 
-      showToast(`已刪除分類「${clean}」，原單字已設為未分類`);
+      showToast(
+        cloudOk
+          ? `已刪除分類「${clean}」，原單字已設為未分類`
+          : `已在本機刪除分類「${clean}」（雲端同步失敗，將於連線後重試）`
+      );
     },
-    [settings, user, showToast]
+    [settings, user, showToast, syncAdapter]
   );
 
   const handleUpdateTermCategory = useCallback(
@@ -857,16 +1013,16 @@ export default function App() {
       const finalCat = !cleanCat || cleanCat === '未分類' ? undefined : (matchedCat || cleanCat);
 
       const currentWords = wordsRef.current;
-      const affectedIds: string[] = [];
+      const affectedWords: Word[] = [];
       const nextWords = currentWords.map((w) => {
         if (w.term.trim().toLowerCase() === cleanTerm) {
-          affectedIds.push(w.id);
           const copy = { ...w };
           if (finalCat) {
             copy.category = finalCat;
           } else {
             delete copy.category;
           }
+          affectedWords.push(copy);
           return copy;
         }
         return w;
@@ -876,36 +1032,46 @@ export default function App() {
       setWords(nextWords);
       storage.saveLocalWords(nextWords, user?.uid);
 
-      if (finalCat) {
-        if (!currentCats.some((c) => c.trim().toLowerCase() === finalCat.toLowerCase())) {
-          const updatedCats = [...currentCats, finalCat];
-          const updatedSettings = { ...baseSettings, customCategories: updatedCats };
-          settingsRef.current = updatedSettings;
-          setSettings(updatedSettings);
-          storage.saveLocalSettings(updatedSettings, user?.uid);
-          if (user) {
-            storage.saveCloudSettings(updatedSettings, user.uid).catch(console.error);
-          }
+      let settingsOk = true;
+      if (finalCat && !currentCats.some((c) => c.trim().toLowerCase() === finalCat.toLowerCase())) {
+        const updatedCats = [...currentCats, finalCat];
+        const updatedSettings = { ...baseSettings, customCategories: updatedCats };
+        settingsRef.current = updatedSettings;
+        setSettings(updatedSettings);
+        storage.saveLocalSettings(updatedSettings, user?.uid);
+        const settingsTs = storage.markSettingsDirty(user?.uid);
+        if (user) {
+          settingsOk = await storage.saveCloudSettings(updatedSettings, user.uid);
+          if (settingsOk) storage.clearSettingsDirty(user.uid, settingsTs);
         }
       }
 
-      // DIRECT CLOUD MUTATION (Immediate Firestore Execution):
+      let wordsOk = true;
       if (user) {
-        try {
-          await storage.batchUpdateCloudWordsCategory(affectedIds, finalCat, [term], user.uid);
-        } catch (err) {
-          console.error('Failed to update cloud word category directly:', err);
-        }
+        wordsOk = await executeUpdateTermsCategory({
+          uid: user.uid,
+          adapter: syncAdapter,
+          affectedWords,
+          newCategory: finalCat,
+          terms: [term]
+        });
+      } else if (affectedWords.length > 0) {
+        storage.markWordsDirty(affectedWords.map((w) => w.id));
       }
 
-      showToast(finalCat ? `已將「${term}」歸類至「${finalCat}」` : `已取消「${term}」的分類`);
+      const cloudOk = wordsOk && settingsOk;
+      showToast(
+        finalCat
+          ? (cloudOk ? `已將「${term}」歸類至「${finalCat}」` : `已在本機將「${term}」歸類至「${finalCat}」（雲端同步失敗）`)
+          : (cloudOk ? `已取消「${term}」的分類` : `已在本機取消「${term}」的分類（雲端同步失敗）`)
+      );
     },
-    [settings, user, showToast]
+    [settings, user, showToast, syncAdapter]
   );
 
   const handleBatchUpdateTermsCategory = useCallback(
-    async (terms: string[], newCategory?: string) => {
-      if (!terms.length) return;
+    async (terms: string[], newCategory?: string): Promise<{ affectedCount: number; category?: string }> => {
+      if (!terms.length) return { affectedCount: 0 };
       const termsSet = new Set(terms.map((t) => t.trim().toLowerCase()));
       const cleanCat = newCategory?.trim();
       const baseSettings = settingsRef.current || settings;
@@ -914,12 +1080,11 @@ export default function App() {
       const finalCat = !cleanCat || cleanCat === '未分類' ? undefined : (matchedCat || cleanCat);
 
       const currentWords = wordsRef.current;
-      const affectedIds: string[] = [];
+      const affectedWords: Word[] = [];
       const affectedTerms: string[] = [];
 
       const nextWords = currentWords.map((w) => {
         if (termsSet.has(w.term.trim().toLowerCase())) {
-          affectedIds.push(w.id);
           affectedTerms.push(w.term);
           const copy = { ...w };
           if (finalCat) {
@@ -927,6 +1092,7 @@ export default function App() {
           } else {
             delete copy.category;
           }
+          affectedWords.push(copy);
           return copy;
         }
         return w;
@@ -936,35 +1102,43 @@ export default function App() {
       setWords(nextWords);
       storage.saveLocalWords(nextWords, user?.uid);
 
-      if (finalCat) {
-        if (!currentCats.some((c) => c.trim().toLowerCase() === finalCat.toLowerCase())) {
-          const updatedCats = [...currentCats, finalCat];
-          const updatedSettings = { ...baseSettings, customCategories: updatedCats };
-          settingsRef.current = updatedSettings;
-          setSettings(updatedSettings);
-          storage.saveLocalSettings(updatedSettings, user?.uid);
-          if (user) {
-            storage.saveCloudSettings(updatedSettings, user.uid).catch(console.error);
-          }
+      let settingsOk = true;
+      if (finalCat && !currentCats.some((c) => c.trim().toLowerCase() === finalCat.toLowerCase())) {
+        const updatedCats = [...currentCats, finalCat];
+        const updatedSettings = { ...baseSettings, customCategories: updatedCats };
+        settingsRef.current = updatedSettings;
+        setSettings(updatedSettings);
+        storage.saveLocalSettings(updatedSettings, user?.uid);
+        const settingsTs = storage.markSettingsDirty(user?.uid);
+        if (user) {
+          settingsOk = await storage.saveCloudSettings(updatedSettings, user.uid);
+          if (settingsOk) storage.clearSettingsDirty(user.uid, settingsTs);
         }
       }
 
-      // DIRECT CLOUD MUTATION (Immediate Firestore Execution):
+      let wordsOk = true;
       if (user) {
-        try {
-          await storage.batchUpdateCloudWordsCategory(affectedIds, finalCat, affectedTerms, user.uid);
-        } catch (err) {
-          console.error('Failed to batch update cloud words category directly:', err);
-        }
+        wordsOk = await executeUpdateTermsCategory({
+          uid: user.uid,
+          adapter: syncAdapter,
+          affectedWords,
+          newCategory: finalCat,
+          terms: affectedTerms
+        });
+      } else if (affectedWords.length > 0) {
+        storage.markWordsDirty(affectedWords.map((w) => w.id));
       }
 
+      const uniqueAffected = new Set(affectedTerms.map((t) => t.trim().toLowerCase())).size;
+      const cloudOk = wordsOk && settingsOk;
       showToast(
         finalCat
-          ? `已將 ${terms.length} 個單字批次歸類至「${finalCat}」`
-          : `已將 ${terms.length} 個單字設為未分類`
+          ? (cloudOk ? `已將 ${uniqueAffected} 個單字批次歸類至「${finalCat}」` : `已在本機批次歸類 ${uniqueAffected} 個單字（雲端同步失敗）`)
+          : (cloudOk ? `已將 ${uniqueAffected} 個單字設為未分類` : `已在本機設為未分類（雲端同步失敗）`)
       );
+      return { affectedCount: uniqueAffected, category: finalCat };
     },
-    [settings, user, showToast]
+    [settings, user, showToast, syncAdapter]
   );
 
   // Deduplicate words: merge repeated items with same term and pos/def, keeping highest mastery and SRS stats
@@ -1021,13 +1195,21 @@ export default function App() {
           '';
 
         const bestDefEn = duplicates.find((d) => d.defEn && d.defEn.trim())?.defEn || best.defEn;
+        const bestCategory = duplicates.find((d) => d.category && d.category.trim())?.category || best.category;
+        const bestPhonetic = duplicates.find((d) => d.phonetic && d.phonetic.trim())?.phonetic || best.phonetic;
+        const anyStarred = duplicates.some((d) => Boolean(d.isStarred));
+        const earliestTimestamp = Math.min(...duplicates.map((d) => d.timestamp || Date.now()));
 
         deduplicated.push({
           ...best,
           defEn: bestDefEn,
+          ...(bestCategory ? { category: bestCategory } : {}),
+          ...(bestPhonetic ? { phonetic: bestPhonetic } : {}),
+          ...(anyStarred ? { isStarred: true } : {}),
           level: maxLevel,
           easeFactor: maxEase,
           interval: maxInterval,
+          timestamp: earliestTimestamp,
           lastReview: maxLastReview,
           nextReview: minNextReview,
           ex: bestEx
@@ -1036,21 +1218,42 @@ export default function App() {
     });
 
     cleanCount = deduplicated.length;
+    const survivingIds = new Set(deduplicated.map((w) => w.id));
+    const removedDupIds = wordsRef.current.map((w) => w.id).filter((id) => !survivingIds.has(id));
     wordsRef.current = deduplicated;
     setWords(deduplicated);
     storage.saveLocalWords(deduplicated, user?.uid);
-    if (user) {
-      storage.saveCloudWordsOnly(deduplicated, user.uid).catch(console.error);
+    const mergedIds = deduplicated.map((w) => w.id);
+    if (removedDupIds.length > 0) {
+      const dirtyTs = storage.markWordsDirty(mergedIds, user?.uid);
+      const deletedTs = storage.markWordsDeleted(removedDupIds, user?.uid);
+      if (user) {
+        storage.upsertCloudWords(deduplicated, user.uid)
+          .then((ok) => {
+            if (ok) storage.clearDirtyWords(mergedIds, user.uid, dirtyTs);
+          })
+          .catch(console.error);
+        storage.deleteCloudWordsByIds(removedDupIds, user.uid)
+          .then((ok) => {
+            if (ok) storage.clearDeletedWords(removedDupIds, user.uid, deletedTs);
+          })
+          .catch(console.error);
+      }
     }
 
     const removedCount = originalCount - cleanCount;
+    showToast(
+      removedCount > 0
+        ? `✅ 已合併移除 ${removedCount} 筆重複釋義！`
+        : '✨ 單字庫目前沒有重複項目！'
+    );
     return {
       originalCount,
       cleanCount,
       removedCount,
       mergedTerms: Array.from(mergedTermsSet)
     };
-  }, [user]);
+  }, [user, showToast]);
 
   // Clear all words
   const pruneArticlesSavedTerms = useCallback(
@@ -1087,15 +1290,21 @@ export default function App() {
     wordsRef.current = [];
     setWords([]);
     storage.saveLocalWords([], user?.uid);
+    storage.clearWordMeta(user?.uid);
+    const clearTs = storage.markPendingClearAll(user?.uid);
     if (user) {
-      storage.clearCloudWords(user.uid).catch((err) => console.error('Cloud clear error:', err));
+      storage.clearCloudWords(user.uid, { clearBeforeTimestamp: clearTs })
+        .then((ok) => {
+          if (ok) storage.clearPendingClearAll(user.uid, clearTs);
+        })
+        .catch((err) => console.error('Cloud clear error:', err));
     }
     pruneArticlesSavedTerms(null);
     showToast(`已成功清空單字庫（共清除 ${count} 個單字）`);
     return count;
   }, [user, showToast, pruneArticlesSavedTerms]);
 
-  // Reset all words mastery to 0
+  // Reset all words mastery to 0 (non-destructive upsertCloudWords #9)
   const handleResetAllMastery = useCallback(() => {
     const currentWords = wordsRef.current;
     const count = currentWords.length;
@@ -1110,29 +1319,43 @@ export default function App() {
     wordsRef.current = updated;
     setWords(updated);
     storage.saveLocalWords(updated, user?.uid);
+    const ids = updated.map((w) => w.id);
+    const dirtyTs = storage.markWordsDirty(ids, user?.uid);
     if (user) {
-      storage.saveCloudWordsOnly(updated, user.uid).catch((err) => console.error('Cloud reset error:', err));
+      storage.upsertCloudWords(updated, user.uid)
+        .then((ok) => {
+          if (ok) storage.clearDirtyWords(ids, user.uid, dirtyTs);
+        })
+        .catch((err) => console.error('Cloud reset error:', err));
     }
     showToast(`已成功將全庫 ${count} 個單字熟練度重置為完全不熟練 (Level 0)！`);
     return count;
   }, [user, showToast]);
 
-  // Delete word group
+  // Delete word group (tombstone cleared only on cloud success #2)
   const handleDeleteWordGroup = useCallback(
     (term: string, skipConfirm?: boolean) => {
       const executeDelete = () => {
         const clean = term.trim().toLowerCase();
         const currentWords = wordsRef.current;
+        const removedIds = currentWords
+          .filter((w) => w.term.trim().toLowerCase() === clean)
+          .map((w) => w.id);
         const updated = currentWords.filter(
           (w) => w.term.trim().toLowerCase() !== clean
         );
         wordsRef.current = updated;
         setWords(updated);
         storage.saveLocalWords(updated, user?.uid);
-        if (user) {
-          storage.deleteCloudWordsByTerm(clean, user.uid).catch((err) =>
-            console.error('Cloud delete term error:', err)
-          );
+        storage.deleteWordMeta([clean], user?.uid);
+        const deletedTs = storage.markWordsDeleted(removedIds, user?.uid);
+        if (user && removedIds.length > 0) {
+          // M-A3: Delete exact doc IDs (never scan-delete another device's different entry sharing the same term)
+          storage.deleteCloudWordsByIds(removedIds, user.uid)
+            .then((ok) => {
+              if (ok) storage.clearDeletedWords(removedIds, user.uid, deletedTs);
+            })
+            .catch((err) => console.error('Cloud delete ids error:', err));
         }
         pruneArticlesSavedTerms(new Set([clean]));
         setConfirmConfig((c) => ({ ...c, isOpen: false }));
@@ -1156,7 +1379,55 @@ export default function App() {
     [user, showToast, pruneArticlesSavedTerms]
   );
 
-  // Delete a single definition of a word without affecting other definitions
+  // Batch delete multiple word groups (tombstone cleared only on cloud success #2)
+  const handleBatchDeleteWordGroups = useCallback(
+    (terms: string[], onConfirmed?: () => void) => {
+      const cleanList = Array.from(
+        new Set(terms.map((t) => (t || '').trim()).filter(Boolean))
+      );
+      if (cleanList.length === 0) return;
+
+      const executeBatchDelete = () => {
+        const lowerSet = new Set(cleanList.map((t) => t.toLowerCase()));
+        const currentWords = wordsRef.current;
+        const removedIds = currentWords
+          .filter((w) => lowerSet.has((w.term || '').trim().toLowerCase()))
+          .map((w) => w.id);
+        const updated = currentWords.filter(
+          (w) => !lowerSet.has((w.term || '').trim().toLowerCase())
+        );
+        wordsRef.current = updated;
+        setWords(updated);
+        storage.saveLocalWords(updated, user?.uid);
+        storage.deleteWordMeta(cleanList, user?.uid);
+        const deletedTs = storage.markWordsDeleted(removedIds, user?.uid);
+        if (user && removedIds.length > 0) {
+          // M-A3: Delete exact doc IDs (never scan-delete another device's different entry sharing the same term)
+          storage.deleteCloudWordsByIds(removedIds, user.uid)
+            .then((ok) => {
+              if (ok) storage.clearDeletedWords(removedIds, user.uid, deletedTs);
+            })
+            .catch((err) => console.error('Cloud batch delete ids error:', err));
+        }
+        pruneArticlesSavedTerms(lowerSet);
+        setConfirmConfig((c) => ({ ...c, isOpen: false }));
+        showToast(`🗑️ 已批次刪除 ${cleanList.length} 個單字`);
+        onConfirmed?.();
+      };
+
+      setConfirmConfig({
+        isOpen: true,
+        title: '批次刪除單字',
+        message: `確定要永久刪除所選的 ${cleanList.length} 個單字及其所有釋義嗎？此操作無法復原。`,
+        type: 'danger',
+        confirmText: `確認刪除 (${cleanList.length})`,
+        onConfirm: executeBatchDelete
+      });
+    },
+    [user, showToast, pruneArticlesSavedTerms]
+  );
+
+  // Delete a single definition of a word without affecting other definitions (tombstone #2)
   const handleDeleteSingleWord = useCallback(
     (wordId: string, term: string, defSnippet?: string) => {
       setConfirmConfig({
@@ -1171,14 +1442,18 @@ export default function App() {
           wordsRef.current = updated;
           setWords(updated);
           storage.saveLocalWords(updated, user?.uid);
+          const deletedTs = storage.markWordsDeleted([wordId], user?.uid);
           if (user) {
-            storage.deleteCloudWordById(wordId, user.uid).catch((err) =>
-              console.error('Cloud delete word error:', err)
-            );
+            storage.deleteCloudWordById(wordId, user.uid)
+              .then((ok) => {
+                if (ok) storage.clearDeletedWords([wordId], user.uid, deletedTs);
+              })
+              .catch((err) => console.error('Cloud delete word error:', err));
           }
           const cleanTerm = term.trim().toLowerCase();
           const stillHasTerm = updated.some((w) => w.term.trim().toLowerCase() === cleanTerm);
           if (!stillHasTerm) {
+            storage.deleteWordMeta([cleanTerm], user?.uid);
             pruneArticlesSavedTerms(new Set([cleanTerm]));
           }
           setConfirmConfig((c) => ({ ...c, isOpen: false }));
@@ -1213,7 +1488,7 @@ export default function App() {
         updateByTerm.set(cleanTerm, u);
       });
 
-      const changedBatch: { id: string; data: Partial<Word> }[] = [];
+      const updatedObjects: Word[] = [];
       const merged = currentWords.map((w) => {
         const cleanTerm = (w.term || '').trim().toLowerCase();
         const normWPos = normalizePos(w.pos).toLowerCase();
@@ -1227,25 +1502,31 @@ export default function App() {
           const nextDef = u.def && u.def.trim() ? u.def.trim() : w.def;
           const nextDefEn = u.defEn && u.defEn.trim() ? u.defEn.trim() : w.defEn;
           const nextEx = u.ex && u.ex.trim() ? u.ex.trim() : w.ex;
-          changedBatch.push({
-            id: w.id,
-            data: { pos: nextPos, def: nextDef, defEn: nextDefEn, ex: nextEx }
-          });
-          return {
+          const nextWord: Word = {
             ...w,
             pos: nextPos,
             def: nextDef,
             defEn: nextDefEn,
             ex: nextEx
           };
+          updatedObjects.push(nextWord);
+          return nextWord;
         }
         return w;
       });
       wordsRef.current = merged;
       setWords(merged);
       storage.saveLocalWords(merged, user?.uid);
-      if (user && changedBatch.length > 0) {
-        storage.batchUpdateCloudWords(changedBatch, user.uid).catch(console.error);
+      if (updatedObjects.length > 0) {
+        const ids = updatedObjects.map((w) => w.id);
+        const dirtyTs = storage.markWordsDirty(ids, user?.uid);
+        if (user) {
+          storage.upsertCloudWords(updatedObjects, user.uid)
+            .then((ok) => {
+              if (ok) storage.clearDirtyWords(ids, user.uid, dirtyTs);
+            })
+            .catch(console.error);
+        }
       }
       showToast('成功完成單字庫標準化更新！');
     },
@@ -1265,7 +1546,7 @@ export default function App() {
 
   const handleImportJSON = (file: File) => {
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const data = JSON.parse(e.target?.result as string);
         if (!data || (typeof data !== 'object' && !Array.isArray(data))) {
@@ -1274,71 +1555,57 @@ export default function App() {
         }
 
         const now = Date.now();
-        const currentIds = new Set(wordsRef.current.map((w) => w.id));
-        const currentSemanticKeys = new Set(
-          wordsRef.current.map(
-            (w) =>
-              `${(w.term || '').trim().toLowerCase()}||${(w.pos || '').trim().toLowerCase()}||${(w.def || '').trim().toLowerCase()}`
-          )
-        );
-
-        const mergeWordsArray = (rawList: any[]) => {
-          let importedCount = 0;
-          const merged = [...wordsRef.current];
-          rawList.forEach((raw: Partial<Word>, idx: number) => {
-            if (!raw || typeof raw !== 'object') return;
-            const term = (raw.term || '').trim();
-            const def = (raw.def || '').trim();
-            if (!term || !def) return;
-            const pos = normalizePos(raw.pos);
-            const semanticKey = `${term.toLowerCase()}||${pos.toLowerCase()}||${def.toLowerCase()}`;
-            const safeId =
-              (raw.id && String(raw.id).trim()) ||
-              `w-${now}-${Math.random().toString(36).substring(2, 7)}-${idx}`;
-            if (!currentIds.has(safeId) && !currentSemanticKeys.has(semanticKey)) {
-              currentIds.add(safeId);
-              currentSemanticKeys.add(semanticKey);
-              merged.unshift({
-                id: safeId,
-                term,
-                pos,
-                def,
-                defEn: raw.defEn ? String(raw.defEn).trim() : undefined,
-                ex: raw.ex ? String(raw.ex).trim() : '',
-                category: normalizeCategory(raw.category),
-                level: typeof raw.level === 'number' ? raw.level : 0,
-                interval: typeof raw.interval === 'number' && raw.interval > 0 ? raw.interval : 1,
-                easeFactor: typeof raw.easeFactor === 'number' && raw.easeFactor > 0 ? raw.easeFactor : 2.5,
-                timestamp: raw.timestamp || now,
-                lastReview: raw.lastReview || now,
-                nextReview: raw.nextReview || now + 86400000
-              });
-              importedCount++;
+        const applyImportMeta = (
+          res: ReturnType<typeof mergeImportedWords>,
+          finalWords: Word[]
+        ) => {
+          const survivingTerms = new Set(finalWords.map((w) => (w.term || '').trim().toLowerCase()));
+          for (const { oldTerm, newTerm } of res.renamedTerms) {
+            if (!survivingTerms.has(oldTerm.trim().toLowerCase())) {
+              storage.renameWordMeta(oldTerm, newTerm, user?.uid);
             }
-          });
-          return { merged, importedCount };
+          }
+          storage.syncWordMetaFromWords(res.touchedWords, user?.uid);
+          for (const su of res.starredUpdates) {
+            storage.updateWordMeta(su.term, { isStarred: su.isStarred }, user?.uid);
+          }
         };
 
         // Support top-level array export (e.g., Chrome extension backup)
         if (Array.isArray(data)) {
-          const { merged, importedCount } = mergeWordsArray(data);
+          const res = mergeImportedWords(data, wordsRef.current, now);
+          const { merged, importedCount, updatedCount, touchedWords } = res;
           wordsRef.current = merged;
           setWords(merged);
           storage.saveLocalWords(merged, user?.uid);
-          if (user) {
-            storage.saveCloudWordsOnly(merged, user.uid).catch(console.error);
+          applyImportMeta(res, merged);
+          const touchedIds = touchedWords.map((w) => w.id);
+          const wordsTs = storage.markWordsDirty(touchedIds, user?.uid);
+          let cloudOk = true;
+          if (user && touchedWords.length > 0) {
+            cloudOk = await storage.upsertCloudWords(touchedWords, user.uid);
+            if (cloudOk) storage.clearDirtyWords(touchedIds, user.uid, wordsTs);
           }
-          showToast(`成功匯入 ${importedCount} 個單字${user ? '，已自動同步至雲端資料庫！' : '！'}`);
+          const summary = `新增 ${importedCount} 筆` + (updatedCount > 0 ? `、更新 ${updatedCount} 筆` : '');
+          showToast(
+            user
+              ? (cloudOk ? `成功匯入（${summary}），已同步至雲端！` : `已在本機匯入（${summary}），但雲端同步失敗，將於下次連線重試。`)
+              : `成功匯入（${summary}）！`
+          );
           return;
         }
 
         let count = 0;
-        let mergedWordsList: Word[] = wordsRef.current;
-        let mergedStatsData: DailyStats = dailyStats;
-        let mergedSettingsData: AppSettings = settings;
-        let mergedArticlesData: Article[] = articlesRef.current;
-        let mergedHomeConfigData: HomeConfig = homeConfig;
-        let mergedReaderSettingsData = storage.getLocalReaderSettings(user?.uid);
+        let updatedCount = 0;
+        let touchedWords: Word[] = [];
+        let wordsTs = 0;
+        let statsTs = 0;
+        let settingsTs = 0;
+        let mergedStatsData: DailyStats | null = null;
+        let mergedSettingsData: AppSettings | null = null;
+        let mergedArticlesData: Article[] | null = null;
+        let mergedHomeConfigData: HomeConfig | null = null;
+        let mergedReaderSettingsData: any = null;
 
         const rawWords = Array.isArray(data.vocab_data)
           ? data.vocab_data
@@ -1347,33 +1614,42 @@ export default function App() {
           : null;
 
         if (rawWords) {
-          const { merged, importedCount } = mergeWordsArray(rawWords);
-          count = importedCount;
-          mergedWordsList = merged;
-          wordsRef.current = merged;
-          setWords(merged);
-          storage.saveLocalWords(merged, user?.uid);
+          const res = mergeImportedWords(rawWords, wordsRef.current, now);
+          count = res.importedCount;
+          updatedCount = res.updatedCount;
+          touchedWords = res.touchedWords;
+          wordsRef.current = res.merged;
+          setWords(res.merged);
+          storage.saveLocalWords(res.merged, user?.uid);
+          applyImportMeta(res, res.merged);
+          wordsTs = storage.markWordsDirty(touchedWords.map((w) => w.id), user?.uid);
         }
         if (data.vocab_stats && typeof data.vocab_stats === 'object') {
-          const mergedStats = { ...dailyStats, ...data.vocab_stats };
-          mergedStatsData = mergedStats;
-          setDailyStats(mergedStats);
-          storage.saveLocalStats(mergedStats, user?.uid);
+          const nextStats: DailyStats = mergeDailyStats(dailyStatsRef.current || dailyStats, data.vocab_stats);
+          mergedStatsData = nextStats;
+          dailyStatsRef.current = nextStats;
+          setDailyStats(nextStats);
+          storage.saveLocalStats(nextStats, user?.uid);
+          statsTs = storage.markStatsDirty(user?.uid);
         }
         if (data.settings && typeof data.settings === 'object') {
+          const baseSettings = settingsRef.current || settings;
           const {
             geminiApiKey: importedKey,
             merriamWebsterApiKey: importedMwKey,
             ...restSettings
           } = data.settings;
-          mergedSettingsData = {
-            ...settings,
+          const nextSettings: AppSettings = {
+            ...baseSettings,
             ...restSettings,
-            geminiApiKey: settings.geminiApiKey || importedKey || '',
-            merriamWebsterApiKey: settings.merriamWebsterApiKey || importedMwKey || ''
+            geminiApiKey: baseSettings.geminiApiKey || importedKey || '',
+            merriamWebsterApiKey: baseSettings.merriamWebsterApiKey || importedMwKey || ''
           };
-          setSettings(mergedSettingsData);
-          storage.saveLocalSettings(mergedSettingsData, user?.uid);
+          mergedSettingsData = nextSettings;
+          settingsRef.current = nextSettings;
+          setSettings(nextSettings);
+          storage.saveLocalSettings(nextSettings, user?.uid);
+          settingsTs = storage.markSettingsDirty(user?.uid);
         }
         if (Array.isArray(data.articles) && data.articles.length > 0) {
           const { merged: nextArticles, changed: artChanged } = mergeArticleRecords(
@@ -1389,58 +1665,69 @@ export default function App() {
           }
         }
         if (data.homeConfig && typeof data.homeConfig === 'object') {
-          mergedHomeConfigData = { ...homeConfig, ...data.homeConfig };
-          setHomeConfig(mergedHomeConfigData);
-          saveHomeConfig(mergedHomeConfigData, user?.uid);
+          const nextHomeConfig: HomeConfig = { ...homeConfig, ...data.homeConfig };
+          mergedHomeConfigData = nextHomeConfig;
+          homeConfigRef.current = nextHomeConfig;
+          setHomeConfig(nextHomeConfig);
+          saveHomeConfig(nextHomeConfig, user?.uid);
         }
         if (data.readerSettings && typeof data.readerSettings === 'object') {
-          mergedReaderSettingsData = { ...mergedReaderSettingsData, ...data.readerSettings };
+          mergedReaderSettingsData = { ...storage.getLocalReaderSettings(user?.uid), ...data.readerSettings };
           storage.saveLocalReaderSettings(mergedReaderSettingsData, user?.uid);
         }
 
+        let cloudOk = true;
         if (user) {
-          storage.syncToCloud(
-            mergedWordsList,
-            mergedStatsData,
-            mergedSettingsData,
-            mergedArticlesData,
-            mergedHomeConfigData,
-            mergedReaderSettingsData,
-            user.uid
-          ).catch(console.error);
+          const tasks: Promise<boolean>[] = [];
+          if (touchedWords.length > 0) {
+            const touchedIds = touchedWords.map((w) => w.id);
+            tasks.push(
+              storage.upsertCloudWords(touchedWords, user.uid).then((ok) => {
+                if (ok) storage.clearDirtyWords(touchedIds, user.uid, wordsTs);
+                return ok;
+              })
+            );
+          }
+          if (mergedStatsData) {
+            tasks.push(
+              storage.saveCloudStats(mergedStatsData, user.uid).then((ok) => {
+                if (ok) storage.clearStatsDirty(user.uid, statsTs);
+                return ok;
+              })
+            );
+          }
+          if (mergedSettingsData) {
+            tasks.push(
+              storage.saveCloudSettings(mergedSettingsData, user.uid).then((ok) => {
+                if (ok) storage.clearSettingsDirty(user.uid, settingsTs);
+                return ok;
+              })
+            );
+          }
+          if (mergedArticlesData) {
+            tasks.push(storage.saveCloudArticles(mergedArticlesData, user.uid).then(() => true).catch(() => false));
+          }
+          if (mergedHomeConfigData) {
+            tasks.push(storage.saveCloudHomeConfig(mergedHomeConfigData, user.uid).then(() => true).catch(() => false));
+          }
+          if (mergedReaderSettingsData) {
+            tasks.push(storage.saveCloudReaderSettings(mergedReaderSettingsData, user.uid).then(() => true).catch(() => false));
+          }
+          const results = await Promise.all(tasks);
+          cloudOk = results.every(Boolean);
         }
 
-        showToast(`成功匯入 ${count} 個單字，已自動同步至雲端資料庫！`);
+        const summary = `新增 ${count} 筆` + (updatedCount > 0 ? `、更新 ${updatedCount} 筆` : '');
+        showToast(
+          user
+            ? (cloudOk ? `成功匯入（${summary}），已同步至雲端資料庫！` : `已在本機匯入（${summary}），但部分雲端同步失敗，將於下次連線重試。`)
+            : `成功匯入（${summary}）！`
+        );
       } catch (err) {
         showToast('JSON 格式錯誤，請檢查檔案');
       }
     };
     reader.readAsText(file);
-  };
-
-  const handleClearAll = () => {
-    setConfirmConfig({
-      isOpen: true,
-      title: '清空所有資料',
-      message: '確定要清空所有單字庫與學習記錄嗎？本操作無法復原。',
-      type: 'danger',
-      confirmText: '確定全部清空',
-      onConfirm: () => {
-        wordsRef.current = [];
-        setWords([]);
-        setDailyStats({});
-        storage.saveLocalWords([], user?.uid);
-        storage.saveLocalStats({}, user?.uid);
-        if (user) {
-          storage.clearCloudWords(user.uid).catch(console.error);
-          storage.saveCloudStats({}, user.uid).catch(console.error);
-        }
-        pruneArticlesSavedTerms(null);
-        setConfirmConfig((c) => ({ ...c, isOpen: false }));
-        setIsSettingsOpen(false);
-        showToast('所有單字與學習記錄已從本地與雲端清空！');
-      }
-    });
   };
 
   // Authentication Handlers
@@ -1531,17 +1818,19 @@ export default function App() {
     if (!user) return;
     setIsSyncing(true);
     try {
-      const res = await storage.syncToCloud(
-        wordsRef.current,
-        dailyStats,
-        settings,
-        articles,
-        homeConfig,
-        undefined,
-        user.uid
-      );
+      const res = await executeManualPush({
+        uid: user.uid,
+        adapter: syncAdapter,
+        words: wordsRef.current,
+        stats: dailyStatsRef.current || dailyStats,
+        settings: settingsRef.current || settings,
+        articles: articlesRef.current,
+        homeConfig: homeConfigRef.current || homeConfig
+      });
       if (res.success) {
         showToast(`✅ 雲端同步成功！已成功推播 ${res.wordCount} 個單字至雲端`);
+      } else if (res.conflict) {
+        showToast(`⚠️ ${res.error || '雲端已有較新資料，請先拉取合併後再推送。'}`);
       } else {
         showToast(`❌ 同步失敗：${res.error || '請檢查網路連線或 Firebase 權限'}`);
       }
@@ -1556,37 +1845,37 @@ export default function App() {
     if (!user) return;
     setIsSyncing(true);
     try {
-      const cloudData = await storage.syncFromCloud(user.uid);
-      if (cloudData) {
-        const cloudWords = Array.isArray(cloudData.words) ? cloudData.words : [];
-        const { updated, count: decayedCount } = applySRSDecay(cloudWords);
-        wordsRef.current = updated;
-        setWords(updated);
-        storage.saveLocalWords(updated, user.uid);
-        if (decayedCount > 0) {
-          storage.saveCloudWordsOnly(updated, user.uid).catch(console.error);
+      const result = await executeCloudPullReconciliation({
+        uid: user.uid,
+        adapter: syncAdapter,
+        getLocalSnapshot: () => ({
+          words: wordsRef.current,
+          stats: dailyStatsRef.current || dailyStats,
+          settings: settingsRef.current || settings,
+          articles: articlesRef.current,
+          homeConfig: homeConfigRef.current || homeConfig
+        }),
+        onApplyLocalState: (state) => {
+          wordsRef.current = state.words;
+          setWords(state.words);
+          dailyStatsRef.current = state.stats;
+          setDailyStats(state.stats);
+          settingsRef.current = state.settings;
+          setSettings(state.settings);
+          articlesRef.current = state.articles;
+          setArticles(state.articles);
+          if (state.homeConfig) {
+            homeConfigRef.current = state.homeConfig;
+            setHomeConfig(state.homeConfig);
+          }
         }
-        if (cloudData.settings) {
-          setSettings(cloudData.settings);
-          storage.saveLocalSettings(cloudData.settings, user.uid);
-        }
-        if (cloudData.stats) {
-          setDailyStats(cloudData.stats);
-          storage.saveLocalStats(cloudData.stats, user.uid);
-        }
-        if (cloudData.articles !== undefined) {
-          articlesRef.current = cloudData.articles;
-          setArticles(cloudData.articles);
-          storage.saveLocalArticles(cloudData.articles, user.uid);
-        }
-        if (cloudData.homeConfig) {
-          setHomeConfig(cloudData.homeConfig);
-          saveHomeConfig(cloudData.homeConfig, user.uid);
-        }
-        if (cloudData.readerSettings) {
-          storage.saveLocalReaderSettings(cloudData.readerSettings, user.uid);
-        }
-        showToast(`✅ 成功自雲端同步最新資料（共 ${updated.length} 個單字）！`);
+      });
+      if (result.ok) {
+        showToast(
+          result.cloudError
+            ? `⚠️ 已在本機合併最新資料（共 ${result.mergedWords.length} 個單字），部分變更將於下次連線補推。`
+            : `✅ 已從雲端安全合併最新資料（共 ${result.mergedWords.length} 個單字）！`
+        );
       } else {
         showToast('⚠️ 無法連線至雲端資料庫，請檢查網路連線');
       }
@@ -1642,7 +1931,7 @@ export default function App() {
   const [ambientGlowTop, ambientGlowBottom] = ambientGlowMap[currentAccent] || ambientGlowMap.indigo;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 transition-colors duration-300">
+    <div className="min-h-screen flex flex-col bg-[var(--vm-bg)] text-[var(--vm-text)] transition-colors duration-300">
       {/* Decorative ambient background with dynamic theme colors */}
       <div className="fixed top-0 left-0 w-full h-full overflow-hidden -z-10 pointer-events-none opacity-40 dark:opacity-20 transition-all duration-700">
         <div className={`absolute top-[-10%] left-[-10%] w-[50%] h-[50%] ${ambientGlowTop} rounded-full blur-[130px] mix-blend-multiply filter transition-colors duration-700`}></div>
@@ -1666,8 +1955,8 @@ export default function App() {
       <main
         className={`flex-1 w-full max-w-7xl mx-auto overflow-y-auto ${
           currentTab === 'reader'
-            ? 'px-2.5 sm:px-6 pt-0 pb-24 lg:pb-6'
-            : 'p-2.5 sm:p-6 pb-24 lg:pb-6'
+            ? 'px-2.5 sm:px-6 pt-0 pb-32 lg:pb-6'
+            : 'p-2.5 sm:p-6 pb-32 lg:pb-6'
         }`}
       >
         <Suspense
@@ -1685,7 +1974,7 @@ export default function App() {
             words={words}
             setTab={setCurrentTab}
             onOpenAdd={(term?: string) => {
-              setAddModalInitialTerm(term || '');
+              setAddModalInitialTerm(typeof term === 'string' ? term : '');
               setIsAddModalOpen(true);
             }}
             onSelectWord={handleOpenWordDetail}
@@ -1710,6 +1999,8 @@ export default function App() {
             onToggleEditMode={setIsHomeEditMode}
             onOpenCustomizeHome={() => setIsHomeEditMode(true)}
             onUpdateHomeConfig={handleUpdateHomeConfig}
+            onActiveStudyQuestionChange={setActiveStudyQuestion}
+            onRecordQuizActivity={() => recordActivity('quizzes', 1)}
           />
         )}
 
@@ -1732,7 +2023,7 @@ export default function App() {
             words={words}
             settings={settings}
             onOpenAdd={(term?: string) => {
-              setAddModalInitialTerm(term || '');
+              setAddModalInitialTerm(typeof term === 'string' ? term : '');
               setIsAddModalOpen(true);
             }}
             onEditWord={(w) => setEditModalWord(w)}
@@ -1744,6 +2035,8 @@ export default function App() {
             onOpenCambridge={(term) => setCambridgeWord(term)}
             onUpdateTermCategory={handleUpdateTermCategory}
             onBatchUpdateTermsCategory={handleBatchUpdateTermsCategory}
+            onBatchDeleteGroups={handleBatchDeleteWordGroups}
+            onToggleStarTerm={handleToggleStarTerm}
             onAddCategory={handleAddCategory}
             onRenameCategory={handleRenameCategory}
             onDeleteCategory={handleDeleteCategory}
@@ -1808,6 +2101,7 @@ export default function App() {
             onAddCategory={handleAddCategory}
             onRenameCategory={handleRenameCategory}
             onDeleteCategory={handleDeleteCategory}
+            onRecordQuizActivity={() => recordActivity('quizzes', 1)}
             onRequestConfirm={(config) => {
               setConfirmConfig({
                 isOpen: true,
@@ -1838,37 +2132,8 @@ export default function App() {
         activeStudyQuestion={activeStudyQuestion}
         activeInspectedWord={editModalWord?.term || detailWordGroup?.term || null}
         onAddWords={handleAddWords}
-        onUpdateWordGroup={handleUpdateWordGroup}
-        onBatchStandardizeWords={handleBatchStandardizeWords}
-        onOpenCambridge={(term) => setCambridgeWord(term)}
         onNavigateToTab={(tab) => setCurrentTab(tab)}
         settings={settings}
-        onClearAllArticles={handleClearAllArticles}
-        onDeleteArticle={handleDeleteArticle}
-        onClearAllWords={handleClearAllWords}
-        onDeleteWordGroup={handleDeleteWordGroup}
-        onDeduplicateWords={handleDeduplicateWords}
-        onResetAllMastery={handleResetAllMastery}
-        onSaveArticle={handleSaveArticle}
-        onOpenArticleInReader={handleOpenArticleInReader}
-        onUpdateTermCategory={handleUpdateTermCategory}
-        onBatchUpdateTermsCategory={handleBatchUpdateTermsCategory}
-        onAddCategory={handleAddCategory}
-        onRenameCategory={handleRenameCategory}
-        onDeleteCategory={handleDeleteCategory}
-        onRequestConfirm={(config) => {
-          setConfirmConfig({
-            isOpen: true,
-            title: config.title,
-            message: config.message,
-            type: config.type || 'warning',
-            confirmText: config.confirmText || '確定',
-            onConfirm: () => {
-              setConfirmConfig((c) => ({ ...c, isOpen: false }));
-              config.onConfirm();
-            }
-          });
-        }}
       />
 
       {/* Mobile Bottom Navigation */}
@@ -1925,6 +2190,7 @@ export default function App() {
             onDeleteSingleWord={handleDeleteSingleWord}
             onAddWords={handleAddWords}
             onUpdateWordGroup={handleUpdateWordGroup}
+            onToggleStarTerm={handleToggleStarTerm}
             onOpenCambridge={(term) => setCambridgeWord(term)}
           />
         )}

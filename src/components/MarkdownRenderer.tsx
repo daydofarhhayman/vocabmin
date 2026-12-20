@@ -290,6 +290,13 @@ function parseMarkdownBlocks(rawMarkdown: string): BlockNode[] {
         type: 'paragraph',
         text: paragraphLines.join('\n')
       });
+    } else if (i < lines.length) {
+      // Safety guard against non-matching lines causing an infinite loop (e.g. "#tag" without space)
+      blocks.push({
+        type: 'paragraph',
+        text: lines[i]
+      });
+      i++;
     }
   }
 

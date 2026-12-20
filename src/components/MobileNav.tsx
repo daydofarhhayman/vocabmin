@@ -18,7 +18,10 @@ export const MobileNav: React.FC<MobileNavProps> = ({ currentTab, setTab, dueCou
   ];
 
   return (
-    <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80 px-2 py-1.5 flex items-center justify-around shadow-lg">
+    <nav
+      aria-label="主導覽列"
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 vm-bottom-nav px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] flex items-center justify-around"
+    >
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive =
@@ -28,25 +31,33 @@ export const MobileNav: React.FC<MobileNavProps> = ({ currentTab, setTab, dueCou
         return (
           <button
             key={tab.id}
+            type="button"
+            aria-current={isActive ? 'page' : undefined}
             onClick={() => setTab(tab.id)}
-            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all relative ${
+            className={`group flex flex-col items-center justify-center min-w-[60px] min-h-[50px] py-1 px-2 rounded-2xl transition-all duration-150 active:scale-95 relative cursor-pointer ${
               isActive
-                ? 'text-indigo-600 dark:text-indigo-400 font-bold scale-105'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-600 dark:hover:text-slate-300'
+                ? 'text-[var(--vm-primary)] font-bold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 font-medium'
             }`}
           >
-            <div className="relative">
-              <Icon className="w-5 h-5" />
+            <div
+              className={`relative flex items-center justify-center w-11 h-7 rounded-full transition-all duration-200 ${
+                isActive
+                  ? 'bg-indigo-100/90 dark:bg-indigo-500/20 shadow-xs'
+                  : 'group-hover:bg-slate-100/80 dark:group-hover:bg-slate-800/70'
+              }`}
+            >
+              <Icon className={`w-[19px] h-[19px] transition-transform duration-150 ${isActive ? 'scale-105 stroke-[2.4]' : 'stroke-[1.9]'}`} />
               {tab.badge && tab.badge > 0 ? (
-                <span className="absolute -top-1 -right-2 px-1 min-w-[14px] h-[14px] bg-red-500 text-white text-[9px] font-extrabold rounded-full flex items-center justify-center">
+                <span className="absolute -top-1 -right-0.5 px-1 min-w-[16px] h-[16px] bg-gradient-to-br from-rose-500 to-orange-500 text-white text-[9px] font-extrabold rounded-full flex items-center justify-center ring-2 ring-white dark:ring-slate-900 shadow-xs">
                   {tab.badge > 99 ? '99+' : tab.badge}
                 </span>
               ) : null}
             </div>
-            <span className="text-[10px] mt-0.5 tracking-tight">{tab.label}</span>
+            <span className="text-[11px] mt-0.5 tracking-tight leading-none">{tab.label}</span>
           </button>
         );
       })}
-    </div>
+    </nav>
   );
 };

@@ -7,7 +7,6 @@ import {
   Check,
   Sparkles,
   Volume2,
-  Clipboard,
   ClipboardPaste,
   CheckSquare,
   Square,
@@ -16,9 +15,7 @@ import {
   GraduationCap,
   Compass,
   HeartHandshake,
-  ArrowRight,
   BookOpen,
-  RotateCcw,
   ListPlus
 } from 'lucide-react';
 import { POS, Word } from '../types';
@@ -26,6 +23,33 @@ import { TRANSLATIONS } from '../utils/translations';
 import { storage } from '../services/storage';
 import { normalizePos } from '../utils/pos';
 import { tts } from '../services/tts';
+import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
+import { AILoadingStatus } from './AILoadingStatus';
+import { useDialogA11y } from '../utils/useDialogA11y';
+import {
+  ParsedWordItem,
+  mapBulkWordsToParsedItems,
+  mapSelectedBatchToPartialWords
+} from '../utils/wordBatch';
+
+const AUTOCOMPLETE_EXACT_BLOCKLIST = new Set([
+  'sex', 'sexual', 'sexually', 'anus', 'rectum', 'nude', 'naked', 'nudity',
+  'breast', 'breasts', 'condom', 'condoms', 'intercourse'
+]);
+const AUTOCOMPLETE_BLOCKED_STEMS = [
+  'porn', 'genital', 'penis', 'vagin', 'vulv', 'scrot', 'testicl',
+  'clitor', 'orgasm', 'masturbat', 'erecti', 'fetish', 'erotic'
+];
+function isBlockedAutocompleteWord(word: string): boolean {
+  const w = word.toLowerCase();
+  if (AUTOCOMPLETE_EXACT_BLOCKLIST.has(w)) return true;
+  return AUTOCOMPLETE_BLOCKED_STEMS.some((stem) => w.includes(stem));
+}
+
+function truncateForDisplay(str: string, maxLen = 40): string {
+  const s = (str || '').trim();
+  return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
+}
 
 interface AddWordModalProps {
   isOpen: boolean;
@@ -46,17 +70,6 @@ interface DefinitionInput {
   defEn?: string;
   ex: string;
   selected?: boolean;
-}
-
-interface ParsedWordItem {
-  term: string;
-  pos: POS;
-  def: string;
-  defEn?: string;
-  ex?: string;
-  category?: string;
-  selected: boolean;
-  alreadyExists: boolean;
 }
 
 // Curated high-utility thematic vocabulary packs
@@ -145,8 +158,13 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   onAddCategory,
   apiKey: propApiKey
 }) => {
-  const t = TRANSLATIONS[lang];
+  const t = TRANSLATIONS[lang] || TRANSLATIONS.zh;
   const [activeTab, setActiveTab] = useState<'single' | 'batch' | 'packs'>('single');
+  const [isAllMeaningsLoading, setIsAllMeaningsLoading] = useState(false);
+  const [mwConfigured, setMwConfigured] = useState<boolean>(false);
+  const [lookupPhonetic, setLookupPhonetic] = useState<string>('');
+  const lookupAbortRef = useRef<AbortController | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
 
   // Compute unified categories from settings prop and any categories already on existingWords
   const availableCategories = useMemo(() => {
@@ -204,7 +222,8 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   const existingTermsMap = useMemo(() => {
     const map = new Map<string, Word[]>();
     existingWords.forEach((w) => {
-      const clean = w.term.trim().toLowerCase();
+      const clean = (w.term || '').trim().toLowerCase();
+      if (!clean) return;
       if (!map.has(clean)) map.set(clean, []);
       map.get(clean)!.push(w);
     });
@@ -218,10 +237,45 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     return existingTermsMap.get(clean) || [];
   }, [term, existingTermsMap]);
 
+  // Check server Merriam-Webster dictionary availability on modal open
+  useEffect(() => {
+    if (!isOpen) return;
+    const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
+    const localMwKey = (currentSettings?.merriamWebsterApiKey || '').trim();
+    if (localMwKey) {
+      setMwConfigured(true);
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/dictionary/status', { signal: AbortSignal.timeout(4000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && typeof data?.merriamWebster === 'boolean') {
+          setMwConfigured(data.merriamWebster);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // Abort any in-flight lookups when closing or unmounting
+  useEffect(() => {
+    if (!isOpen) {
+      lookupAbortRef.current?.abort();
+      batchAbortRef.current?.abort();
+    }
+    return () => {
+      lookupAbortRef.current?.abort();
+      batchAbortRef.current?.abort();
+    };
+  }, [isOpen]);
+
   // Pre-fill initialTerm if passed (e.g. from search click)
   useEffect(() => {
-    if (initialTerm && initialTerm.trim()) {
-      const clean = initialTerm.trim();
+    if (typeof initialTerm === 'string' && initialTerm.trim()) {
+      const clean = initialTerm.trim().slice(0, 120);
       setTerm(clean);
       setActiveTab('single');
       // Auto-trigger lookup if it looks like an English word
@@ -251,37 +305,56 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     checkClipboard();
   }, [isOpen]);
 
-  // Debounced auto-suggestions from Datamuse as user types
+  // Debounced auto-suggestions from Datamuse as user types (filtered single clean words only)
   useEffect(() => {
     const clean = term.trim().toLowerCase();
-    if (clean.length < 2 || !/^[a-zA-Z]+$/.test(clean)) {
+    if (clean.length < 2 || !/^[a-zA-Z]+$/.test(clean) || isAllMeaningsLoading || lookupSource) {
       setCandidateSuggestions([]);
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`https://api.datamuse.com/sug?s=${encodeURIComponent(clean)}&max=5`);
+        const res = await fetch(`https://api.datamuse.com/sug?s=${encodeURIComponent(clean)}&max=15`, {
+          signal: controller.signal
+        });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) {
-            const wordsFound = data.map((d: any) => d.word).filter((w: string) => w.toLowerCase() !== clean);
-            setCandidateSuggestions(wordsFound.slice(0, 4));
+            const wordsFound = data
+              .filter((d: any) => {
+                const w = typeof d?.word === 'string' ? d.word.trim().toLowerCase() : '';
+                if (!w || w === clean) return false;
+                if (!/^[a-zA-Z]{2,24}$/.test(w)) return false;
+                if (isBlockedAutocompleteWord(w)) return false;
+                if (typeof d?.score === 'number' && d.score <= 100) return false;
+                return true;
+              })
+              .map((d: any) => String(d.word).trim());
+            setCandidateSuggestions(Array.from(new Set(wordsFound)).slice(0, 4));
           }
         }
       } catch {}
     }, 280);
 
-    return () => clearTimeout(timer);
-  }, [term]);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [term, isAllMeaningsLoading, lookupSource]);
 
-  const lookupAbortRef = useRef<AbortController | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(isOpen, onClose, dialogRef);
 
   if (!isOpen) return null;
 
-  // Multi-definition lookup (Priority: Merriam-Webster Learner's -> Collegiate -> Gemini AI -> Bilingual Fallback)
-  const [isAllMeaningsLoading, setIsAllMeaningsLoading] = useState(false);
+  const localMwKeyConfigured = Boolean(
+    (storage.getLocalSettings(storage.getCurrentUser()?.uid)?.merriamWebsterApiKey || '').trim()
+  );
+  const mwAvailable = mwConfigured || localMwKeyConfigured;
 
+  // Multi-definition lookup (Priority: Merriam-Webster Learner's -> Collegiate -> Gemini AI -> Bilingual Fallback)
   const handleLookupAllMeanings = async (targetTerm?: string, options?: { forceAI?: boolean }) => {
     const cleanTerm = (targetTerm || term).trim();
     if (!cleanTerm) return;
@@ -301,15 +374,18 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     setLoadingMode(useForceAI ? 'ai' : 'dict');
     setLookupSource(null);
     setLookupSourceLabel(null);
+    setLookupPhonetic('');
     setInflectionInfo(null);
     setTypoSuggestions([]);
     setIsInvalidWord(false);
     setInvalidWordMessage(null);
+    setCandidateSuggestions([]);
 
     try {
-      const res = await fetch('/api/ai/word-all-meanings', {
+      const res = await fetchWithTimeout('/api/ai/word-all-meanings', {
         method: 'POST',
-        signal: controller.signal,
+        timeoutMs: 35000,
+        externalSignal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
@@ -325,12 +401,22 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
       });
 
       const data = await res.json().catch(() => ({}));
+      if (typeof data?.mwConfigured === 'boolean') {
+        setMwConfigured(data.mwConfigured);
+      }
       if (!res.ok) throw new Error(data?.error || '查詢單字釋義失敗');
+
+      if (typeof data?.phonetic === 'string' && data.phonetic.trim()) {
+        setLookupPhonetic(data.phonetic.trim());
+      }
 
       // 1. Invalid Word (無意義亂碼 / 查無此英文單字)
       if (data.status === 'invalid') {
         setIsInvalidWord(true);
-        setInvalidWordMessage(data.message || `查無「${cleanTerm}」之英文單字，可能包含拼寫錯誤或無意義字母組合。`);
+        setInvalidWordMessage(
+          data.message ||
+            `查無「${truncateForDisplay(cleanTerm)}」之英文單字，可能包含拼寫錯誤或無意義字母組合。`
+        );
         setTypoSuggestions([]);
         setInflectionInfo(null);
         setLookupSource(null);
@@ -387,7 +473,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         const normalizedSource =
           data.source === 'merriam-webster' || data.source === 'ai' || data.source === 'dictionary'
             ? data.source
-            : 'merriam-webster';
+            : 'dictionary';
         setLookupSource(normalizedSource);
         setLookupSourceLabel(
           data.sourceLabel ||
@@ -426,7 +512,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         setDefinitions([{ pos: 'n.', def: '', ex: '', selected: true }]);
       }
     } catch (err: any) {
-      if (err?.name === 'AbortError') return;
+      if (isAbortError(err)) return;
       console.warn('Lookup all meanings error:', err);
       setIsInvalidWord(true);
       setInvalidWordMessage(err?.message || '查詢釋義時發生連線錯誤，請稍後重試。');
@@ -535,12 +621,11 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     const cleanTerm = term.trim();
     if (!cleanTerm) return;
 
-    let validDefs = definitions.filter((d) => d.selected !== false && d.def.trim().length > 0);
-    // Fallback: If user unchecked everything, take any non-empty definitions
+    const validDefs = definitions.filter((d) => d.selected !== false && d.def.trim().length > 0);
     if (!validDefs.length) {
-      validDefs = definitions.filter((d) => d.def.trim().length > 0);
+      setInvalidWordMessage('請至少勾選一項有效釋義後再收錄至單字庫。');
+      return;
     }
-    if (!validDefs.length) return;
 
     const cleanCategory = selectedCategory.trim();
     const finalCategory = !cleanCategory || cleanCategory === '未分類' ? undefined : cleanCategory;
@@ -550,6 +635,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
       pos: d.pos,
       def: d.def.trim(),
       defEn: (d.defEn || '').trim() || undefined,
+      ...(lookupPhonetic ? { phonetic: lookupPhonetic } : {}),
       ex: d.ex.trim(),
       category: finalCategory,
       level: 0,
@@ -563,6 +649,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     setDefinitions([{ pos: 'n.', def: '', ex: '', selected: true }]);
     setLookupSource(null);
     setLookupSourceLabel(null);
+    setLookupPhonetic('');
     setCandidateSuggestions([]);
     onClose();
   };
@@ -572,101 +659,230 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     const raw = batchText.trim();
     if (!raw || isBatchParsing) return;
 
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+
     setIsBatchParsing(true);
     setBatchStatusMessage('🔍 正在智慧解析單字清單並自動查詢釋義...');
 
     try {
-      // 1. Check if it's CSV or TSV format
-      const { added } = storage.parseBulkText(raw);
-      if (added.length > 0) {
-        const parsedItems: ParsedWordItem[] = added.map((w) => ({
-          term: w.term || '',
-          pos: normalizePos(w.pos),
-          def: w.def || '',
-          defEn: w.defEn,
-          ex: w.ex,
-          category: w.category,
-          selected: true,
-          alreadyExists: existingTermsMap.has((w.term || '').trim().toLowerCase())
-        }));
-        setParsedWordsList(parsedItems);
-        setBatchStatusMessage(`✅ 成功辨識 ${parsedItems.length} 個單字，請檢視勾選後一鍵儲存！`);
+      // 1. Check if it's JSON, CSV, or TSV (preserve ALL SRS fields via wordBatch helper #1)
+      const { added, invalid: bulkInvalid, invalidLines, format } = storage.parseBulkText(raw);
+      const csvItems: ParsedWordItem[] = mapBulkWordsToParsedItems(
+        added,
+        new Set(Array.from(existingTermsMap.keys()))
+      );
+
+      // Pure JSON restore or clean CSV/TSV with no leftover lines
+      if (csvItems.length > 0 && (format === 'json' || invalidLines.length === 0)) {
+        setParsedWordsList(csvItems);
+        setBatchStatusMessage(
+          bulkInvalid > 0
+            ? `✅ 成功辨識 ${csvItems.length} 筆單字（另有 ${bulkInvalid} 筆格式不完整已略過），請檢視勾選後一鍵儲存！`
+            : `✅ 成功辨識 ${csvItems.length} 個單字，請檢視勾選後一鍵儲存！`
+        );
         setIsBatchParsing(false);
         return;
       }
 
-      // 2. Otherwise split by lines or commas or semicolons
-      const tokens = raw
-        .split(/[\r\n,;]+/)
-        .map((t) => t.trim().replace(/^[\d+.\-*•\s]+/, '')) // strip leading numbers/bullets
-        .filter((t) => t.length > 0 && /^[a-zA-Z\s'-]+$/.test(t));
+      // 2. Extract plain English word tokens from either the full input OR leftover invalidLines (mixed mode #1)
+      const sourceTextForAi = csvItems.length > 0 ? invalidLines.join('\n') : raw;
+      const csvTermsLower = new Set(csvItems.map((it) => it.term.trim().toLowerCase()).filter(Boolean));
+      const rawTokens = sourceTextForAi
+        .split(/[\r\n,;，；、]+/)
+        .map((t) => t.trim().replace(/^[\d+.\-*•\s]+/, ''))
+        .filter((t) => t.length > 0);
 
-      const uniqueTerms = Array.from(new Set(tokens)).slice(0, 30); // Max 30 words per batch
+      const droppedNonEnglishTokens: string[] = [];
+      let duplicateWithCsvCount = 0;
+      const seenLower = new Set<string>(csvTermsLower);
+      const allValidTokens: string[] = [];
+      for (const tok of rawTokens) {
+        if (!/^[a-zA-Z\s'-]+$/.test(tok)) {
+          droppedNonEnglishTokens.push(tok);
+          continue;
+        }
+        const k = tok.toLowerCase();
+        if (!seenLower.has(k)) {
+          seenLower.add(k);
+          allValidTokens.push(tok);
+        } else if (csvTermsLower.has(k)) {
+          duplicateWithCsvCount++;
+        }
+      }
+
+      const truncatedCount = Math.max(0, allValidTokens.length - 30);
+      const uniqueTerms = allValidTokens.slice(0, 30);
 
       if (uniqueTerms.length === 0) {
-        setBatchStatusMessage('⚠️ 未能從輸入內容中提取到有效英文單字，請檢查文字格式。');
+        if (csvItems.length > 0) {
+          setParsedWordsList(csvItems);
+          const extraNotes: string[] = [];
+          if (duplicateWithCsvCount > 0) extraNotes.push(`${duplicateWithCsvCount} 個與 CSV 重複已略過`);
+          if (droppedNonEnglishTokens.length > 0) {
+            extraNotes.push(
+              `略過 ${droppedNonEnglishTokens.length} 行非英文內容（${droppedNonEnglishTokens
+                .slice(0, 3)
+                .map((s) => truncateForDisplay(s, 18))
+                .join('、')}${droppedNonEnglishTokens.length > 3 ? '…' : ''}）`
+            );
+          }
+          setBatchStatusMessage(
+            extraNotes.length > 0
+              ? `✅ 成功辨識 ${csvItems.length} 筆結構化單字（${extraNotes.join('；')}）`
+              : `✅ 成功辨識 ${csvItems.length} 筆結構化單字`
+          );
+        } else {
+          setBatchStatusMessage('⚠️ 未能從輸入內容中提取到有效英文單字，請檢查文字格式。');
+        }
         setIsBatchParsing(false);
         return;
       }
 
-      setBatchStatusMessage(`🔄 正在為 ${uniqueTerms.length} 個單字批次查詢權威中文釋義與例句...`);
+      // Immediately show parsed CSV items so cancelling AI lookup never loses structured rows
+      if (csvItems.length > 0) {
+        setParsedWordsList(csvItems);
+      }
+
+      setBatchStatusMessage(
+        csvItems.length > 0
+          ? `🔄 已解析 ${csvItems.length} 筆 CSV 單字，正為其餘 ${uniqueTerms.length} 個單字查詢釋義...`
+          : `🔄 正在為 ${uniqueTerms.length} 個單字批次查詢釋義與音標...`
+      );
 
       const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
       const apiKey = propApiKey || currentSettings?.geminiApiKey;
       const mwApiKey = currentSettings?.merriamWebsterApiKey;
 
-      // Parallel lookup in chunks of 5 with progress feedback
-      const parsedItems: ParsedWordItem[] = [];
-      const BATCH_SIZE = 5;
-      for (let i = 0; i < uniqueTerms.length; i += BATCH_SIZE) {
-        const chunk = uniqueTerms.slice(i, i + BATCH_SIZE);
-        const chunkResults = await Promise.all(
-          chunk.map(async (t): Promise<ParsedWordItem> => {
-            try {
-              const res = await fetch('/api/ai/article-lookup', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
-                  ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
-                },
-                body: JSON.stringify({ word: t, apiKey, mwApiKey })
-              });
-              if (res.ok) {
-                const data = await res.json();
-                return {
-                  term: t,
-                  pos: normalizePos(data.pos),
-                  def: data.def || `【${t}】`,
-                  defEn: data.defEn,
-                  ex: data.ex,
-                  selected: true,
-                  alreadyExists: existingTermsMap.has(t.toLowerCase())
-                };
+      // Parallel lookup via /api/ai/word-all-meanings in chunks of 3 to avoid rate limits
+      const parsedItems: ParsedWordItem[] = [...csvItems];
+      const BATCH_SIZE = 3;
+      try {
+        for (let i = 0; i < uniqueTerms.length; i += BATCH_SIZE) {
+          if (controller.signal.aborted) break;
+          const chunk = uniqueTerms.slice(i, i + BATCH_SIZE);
+          const chunkResults = await Promise.all(
+            chunk.map(async (wordToken): Promise<ParsedWordItem> => {
+              try {
+                const res = await fetchWithTimeout('/api/ai/word-all-meanings', {
+                  method: 'POST',
+                  timeoutMs: 30000,
+                  externalSignal: controller.signal,
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+                    ...(mwApiKey ? { 'x-mw-api-key': mwApiKey } : {})
+                  },
+                  body: JSON.stringify({ term: wordToken, apiKey, mwApiKey })
+                });
+                if (res.ok) {
+                  const data = await res.json();
+                  if (typeof data?.mwConfigured === 'boolean') {
+                    setMwConfigured(data.mwConfigured);
+                  }
+                  const meanings = Array.isArray(data?.meanings) ? data.meanings : [];
+                  if (data.status === 'invalid' || data.status === 'typo' || meanings.length === 0) {
+                    return {
+                      term: wordToken,
+                      pos: 'other',
+                      def: '',
+                      selected: false,
+                      alreadyExists: existingTermsMap.has(wordToken.toLowerCase()),
+                      isInvalid: true,
+                      statusNote: data.status === 'typo' ? '疑似拼寫錯誤' : '查無此字',
+                      suggestions: Array.isArray(data.suggestions) ? data.suggestions : []
+                    };
+                  }
+                  const first = meanings[0];
+                  return {
+                    term: wordToken,
+                    pos: normalizePos(first.pos),
+                    def: String(first.def || '').trim(),
+                    defEn: first.defEn ? String(first.defEn).trim() : undefined,
+                    phonetic: typeof data.phonetic === 'string' && data.phonetic.trim() ? data.phonetic.trim() : undefined,
+                    ex: first.ex ? String(first.ex).trim() : undefined,
+                    selected: true,
+                    alreadyExists: existingTermsMap.has(wordToken.toLowerCase())
+                  };
+                }
+              } catch (err) {
+                if (isAbortError(err)) throw err;
               }
-            } catch {}
-            return {
-              term: t,
-              pos: 'n.',
-              def: `【${t}】`,
-              selected: true,
-              alreadyExists: existingTermsMap.has(t.toLowerCase())
-            };
-          })
-        );
-        parsedItems.push(...chunkResults);
+              return {
+                term: wordToken,
+                pos: 'other',
+                def: '',
+                selected: false,
+                alreadyExists: existingTermsMap.has(wordToken.toLowerCase()),
+                isInvalid: true,
+                statusNote: '查詢失敗，請重試'
+              };
+            })
+          );
+          parsedItems.push(...chunkResults);
+          setParsedWordsList([...parsedItems]);
+          setBatchStatusMessage(
+            `🔄 正在為 ${uniqueTerms.length} 個單字批次查詢釋義... (${Math.min(i + chunk.length, uniqueTerms.length)}/${uniqueTerms.length})`
+          );
+        }
+      } catch (err) {
+        if (isAbortError(err)) {
+          setParsedWordsList([...parsedItems]);
+          setBatchStatusMessage(
+            parsedItems.length > 0
+              ? `已取消 AI 查詢，已保留先前解析的 ${parsedItems.length} 筆結果。`
+              : '已取消批次解析。'
+          );
+          return;
+        }
+        throw err;
+      }
+
+      if (controller.signal.aborted) {
+        setParsedWordsList([...parsedItems]);
         setBatchStatusMessage(
-          `🔄 正在為 ${uniqueTerms.length} 個單字批次查詢釋義... (${Math.min(i + chunk.length, uniqueTerms.length)}/${uniqueTerms.length})`
+          parsedItems.length > 0
+            ? `已取消 AI 查詢，已保留先前解析的 ${parsedItems.length} 筆結果。`
+            : '已取消批次解析。'
         );
+        return;
       }
 
       setParsedWordsList(parsedItems);
-      setBatchStatusMessage(`✨ 已完成 ${parsedItems.length} 個單字的自動補全！`);
+      const validCount = parsedItems.filter((p) => !p.isInvalid).length;
+      const invalidCount = parsedItems.filter((p) => p.isInvalid).length;
+      const notes: string[] = [];
+      if (csvItems.length > 0) notes.push(`含 ${csvItems.length} 筆結構化、${uniqueTerms.length} 筆 AI 查詢`);
+      if (duplicateWithCsvCount > 0) notes.push(`${duplicateWithCsvCount} 個與 CSV 重複已略過`);
+      if (invalidCount > 0) notes.push(`${invalidCount} 個無效／拼寫錯誤已排除`);
+      if (droppedNonEnglishTokens.length > 0) {
+        notes.push(
+          `已略過 ${droppedNonEnglishTokens.length} 個含數字或非英文項目（${droppedNonEnglishTokens
+            .slice(0, 2)
+            .map((s) => truncateForDisplay(s, 14))
+            .join('、')}${droppedNonEnglishTokens.length > 2 ? '…' : ''}）`
+        );
+      }
+      if (truncatedCount > 0) {
+        notes.push(`AI 批次查詢單次上限 30 字，已截斷其餘 ${truncatedCount} 個待查單字`);
+      }
+      setBatchStatusMessage(
+        notes.length > 0
+          ? `✨ 已解析 ${validCount} 個有效單字（${notes.join('；')}）`
+          : `✨ 已完成 ${validCount} 個單字的自動補全！`
+      );
     } catch (err) {
+      if (isAbortError(err)) {
+        setBatchStatusMessage('已取消批次解析。');
+        return;
+      }
       console.error('Batch parse error:', err);
       setBatchStatusMessage('解析過程發生錯誤，請稍後重試。');
     } finally {
-      setIsBatchParsing(false);
+      if (batchAbortRef.current === controller) {
+        setIsBatchParsing(false);
+      }
     }
   };
 
@@ -675,15 +891,21 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     const raw = batchText.trim();
     if (!raw || isBatchParsing) return;
 
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+
     setIsBatchParsing(true);
-    setBatchStatusMessage('🧠 AI 正在閱讀段落並為您提煉關鍵生詞與釋義...');
+    setBatchStatusMessage('🧠 AI 正在閱讀段落並為您提煉重點精選生詞與釋義...');
 
     const currentSettings = storage.getLocalSettings(storage.getCurrentUser()?.uid);
     const apiKey = propApiKey || currentSettings?.geminiApiKey;
 
     try {
-      const res = await fetch('/api/ai/extract-vocabulary', {
+      const res = await fetchWithTimeout('/api/ai/extract-vocabulary', {
         method: 'POST',
+        timeoutMs: 40000,
+        externalSignal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
@@ -708,7 +930,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
             alreadyExists: existingTermsMap.has((v.term || '').trim().toLowerCase())
           }));
           setParsedWordsList(parsedItems);
-          setBatchStatusMessage(`🎉 AI 已成功為您提煉 ${parsedItems.length} 個核心學術單字！`);
+          setBatchStatusMessage(`🎉 AI 已成功為您提煉 ${parsedItems.length} 個重點精選生詞！`);
         } else {
           setBatchStatusMessage('未能在該段落中提煉出合適單字，請嘗試包含更多英文內容。');
         }
@@ -716,45 +938,42 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         setBatchStatusMessage('AI 提煉生詞失敗，請檢查網路連線或 API Key。');
       }
     } catch (err) {
+      if (isAbortError(err)) {
+        setBatchStatusMessage('已取消生詞提煉。');
+        return;
+      }
       console.error('AI extraction error:', err);
       setBatchStatusMessage('連線異常，請稍後重試。');
     } finally {
-      setIsBatchParsing(false);
+      if (batchAbortRef.current === controller) {
+        setIsBatchParsing(false);
+      }
     }
   };
 
   const handleToggleSelectAll = (select: boolean) => {
-    setParsedWordsList((prev) => prev.map((item) => ({ ...item, selected: select })));
+    setParsedWordsList((prev) =>
+      prev.map((item) => (item.isInvalid ? { ...item, selected: false } : { ...item, selected: select }))
+    );
   };
 
   const handleToggleSelectItem = (index: number) => {
     setParsedWordsList((prev) =>
-      prev.map((item, i) => (i === index ? { ...item, selected: !item.selected } : item))
+      prev.map((item, i) =>
+        i === index ? (item.isInvalid ? item : { ...item, selected: !item.selected }) : item
+      )
     );
   };
 
   const handleSaveSelectedBatch = () => {
-    const selectedItems = parsedWordsList.filter((item) => item.selected && item.term.trim());
+    const selectedItems = parsedWordsList.filter(
+      (item) => item.selected && !item.isInvalid && item.term.trim() && item.def.trim()
+    );
     if (!selectedItems.length) return;
 
     const cleanCategory = selectedCategory.trim();
     const overrideCategory = !cleanCategory || cleanCategory === '未分類' ? undefined : cleanCategory;
-
-    const newWords: Partial<Word>[] = selectedItems.map((item) => {
-      const itemCat = (item.category || '').trim();
-      const fallbackCategory = itemCat && itemCat !== '未分類' ? itemCat : undefined;
-      return {
-        term: item.term.trim(),
-        pos: item.pos,
-        def: item.def.trim(),
-        defEn: item.defEn,
-        ex: item.ex,
-        category: overrideCategory || fallbackCategory,
-        level: 0,
-        interval: 1,
-        easeFactor: 2.5
-      };
-    });
+    const newWords = mapSelectedBatchToPartialWords(selectedItems, overrideCategory);
 
     onAddWords(newWords);
     setParsedWordsList([]);
@@ -790,7 +1009,14 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-enter">
-      <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-5 sm:p-7 shadow-2xl border border-slate-100 dark:border-slate-700 max-h-[92vh] flex flex-col">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="收錄單字至字庫"
+        className="vm-modal-surface max-w-2xl w-full p-5 sm:p-7 max-h-[92vh] flex flex-col focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-center justify-between pb-3.5 border-b border-slate-100 dark:border-slate-700 mb-3.5 flex-shrink-0">
           <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-black text-xl tracking-tight">
@@ -849,7 +1075,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
             {/* Word Input Area */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-bold uppercase text-slate-400">
+                <label className="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">
                   {t.lbl_word} <span className="text-rose-500">*</span>
                 </label>
 
@@ -860,21 +1086,27 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       onClick={() => handleLookupAllMeanings()}
                       disabled={isAllMeaningsLoading}
                       className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300/80 dark:border-emerald-800 transition active:scale-95 cursor-pointer disabled:opacity-50"
-                      title="優先透過 Merriam-Webster 韋氏官方字典（Learner's → Collegiate）查詢權威釋義，若未收錄則自動由 Gemini AI 補全"
+                      title={
+                        mwAvailable
+                          ? "優先透過 Merriam-Webster 韋氏官方字典查詢權威釋義，若未收錄則自動由 Gemini AI 補全"
+                          : "查詢單字詞性、音標、繁中與英英釋義及例句"
+                      }
                     >
                       {isAllMeaningsLoading ? (
                         <>
                           <Sparkles className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
                           <span>
                             {loadingMode === 'ai'
-                              ? '正在使用 Gemini AI 深度解析...'
-                              : '正在檢索韋氏辭典...'}
+                              ? '正在使用 Gemini AI 解析...'
+                              : mwAvailable
+                              ? '正在檢索韋氏辭典...'
+                              : '正在查詢單字釋義...'}
                           </span>
                         </>
                       ) : (
                         <>
-                          <span className="text-sm">🏛️</span>
-                          <span>查詢釋義 (韋氏 / AI 備援)</span>
+                          <span className="text-sm">{mwAvailable ? '🏛️' : '🔍'}</span>
+                          <span>{mwAvailable ? '查詢釋義 (韋氏 / AI 備援)' : '查詢單字釋義'}</span>
                         </>
                       )}
                     </button>
@@ -896,6 +1128,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                   type="text"
                   required
                   autoFocus
+                  maxLength={120}
                   value={term}
                   onChange={(e) => {
                     setTerm(e.target.value);
@@ -947,15 +1180,34 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                 </div>
               </div>
 
+              {isAllMeaningsLoading && (
+                <AILoadingStatus
+                  compact
+                  className="mt-2"
+                  label={
+                    loadingMode === 'ai'
+                      ? 'AI 正在解析釋義'
+                      : mwAvailable
+                      ? '正在檢索韋氏辭典'
+                      : '正在查詢單字釋義'
+                  }
+                  onCancel={() => {
+                    lookupAbortRef.current?.abort();
+                    setIsAllMeaningsLoading(false);
+                    setLoadingMode(null);
+                  }}
+                />
+              )}
+
               {/* Inflected Form Banner (變形識別 + 一鍵切換至原形) */}
               {inflectionInfo && (
-                <div className="mt-2.5 p-3.5 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200/90 dark:border-indigo-800 text-xs text-indigo-950 dark:text-indigo-200 flex items-center justify-between gap-3 animate-enter shadow-sm">
-                  <div className="flex items-center gap-2.5">
+                <div className="mt-2.5 p-3.5 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200/90 dark:border-indigo-800 text-xs text-indigo-950 dark:text-indigo-200 flex items-center justify-between gap-3 animate-enter shadow-sm overflow-hidden">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <span className="text-xl flex-shrink-0">💡</span>
-                    <div>
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere] break-all">
                       <div className="font-bold flex items-center gap-1.5 flex-wrap">
                         <span>偵測為單字變形：</span>
-                        <span className="font-black underline decoration-indigo-400">{term.trim()}</span>
+                        <span className="font-black underline decoration-indigo-400">{truncateForDisplay(term.trim())}</span>
                         <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/80 text-indigo-700 dark:text-indigo-300 font-bold border border-indigo-200 dark:border-indigo-700">
                           {inflectionInfo.type}
                         </span>
@@ -979,12 +1231,12 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
               {/* Typo Interception Banner & "Did You Mean" Suggestion Chips (錯字攔截 + 您是不是要找) */}
               {typoSuggestions.length > 0 && (
-                <div className="mt-2.5 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/90 dark:border-amber-800 text-xs text-amber-950 dark:text-amber-200 space-y-2 animate-enter shadow-sm">
-                  <div className="flex items-center gap-2">
+                <div className="mt-2.5 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/90 dark:border-amber-800 text-xs text-amber-950 dark:text-amber-200 space-y-2 animate-enter shadow-sm overflow-hidden">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span className="text-lg flex-shrink-0">🤔</span>
-                    <div>
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere] break-all">
                       <span className="font-bold">
-                        字典中查無「{term.trim()}」，您是不是要找以下單字？
+                        字典中查無「{truncateForDisplay(term.trim())}」，您是不是要找以下單字？
                       </span>
                       <p className="text-[11px] opacity-80 mt-0.5">
                         偵測到疑似拼寫錯誤，點擊下方建議詞即可一鍵替換並查詢釋義：
@@ -1009,13 +1261,13 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
               {/* Invalid Word Alert Box (無意義亂碼 / 非英文單字攔截) */}
               {isInvalidWord && (
-                <div className="mt-2.5 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/90 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5 animate-enter shadow-sm">
+                <div className="mt-2.5 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/90 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5 animate-enter shadow-sm overflow-hidden">
                   <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
-                  <div>
+                  <div className="min-w-0 flex-1 overflow-hidden [overflow-wrap:anywhere] break-all">
                     <span className="font-bold">
-                      查無「{term.trim()}」之有效英文單字
+                      查無「{truncateForDisplay(term.trim())}」之有效英文單字
                     </span>
-                    <p className="text-[11px] opacity-80 mt-0.5">
+                    <p className="text-[11px] opacity-80 mt-0.5 [overflow-wrap:anywhere] break-words">
                       {invalidWordMessage || '此輸入可能包含非標準拼寫、隨機字母組合或無意義字元。系統已為您攔截假釋義生成，請檢查拼寫後重新輸入。'}
                     </p>
                   </div>
@@ -1047,6 +1299,11 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                               ? '由 Gemini AI 智能解析多種釋義'
                               : '雙語辭典備援查詢')}
                         </span>
+                        {lookupPhonetic && (
+                          <span className="ml-1.5 font-mono text-[11px] px-1.5 py-0.5 rounded bg-white/70 dark:bg-slate-900/50 border border-current/20">
+                            {lookupPhonetic}
+                          </span>
+                        )}
                         <span className="opacity-80 ml-1.5 whitespace-nowrap">
                           ・共為您整理 {definitions.length} 種釋義
                         </span>
@@ -1065,7 +1322,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                             >
                               <span>✨ 改用 AI 重查</span>
                             </button>
-                          ) : (
+                          ) : mwAvailable ? (
                             <button
                               type="button"
                               disabled={isAllMeaningsLoading}
@@ -1075,7 +1332,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                             >
                               <span>🏛️ 改查韋氏辭典</span>
                             </button>
-                          )}
+                          ) : null}
                           <a
                             href={`https://www.merriam-webster.com/dictionary/${encodeURIComponent(
                               term.trim().toLowerCase()
@@ -1111,10 +1368,10 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
               {/* Duplicate Detection Warning */}
               {currentMatchingWords.length > 0 && (
-                <div className="mt-2 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/60 text-xs text-indigo-900 dark:text-indigo-300 flex items-start gap-2">
+                <div className="mt-2 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/60 text-xs text-indigo-900 dark:text-indigo-300 flex items-start gap-2 overflow-hidden">
                   <AlertCircle className="w-4 h-4 text-indigo-600 dark:text-indigo-400 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold">字庫中已收錄「{term.trim()}」：</span>
+                  <div className="min-w-0 flex-1 overflow-hidden [overflow-wrap:anywhere] break-all">
+                    <span className="font-bold">字庫中已收錄「{truncateForDisplay(term.trim())}」：</span>
                     <span className="opacity-90">
                       {currentMatchingWords.map((w) => `[${w.pos}] ${w.def}`).join('； ')}
                     </span>
@@ -1128,7 +1385,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
               {/* Candidate Suggestion Chips */}
               {candidateSuggestions.length > 0 && (
                 <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] font-bold text-slate-400">推薦聯想詞：</span>
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">推薦聯想詞：</span>
                   {candidateSuggestions.map((sug) => (
                     <button
                       key={sug}
@@ -1161,7 +1418,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                           sessionLastSelectedCategory = e.target.value;
                         }
                       }}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer"
+                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                     >
                       <option value="未分類">未分類 (預設)</option>
                       {availableCategories.map((c) => (
@@ -1182,7 +1439,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                     placeholder="輸入新類別名稱..."
                     maxLength={20}
                     autoFocus
-                    className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-indigo-500 text-xs font-bold text-slate-800 dark:text-white outline-none"
+                    className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-indigo-500 text-xs font-bold text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500/40 outline-none"
                   />
                   <button
                     type="button"
@@ -1298,7 +1555,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       <select
                         value={defItem.pos}
                         onChange={(e) => handleDefChange(idx, 'pos', e.target.value as POS)}
-                        className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-bold outline-none cursor-pointer"
+                        className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-bold focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                       >
                         <option value="n.">名詞 (n.)</option>
                         <option value="v.">動詞 (v.)</option>
@@ -1319,21 +1576,21 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                         value={defItem.def}
                         onChange={(e) => handleDefChange(idx, 'def', e.target.value)}
                         placeholder="請輸入中文解釋..."
-                        className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium outline-none"
+                        className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                       />
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-[10px] font-bold text-slate-400 mb-1">
-                      英英釋義 (選填 / 韋氏辭典・AI 自動填寫)
+                      英英釋義 (選填 / {mwAvailable ? '韋氏辭典・AI' : '辭典・AI'} 自動填寫)
                     </label>
                     <input
                       type="text"
                       value={defItem.defEn || ''}
                       onChange={(e) => handleDefChange(idx, 'defEn', e.target.value)}
                       placeholder="例：authentic English definition"
-                      className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium outline-none"
+                      className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs font-medium focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                     />
                   </div>
 
@@ -1346,7 +1603,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       onChange={(e) => handleDefChange(idx, 'ex', e.target.value)}
                       placeholder="請輸入英文例句..."
                       rows={2}
-                      className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs outline-none resize-none leading-relaxed"
+                      className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-600 border border-slate-200 dark:border-slate-500 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none resize-none leading-relaxed"
                     />
                   </div>
                 </div>
@@ -1355,7 +1612,8 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3.5 bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-600 hover:opacity-95 text-white font-bold rounded-2xl shadow-lg shadow-indigo-500/20 text-sm transition active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
+              disabled={definitions.filter((d) => d.selected !== false && d.def.trim().length > 0).length === 0}
+              className="w-full py-3.5 vm-btn-primary text-sm disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
               <span>
@@ -1393,7 +1651,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
               onChange={(e) => setBatchText(e.target.value)}
               disabled={isBatchParsing}
               placeholder={`可在此直接貼上單字列表，例如：\nepiphany\nserendipity\nresilient\n\n或貼上整段英文筆記，讓 AI 自動提煉核心學術生詞！`}
-              className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 font-mono text-xs outline-none resize-none leading-relaxed min-h-[140px] text-slate-800 dark:text-slate-100"
+              className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 font-mono text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none resize-none leading-relaxed min-h-[140px] text-slate-800 dark:text-slate-100"
             />
 
             {/* Action Buttons */}
@@ -1419,8 +1677,18 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
               </button>
             </div>
 
-            {/* Status Feedback Message */}
-            {batchStatusMessage && (
+            {/* Status Feedback Message / Cancelable Loading */}
+            {isBatchParsing && (
+              <AILoadingStatus
+                compact
+                label={batchStatusMessage || '正在批次查詢釋義'}
+                onCancel={() => {
+                  batchAbortRef.current?.abort();
+                  setIsBatchParsing(false);
+                }}
+              />
+            )}
+            {!isBatchParsing && batchStatusMessage && (
               <p className="text-xs text-slate-600 dark:text-slate-300 font-medium px-1 animate-enter">
                 {batchStatusMessage}
               </p>
@@ -1458,38 +1726,73 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                   {parsedWordsList.map((item, idx) => (
                     <div
                       key={idx}
-                      onClick={() => handleToggleSelectItem(idx)}
-                      className={`p-3 rounded-2xl border transition flex items-start gap-3 cursor-pointer ${
-                        item.selected
-                          ? 'bg-indigo-50/50 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-800'
-                          : 'bg-slate-50 dark:bg-slate-700/20 border-slate-200 dark:border-slate-700 opacity-60'
+                      onClick={() => !item.isInvalid && handleToggleSelectItem(idx)}
+                      className={`p-3 rounded-2xl border transition flex items-start gap-3 ${
+                        item.isInvalid
+                          ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80 cursor-not-allowed'
+                          : item.selected
+                          ? 'bg-indigo-50/50 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-800 cursor-pointer'
+                          : 'bg-slate-50 dark:bg-slate-700/20 border-slate-200 dark:border-slate-700 opacity-60 cursor-pointer'
                       }`}
                     >
-                      <div className="mt-0.5 text-indigo-600 dark:text-indigo-400">
-                        {item.selected ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
+                      <div
+                        className={`mt-0.5 ${
+                          item.isInvalid
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-indigo-600 dark:text-indigo-400'
+                        }`}
+                      >
+                        {item.isInvalid ? (
+                          <AlertCircle className="w-4 h-4" />
+                        ) : item.selected ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-slate-800 dark:text-white">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-slate-800 dark:text-white break-words">
                             {item.term}
                           </span>
-                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                            {item.pos}
-                          </span>
-                          {item.alreadyExists && (
+                          {item.phonetic && !item.isInvalid && (
+                            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-400">
+                              {item.phonetic}
+                            </span>
+                          )}
+                          {item.isInvalid ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300">
+                              {item.statusNote || '查無此字'}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                              {item.pos}
+                            </span>
+                          )}
+                          {item.alreadyExists && !item.isInvalid && (
                             <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300">
                               字庫已有
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 truncate">
-                          {item.def}
-                        </p>
-                        {item.defEn && (
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {item.defEn}
+                        {item.isInvalid ? (
+                          <p className="text-xs text-rose-600 dark:text-rose-300 mt-0.5">
+                            {item.suggestions && item.suggestions.length > 0
+                              ? `您是不是要找：${item.suggestions.join('、')}`
+                              : '未找到有效英文釋義，已自動排除避免污染字庫。'}
                           </p>
+                        ) : (
+                          <>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words">
+                              {item.def}
+                            </p>
+                            {item.defEn && (
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {item.defEn}
+                              </p>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -1507,7 +1810,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       setSelectedCategory(e.target.value);
                       sessionLastSelectedCategory = e.target.value;
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-white outline-none cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                   >
                     <option value="未分類">未分類 (預設)</option>
                     {availableCategories.map((c) => (
