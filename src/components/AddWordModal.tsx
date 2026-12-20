@@ -358,7 +358,10 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   const mwAvailable = mwConfigured || localMwKeyConfigured;
 
   // Multi-definition lookup (Priority: Merriam-Webster Learner's -> Collegiate -> Gemini AI -> Bilingual Fallback)
-  const handleLookupAllMeanings = async (targetTerm?: string, options?: { forceAI?: boolean }) => {
+  const handleLookupAllMeanings = async (
+    targetTerm?: string,
+    options?: { forceAI?: boolean; forceRefresh?: boolean }
+  ) => {
     const cleanTerm = (targetTerm || term).trim();
     if (!cleanTerm) return;
 
@@ -400,7 +403,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
           apiKey,
           mwApiKey,
           forceAI: useForceAI,
-          forceRefresh: useForceAI
+          forceRefresh: Boolean(options?.forceRefresh || useForceAI)
         })
       });
 
@@ -1358,7 +1361,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                             <button
                               type="button"
                               disabled={isAllMeaningsLoading}
-                              onClick={() => handleLookupAllMeanings(term.trim(), { forceAI: false })}
+                              onClick={() => handleLookupAllMeanings(term.trim(), { forceAI: false, forceRefresh: true })}
                               className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
                               title="切回優先檢索韋氏官方字典"
                             >

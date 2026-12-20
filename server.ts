@@ -7,18 +7,25 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { buildClozeRegex } from './src/utils/cloze.ts';
 import {
   BASIC_EVERYDAY_WORDS,
+  buildMerriamWebsterFallbackSourceLabel,
+  classifyMerriamWebsterHttpResponse,
   filterExtractedVocabularyWithMeta,
+  normalizeApiKeyValue,
   normalizeGrammarTermsDeep,
   normalizePosTagServer,
   normalizeTaiwanGrammarTerms,
   parseAiJson,
   parseJsonSafe,
+  pickPrimaryMwFailureReason,
   postProcessQuizCoachQuestions,
+  redactSecretFromText,
   resolveWordAllMeaningsStatus,
   sanitizeChineseDef,
   sanitizeReadingQuizQuestions,
   sanitizeSmartCategorizeGroups,
-  validateWritingClinicResult
+  validateWritingClinicResult,
+  type MerriamWebsterEdition,
+  type MerriamWebsterFailureReason
 } from './src/utils/serverHelpers.ts';
 
 function getKeyFingerprint(mwKey?: string, aiKey?: string): string {
@@ -1998,14 +2005,15 @@ app.post('/api/ai/article-lookup', async (req, res) => {
   const word = req.body.word || req.body.term;
   const sentence = req.body.sentence || req.body.sentenceContext;
   const cleanWord = (word || '').trim();
-  const mwApiKey = ((req.headers['x-mw-api-key'] as string) || req.body?.mwApiKey || '').trim();
+  const mwApiKey = normalizeApiKeyValue((req.headers['x-mw-api-key'] as string) || req.body?.mwApiKey);
   const hasMwKey = hasMerriamWebsterConfig(mwApiKey);
   if (!cleanWord) {
     return res.status(400).json({ error: 'Word is required' });
   }
 
   const cleanSentence = (sentence || '').trim();
-  const keyFp = getKeyFingerprint(mwApiKey, (req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
+  const aiKey = (req.headers['x-gemini-api-key'] as string) || req.body?.apiKey;
+  const keyFp = getKeyFingerprint(mwApiKey, aiKey);
   const cacheKey = cleanSentence
     ? `${keyFp}::${cleanWord.toLowerCase()}::${cleanSentence.toLowerCase().slice(0, 80)}`
     : `${keyFp}::${cleanWord.toLowerCase()}`;
@@ -2013,7 +2021,11 @@ app.post('/api/ai/article-lookup', async (req, res) => {
   if (!forceRefresh) {
     const cached = getCacheWithTtl<string, any>(wordLookupCache, cacheKey);
     if (cached) {
-      const shouldUpgradeToMw = hasMwKey && cached?.source !== 'merriam-webster';
+      const shouldUpgradeToMw =
+        hasMwKey &&
+        cached?.source !== 'merriam-webster' &&
+        cached?.mwFallbackReason !== 'not_found' &&
+        cached?.mwFallbackReason !== 'unsupported_input';
       // Ensure cached entry is strictly valid (def is genuine Chinese, not English or 【word】 placeholder)
       if (!shouldUpgradeToMw && isValidChineseDef(cached.def, cleanWord) && cached.defEn) {
         return res.json({
@@ -2027,10 +2039,14 @@ app.post('/api/ai/article-lookup', async (req, res) => {
     }
   }
 
+  const ai = getAIClient(aiKey);
+  let mwFailure: MerriamWebsterLookupFailure | undefined;
+
   // 1A. FIRST PRIORITY: Official Merriam-Webster Dictionary API (Learner's -> Collegiate cascade)
   if (hasMwKey) {
     try {
-      const mwParsed = await fetchMerriamWebsterMeanings(cleanWord, mwApiKey);
+      const mwOutcome = await fetchMerriamWebsterMeanings(cleanWord, mwApiKey, 0, ai);
+      const mwParsed = mwOutcome.result;
       if (mwParsed && mwParsed.meanings && mwParsed.meanings.length > 0) {
         const primary = mwParsed.meanings[0];
         const isInflected = mwParsed.isInflected && !!mwParsed.baseForm;
@@ -2045,10 +2061,11 @@ app.post('/api/ai/article-lookup', async (req, res) => {
             exZh = await translateEnSegmentToZhTw(ex);
           }
         }
+        const zhOrigin = mwParsed.translationProvider === 'ai' ? '中文由 AI 輔助翻譯' : '中文為自動翻譯';
         const editionLabel =
           mwParsed.dictionaryEdition === 'collegiate'
-            ? '韋氏大學辭典 (Collegiate · 英英原文，中文為自動翻譯)'
-            : "韋氏學習者辭典 (Learner's · 英英原文，中文為自動翻譯)";
+            ? `韋氏大學辭典 (Collegiate · 英英原文，${zhOrigin})`
+            : `韋氏學習者辭典 (Learner's · 英英原文，${zhOrigin})`;
         const mwPayload = {
           term: cleanWord,
           status: isInflected ? 'inflected' : 'valid',
@@ -2063,6 +2080,7 @@ app.post('/api/ai/article-lookup', async (req, res) => {
           meanings: mwParsed.meanings,
           source: 'merriam-webster',
           cambridgeBlocked: false,
+          mwConfigured: true,
           sourceLabel: isInflected
             ? `${editionLabel} (偵測為「${mwParsed.baseForm}」之變形)`
             : editionLabel
@@ -2075,8 +2093,15 @@ app.post('/api/ai/article-lookup', async (req, res) => {
           fromCache: false
         });
       }
+      mwFailure = mwOutcome.failure;
     } catch (mwErr: any) {
-      console.warn('Article lookup Merriam-Webster step skipped:', mwErr?.message || mwErr);
+      const safeMsg = redactSecretFromText(mwErr?.message || String(mwErr), [mwApiKey]);
+      console.warn('Article lookup Merriam-Webster step skipped:', safeMsg);
+      mwFailure = {
+        reason: 'upstream_error',
+        detail: safeMsg,
+        attemptedEditions: []
+      };
     }
   }
 
@@ -2153,7 +2178,13 @@ app.post('/api/ai/article-lookup', async (req, res) => {
   }
 
   // 2. SECOND PRIORITY: Gemini AI (劍橋遭防爬阻擋或未收錄時使用 AI 生成解釋)
-  const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
+  const mwHadTransientOrConfigError =
+    hasMwKey &&
+    !!mwFailure &&
+    mwFailure.reason !== 'not_found' &&
+    mwFailure.reason !== 'unsupported_input';
+  const fallbackCacheTtl = mwHadTransientOrConfigError ? SHORT_CACHE_TTL_MS : LONG_CACHE_TTL_MS;
+
   if (!ai) {
     // Intelligent reliable bilingual dictionary lookup
     const fallback = await fetchBilingualWordDetails(cleanWord, sentence);
@@ -2162,12 +2193,19 @@ app.post('/api/ai/article-lookup', async (req, res) => {
       meanings: fallback.def ? [{ pos: fallback.pos, def: fallback.def, defEn: fallback.defEn, ex: fallback.ex }] : [],
       source: 'dictionary',
       cambridgeBlocked,
-      sourceLabel: cambridgeBlocked
-        ? '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由雙語辭典備援'
-        : '雙語辭典備援 (Google Dictionary)'
+      mwConfigured: hasMwKey,
+      ...(hasMwKey && mwFailure
+        ? { mwFallbackReason: mwFailure.reason, mwFallbackDetail: mwFailure.detail }
+        : {}),
+      sourceLabel: buildMerriamWebsterFallbackSourceLabel({
+        targetSource: 'dictionary',
+        hasMwKey,
+        mwFailureReason: mwFailure?.reason,
+        cambridgeBlocked
+      })
     };
     if (isValidChineseDef(fallbackWithSource.def, cleanWord)) {
-      setCacheWithTtl(wordLookupCache, cacheKey, fallbackWithSource, LONG_CACHE_TTL_MS);
+      setCacheWithTtl(wordLookupCache, cacheKey, fallbackWithSource, fallbackCacheTtl);
     }
     return res.json({
       ...fallbackWithSource,
@@ -2252,12 +2290,22 @@ Provide accurate contextual details in JSON:
         : [],
       source: 'ai',
       cambridgeBlocked,
-      sourceLabel: cambridgeBlocked
+      mwConfigured: hasMwKey,
+      ...(hasMwKey && mwFailure
+        ? { mwFallbackReason: mwFailure.reason, mwFallbackDetail: mwFailure.detail }
+        : {}),
+      sourceLabel: hasMwKey && mwFailure
+        ? buildMerriamWebsterFallbackSourceLabel({
+            targetSource: 'ai',
+            hasMwKey,
+            mwFailureReason: mwFailure.reason
+          })
+        : cambridgeBlocked
         ? '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由 Gemini AI 參照劍橋標準解析'
         : 'Gemini AI 智能解析 (劍橋未收錄 · AI 生成)'
     };
     if (isValidChineseDef(resultToCache.def, cleanWord)) {
-      setCacheWithTtl(wordLookupCache, cacheKey, resultToCache, LONG_CACHE_TTL_MS);
+      setCacheWithTtl(wordLookupCache, cacheKey, resultToCache, fallbackCacheTtl);
     }
 
     return res.json({
@@ -2272,12 +2320,19 @@ Provide accurate contextual details in JSON:
       meanings: fallback.def ? [{ pos: fallback.pos, def: fallback.def, defEn: fallback.defEn, ex: fallback.ex }] : [],
       source: 'dictionary',
       cambridgeBlocked,
-      sourceLabel: cambridgeBlocked
-        ? '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由雙語辭典備援'
-        : '雙語辭典備援 (Google Dictionary)'
+      mwConfigured: hasMwKey,
+      ...(hasMwKey && mwFailure
+        ? { mwFallbackReason: mwFailure.reason, mwFallbackDetail: mwFailure.detail }
+        : {}),
+      sourceLabel: buildMerriamWebsterFallbackSourceLabel({
+        targetSource: 'dictionary',
+        hasMwKey,
+        mwFailureReason: mwFailure?.reason,
+        cambridgeBlocked
+      })
     };
     if (isValidChineseDef(fallbackWithSource.def, cleanWord)) {
-      setCacheWithTtl(wordLookupCache, cacheKey, fallbackWithSource, LONG_CACHE_TTL_MS);
+      setCacheWithTtl(wordLookupCache, cacheKey, fallbackWithSource, fallbackCacheTtl);
     }
     return res.json({
       ...fallbackWithSource,
@@ -2550,19 +2605,89 @@ export interface MerriamWebsterParsedResult {
   baseForm?: string;
   inflectionType?: string;
   phonetic?: string;
-  dictionaryEdition?: 'learners' | 'collegiate';
+  dictionaryEdition?: MerriamWebsterEdition;
+  translationProvider?: 'google' | 'ai';
+}
+
+export interface MerriamWebsterLookupFailure {
+  reason: MerriamWebsterFailureReason;
+  detail: string;
+  attemptedEditions: MerriamWebsterEdition[];
+  httpStatus?: number;
+}
+
+export interface MerriamWebsterLookupOutcome {
+  result: MerriamWebsterParsedResult | null;
+  failure?: MerriamWebsterLookupFailure;
+}
+
+interface MwRuntimeHealth {
+  state: 'untested' | 'ok' | 'degraded';
+  lastEdition?: MerriamWebsterEdition;
+  lastErrorReason?: MerriamWebsterFailureReason;
+  lastErrorDetail?: string;
+  lastCheckedAt?: number;
 }
 
 const mwMeaningsCache = new Map<string, MerriamWebsterParsedResult>();
-const mwKeyRefTypeCache = new Map<string, 'learners' | 'collegiate'>();
+const mwKeyRefTypeCache = new Map<string, MerriamWebsterEdition>();
+const mwRuntimeHealth: MwRuntimeHealth = { state: 'untested' };
+const MW_PROBE_CACHE_TTL_MS = 60 * 1000;
+
+interface MwProbeResultItem {
+  edition: MerriamWebsterEdition;
+  source: 'learners_env' | 'collegiate_env' | 'custom';
+  ok: boolean;
+  kind: string;
+  reason?: MerriamWebsterFailureReason;
+  httpStatus?: number;
+  detail?: string;
+}
+
+interface MwProbeCacheValue {
+  checkedAt: number;
+  results: MwProbeResultItem[];
+}
+
+const mwProbeCache = new Map<string, TtlCacheEntry<MwProbeCacheValue>>();
+
+function getMerriamWebsterConfigInfo(customMwApiKey?: string): {
+  configured: boolean;
+  learners: boolean;
+  collegiate: boolean;
+  custom: boolean;
+} {
+  const custom = Boolean(normalizeApiKeyValue(customMwApiKey));
+  const learners = Boolean(normalizeApiKeyValue(process.env.MERRIAM_WEBSTER_LEARNERS_KEY));
+  const collegiate = Boolean(
+    normalizeApiKeyValue(process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY) ||
+      normalizeApiKeyValue(process.env.MERRIAM_WEBSTER_API_KEY)
+  );
+  return {
+    configured: custom || learners || collegiate,
+    learners,
+    collegiate,
+    custom
+  };
+}
 
 function hasMerriamWebsterConfig(customMwApiKey?: string): boolean {
-  return Boolean(
-    (customMwApiKey || '').trim() ||
-      (process.env.MERRIAM_WEBSTER_LEARNERS_KEY || '').trim() ||
-      (process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY || '').trim() ||
-      (process.env.MERRIAM_WEBSTER_API_KEY || '').trim()
-  );
+  return getMerriamWebsterConfigInfo(customMwApiKey).configured;
+}
+
+function recordMwHealthOk(edition?: MerriamWebsterEdition): void {
+  mwRuntimeHealth.state = 'ok';
+  mwRuntimeHealth.lastEdition = edition;
+  mwRuntimeHealth.lastErrorReason = undefined;
+  mwRuntimeHealth.lastErrorDetail = undefined;
+  mwRuntimeHealth.lastCheckedAt = Date.now();
+}
+
+function recordMwHealthDegraded(reason: MerriamWebsterFailureReason, detail: string): void {
+  mwRuntimeHealth.state = 'degraded';
+  mwRuntimeHealth.lastErrorReason = reason;
+  mwRuntimeHealth.lastErrorDetail = detail;
+  mwRuntimeHealth.lastCheckedAt = Date.now();
 }
 
 function cleanMwMarkup(raw: string): string {
@@ -2584,7 +2709,12 @@ async function translateEnSegmentToZhTw(text: string): Promise<string> {
   try {
     const res = await fetch(
       `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&q=${encodeURIComponent(clean)}`,
-      { signal: AbortSignal.timeout(2500) }
+      {
+        signal: AbortSignal.timeout(4000),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+      }
     );
     if (!res.ok) return '';
     const data = await res.json();
@@ -2592,6 +2722,72 @@ async function translateEnSegmentToZhTw(text: string): Promise<string> {
     return data[0].map((seg: any) => seg?.[0] || '').join('').trim();
   } catch {
     return '';
+  }
+}
+
+async function translateMwSensesWithGemini(
+  ai: GoogleGenAI,
+  cleanWord: string,
+  rawSenses: Array<{ pos: string; defEn: string; ex: string }>
+): Promise<Array<{ def: string; exZh: string }> | null> {
+  if (!rawSenses.length) return null;
+  try {
+    const items = rawSenses.map((s, idx) => ({
+      index: idx,
+      pos: s.pos,
+      defEn: s.defEn,
+      ex: s.ex || ''
+    }));
+    const prompt = `Translate the following official Merriam-Webster English dictionary definitions and example sentences for the word "${cleanWord}" into concise, natural Taiwan Traditional Chinese (繁體中文).
+DO NOT invent new definitions or alter the meaning. Preserve the exact array order and "index".
+Return a JSON array where each element has: "index" (integer), "def" (Traditional Chinese definition), "exZh" (Traditional Chinese translation of "ex", or empty string "" if "ex" is empty).
+Input:
+${JSON.stringify(items)}`;
+
+    const response = await generateWithModelFallback(
+      ai,
+      {
+        temperature: 0.1,
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              index: { type: Type.INTEGER },
+              def: { type: Type.STRING },
+              exZh: { type: Type.STRING }
+            },
+            required: ['index', 'def', 'exZh']
+          }
+        }
+      },
+      prompt,
+      undefined,
+      8000,
+      { totalDeadlineMs: 12000 }
+    );
+
+    const parsed = parseAiJson<Array<{ index?: number; def?: string; exZh?: string }>>(response);
+    if (!parsed.ok || !Array.isArray(parsed.data)) return null;
+
+    const byIndex = new Map<number, { def: string; exZh: string }>();
+    parsed.data.forEach((row, arrIdx) => {
+      const idx = typeof row?.index === 'number' && Number.isInteger(row.index) ? row.index : arrIdx;
+      const def = sanitizeChineseDef(String(row?.def || '').trim());
+      const exZh = sanitizeChineseDef(String(row?.exZh || '').trim());
+      byIndex.set(idx, {
+        def: isValidChineseDef(def, cleanWord) ? def : '',
+        exZh
+      });
+    });
+
+    const out = rawSenses.map((_, idx) => byIndex.get(idx) || { def: '', exZh: '' });
+    return out.some((item) => Boolean(item.def)) ? out : null;
+  } catch (err: any) {
+    console.warn(`[MW Lookup] Gemini translation fallback failed for "${cleanWord}":`, err?.message || err);
+    return null;
   }
 }
 
@@ -2651,86 +2847,173 @@ function mapMwCxlToChinese(cxl: string, cleanWord: string): string {
 async function fetchMerriamWebsterMeanings(
   word: string,
   mwApiKey?: string,
-  followRefDepth: number = 0
-): Promise<MerriamWebsterParsedResult | null> {
-  const customKey = (mwApiKey || '').trim();
-  const cleanWord = word.trim().toLowerCase();
-  if (!cleanWord || !/^[a-zA-Z\s'-]+$/.test(cleanWord)) return null;
+  followRefDepth: number = 0,
+  ai?: GoogleGenAI | null
+): Promise<MerriamWebsterLookupOutcome> {
+  const customKey = normalizeApiKeyValue(mwApiKey);
+  const learnersEnvKey = normalizeApiKeyValue(process.env.MERRIAM_WEBSTER_LEARNERS_KEY);
+  const collegiateEnvKey = normalizeApiKeyValue(
+    process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY || process.env.MERRIAM_WEBSTER_API_KEY
+  );
+  const allSecrets = [customKey, learnersEnvKey, collegiateEnvKey, mwApiKey, process.env.MERRIAM_WEBSTER_LEARNERS_KEY, process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY, process.env.MERRIAM_WEBSTER_API_KEY];
 
-  const attempts: Array<{ refType: 'learners' | 'collegiate'; key: string }> = [];
+  const cleanWord = word.trim().toLowerCase();
+  if (!cleanWord || !/^[a-zA-Z\s'-]+$/.test(cleanWord)) {
+    return {
+      result: null,
+      failure: {
+        reason: 'unsupported_input',
+        detail: '查詢字詞含非英文字元，已略過韋氏辭典',
+        attemptedEditions: []
+      }
+    };
+  }
+
+  interface MwAttempt {
+    refType: MerriamWebsterEdition;
+    key: string;
+    isEnvKey: boolean;
+    sourceLabel: string;
+    isSwapped?: boolean;
+  }
+
+  const attempts: MwAttempt[] = [];
   const seenAttempt = new Set<string>();
-  const pushAttempt = (refType: 'learners' | 'collegiate', k?: string) => {
-    const cleanK = (k || '').trim();
+  const pushAttempt = (
+    refType: MerriamWebsterEdition,
+    rawK: string,
+    isEnvKey: boolean,
+    sourceLabel: string,
+    isSwapped = false
+  ) => {
+    const cleanK = normalizeApiKeyValue(rawK);
     if (!cleanK) return;
-    const token = `${refType}:${cleanK}`;
+    const token = `${refType}:${getKeyFingerprint(cleanK)}`;
     if (seenAttempt.has(token)) return;
     seenAttempt.add(token);
-    attempts.push({ refType, key: cleanK });
+    attempts.push({ refType, key: cleanK, isEnvKey, sourceLabel, isSwapped });
   };
 
   if (customKey) {
-    const keySig = `${customKey.slice(0, 4)}:${customKey.slice(-4)}:${customKey.length}`;
-    const preferredRef = mwKeyRefTypeCache.get(keySig);
+    const preferredRef = mwKeyRefTypeCache.get(getKeyFingerprint(customKey));
     if (preferredRef) {
-      pushAttempt(preferredRef, customKey);
+      pushAttempt(preferredRef, customKey, false, 'custom');
     } else {
-      pushAttempt('learners', customKey);
-      pushAttempt('collegiate', customKey);
+      pushAttempt('learners', customKey, false, 'custom');
+      pushAttempt('collegiate', customKey, false, 'custom');
     }
   }
-  pushAttempt('learners', process.env.MERRIAM_WEBSTER_LEARNERS_KEY);
-  pushAttempt('collegiate', process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY || process.env.MERRIAM_WEBSTER_API_KEY);
+  if (learnersEnvKey) {
+    const preferredLearners = mwKeyRefTypeCache.get(getKeyFingerprint(learnersEnvKey));
+    pushAttempt(
+      preferredLearners || 'learners',
+      learnersEnvKey,
+      true,
+      'MERRIAM_WEBSTER_LEARNERS_KEY',
+      Boolean(preferredLearners && preferredLearners !== 'learners')
+    );
+  }
+  if (collegiateEnvKey) {
+    const preferredCollegiate = mwKeyRefTypeCache.get(getKeyFingerprint(collegiateEnvKey));
+    pushAttempt(
+      preferredCollegiate || 'collegiate',
+      collegiateEnvKey,
+      true,
+      'MERRIAM_WEBSTER_COLLEGIATE_KEY',
+      Boolean(preferredCollegiate && preferredCollegiate !== 'collegiate')
+    );
+  }
 
-  if (attempts.length === 0) return null;
+  if (attempts.length === 0) {
+    return {
+      result: null,
+      failure: {
+        reason: 'invalid_key',
+        detail: '尚未設定 Merriam-Webster API Key',
+        attemptedEditions: []
+      }
+    };
+  }
 
   const mwFp = getKeyFingerprint(customKey);
   const cacheKey = `${cleanWord}::${mwFp}`;
   const cachedMw = getCacheWithTtl<string, MerriamWebsterParsedResult>(mwMeaningsCache, cacheKey);
   if (cachedMw) {
-    return cachedMw;
+    return { result: cachedMw };
   }
 
   let apiData: any = null;
-  let matchedEdition: 'learners' | 'collegiate' | undefined;
+  let matchedEdition: MerriamWebsterEdition | undefined;
+  let matchedFromEnv = false;
   let fallbackSuggestions: string[] = [];
+  let suggestionsFromEnv = false;
+  const attemptReasons: MerriamWebsterFailureReason[] = [];
+  const attemptDetails: string[] = [];
+  const attemptedEditions: MerriamWebsterEdition[] = [];
+  let lastHttpStatus: number | undefined;
+  let anyEnvAttempted = false;
 
-  for (const { refType, key } of attempts) {
+  for (let i = 0; i < attempts.length; i++) {
+    const { refType, key, isEnvKey, sourceLabel, isSwapped } = attempts[i];
+    if (isEnvKey) anyEnvAttempted = true;
+    if (!attemptedEditions.includes(refType)) attemptedEditions.push(refType);
+
     try {
       const url = `https://www.dictionaryapi.com/api/v3/references/${refType}/json/${encodeURIComponent(cleanWord)}?key=${encodeURIComponent(key)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(6500) });
       const rawText = await res.text();
-      if (!res.ok || !rawText.trim().startsWith('[')) {
-        // Non-array response indicates invalid key or wrong reference product; try the next product endpoint
-        console.warn(`[MW Lookup] Non-array/error response from ${refType} for "${cleanWord}" (status=${res.status}). Check API key validity or edition.`);
-        continue;
-      }
-      const parsed = JSON.parse(rawText);
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        continue;
+      const classified = classifyMerriamWebsterHttpResponse(res.status, rawText, allSecrets);
+
+      if (classified.kind === 'entries') {
+        mwKeyRefTypeCache.set(getKeyFingerprint(key), refType);
+        if (isSwapped) {
+          console.warn(
+            `[MW Lookup] Secret configured as ${sourceLabel} matched "${refType}" edition (consider swapping env secret names).`
+          );
+        }
+        apiData = classified.entries;
+        matchedEdition = refType;
+        matchedFromEnv = isEnvKey;
+        break;
       }
 
-      if (key === customKey) {
-        const keySig = `${customKey.slice(0, 4)}:${customKey.slice(-4)}:${customKey.length}`;
-        mwKeyRefTypeCache.set(keySig, refType);
-      }
-
-      // If this edition only returned spelling suggestions (strings), save them and still check the next edition (e.g. Collegiate)
-      if (typeof parsed[0] === 'string') {
+      if (classified.kind === 'suggestions') {
+        mwKeyRefTypeCache.set(getKeyFingerprint(key), refType);
         if (fallbackSuggestions.length === 0) {
-          fallbackSuggestions = parsed
-            .filter((s: any) => typeof s === 'string' && /^[a-zA-Z\s'-]+$/.test(s))
-            .slice(0, 4);
+          fallbackSuggestions = classified.suggestions;
+          suggestionsFromEnv = isEnvKey;
         }
         continue;
       }
 
-      if (typeof parsed[0] === 'object') {
-        apiData = parsed;
-        matchedEdition = refType;
-        break;
+      if (classified.kind === 'not_found') {
+        mwKeyRefTypeCache.set(getKeyFingerprint(key), refType);
+        attemptReasons.push('not_found');
+        continue;
+      }
+
+      // Error classifications: wrong_edition, invalid_key, rate_limited, upstream_error
+      lastHttpStatus = classified.httpStatus;
+      attemptReasons.push(classified.kind);
+      attemptDetails.push(`[${refType}] HTTP ${classified.httpStatus}: ${classified.message}`);
+      console.warn(
+        `[MW Lookup] ${classified.kind} from ${refType} (${sourceLabel}) for "${cleanWord}" (status=${classified.httpStatus}): ${classified.message}`
+      );
+
+      if (classified.kind === 'wrong_edition') {
+        const opposite: MerriamWebsterEdition = refType === 'learners' ? 'collegiate' : 'learners';
+        pushAttempt(opposite, key, isEnvKey, sourceLabel, true);
       }
     } catch (err: any) {
-      console.warn(`Merriam-Webster (${refType}) lookup error for "${cleanWord}":`, err?.message || err);
+      const safeMsg = redactSecretFromText(err?.message || String(err), allSecrets);
+      const isTimeout =
+        err?.name === 'TimeoutError' ||
+        err?.name === 'AbortError' ||
+        /timed out|timeout/i.test(safeMsg);
+      const reason: MerriamWebsterFailureReason = isTimeout ? 'timeout' : 'network_error';
+      attemptReasons.push(reason);
+      attemptDetails.push(`[${refType}] ${safeMsg}`);
+      console.warn(`Merriam-Webster (${refType}) lookup error for "${cleanWord}":`, safeMsg);
     }
   }
 
@@ -2743,9 +3026,26 @@ async function fetchMerriamWebsterMeanings(
         isInflected: false
       };
       setCacheWithTtl(mwMeaningsCache, cacheKey, typoResult, SHORT_CACHE_TTL_MS);
-      return typoResult;
+      if (suggestionsFromEnv) recordMwHealthOk();
+      return { result: typoResult };
     }
-    return null;
+    const primaryReason = pickPrimaryMwFailureReason(attemptReasons);
+    const detail = redactSecretFromText(
+      attemptDetails[0] || (primaryReason === 'not_found' ? '韋氏辭典查無此詞條' : `Merriam-Webster lookup failed (${primaryReason})`),
+      allSecrets
+    );
+    if (anyEnvAttempted && primaryReason !== 'not_found' && primaryReason !== 'unsupported_input') {
+      recordMwHealthDegraded(primaryReason, detail);
+    }
+    return {
+      result: null,
+      failure: {
+        reason: primaryReason,
+        detail,
+        attemptedEditions,
+        httpStatus: lastHttpStatus
+      }
+    };
   }
 
   let headerWord = '';
@@ -2807,7 +3107,8 @@ async function fetchMerriamWebsterMeanings(
 
   if (rawSenses.length === 0) {
     if (baseForm && baseForm !== cleanWord && followRefDepth === 0) {
-      const refResult = await fetchMerriamWebsterMeanings(baseForm, mwApiKey, 1);
+      const refOutcome = await fetchMerriamWebsterMeanings(baseForm, mwApiKey, 1, ai);
+      const refResult = refOutcome.result;
       if (refResult && refResult.meanings.length > 0) {
         const linkedResult: MerriamWebsterParsedResult = {
           ...refResult,
@@ -2819,10 +3120,20 @@ async function fetchMerriamWebsterMeanings(
           dictionaryEdition: refResult.dictionaryEdition || matchedEdition
         };
         setCacheWithTtl(mwMeaningsCache, cacheKey, linkedResult, LONG_CACHE_TTL_MS);
-        return linkedResult;
+        return { result: linkedResult };
+      }
+      if (refOutcome.failure) {
+        return { result: null, failure: refOutcome.failure };
       }
     }
-    return null;
+    return {
+      result: null,
+      failure: {
+        reason: 'not_found',
+        detail: '韋氏辭典詞條未包含可用釋義',
+        attemptedEditions: matchedEdition ? [matchedEdition] : attemptedEditions
+      }
+    };
   }
 
   if (!baseForm && headerWord && headerWord !== cleanWord && !headerWord.includes(' ')) {
@@ -2854,8 +3165,30 @@ async function fetchMerriamWebsterMeanings(
     })
   );
 
-  // Filter to entries with valid Traditional Chinese definitions; if Google Translate failed on all, enrich fallback definition once
+  // Filter to entries with valid Traditional Chinese definitions; if Google Translate failed on all,
+  // try Gemini translation first (preserving authentic MW definitions/examples), then single headword translate.
+  let translationProvider: 'google' | 'ai' = 'google';
   let validMeanings = meanings.filter((m) => m.def && isValidChineseDef(m.def, cleanWord));
+
+  if (validMeanings.length === 0 && ai) {
+    const aiTranslated = await translateMwSensesWithGemini(ai, cleanWord, rawSenses);
+    if (aiTranslated) {
+      const aiMerged = rawSenses
+        .map((sense, idx) => ({
+          pos: sense.pos,
+          def: aiTranslated[idx]?.def || '',
+          defEn: sense.defEn,
+          ex: sense.ex || '',
+          exZh: aiTranslated[idx]?.exZh || ''
+        }))
+        .filter((m) => m.def && isValidChineseDef(m.def, cleanWord));
+      if (aiMerged.length > 0) {
+        validMeanings = aiMerged;
+        translationProvider = 'ai';
+      }
+    }
+  }
+
   if (validMeanings.length === 0) {
     const headZh = sanitizeChineseDef(await translateEnSegmentToZhTw(baseForm || cleanWord));
     if (isValidChineseDef(headZh, cleanWord)) {
@@ -2864,9 +3197,20 @@ async function fetchMerriamWebsterMeanings(
   }
 
   if (validMeanings.length === 0) {
+    const detail = 'Google Translate 與 AI 中譯皆未回傳有效繁體中文釋義';
     console.warn(`[MW Lookup] Got ${meanings.length} MW senses for "${cleanWord}" (${matchedEdition}) but Traditional Chinese translation failed; falling back.`);
-    return null;
+    if (matchedFromEnv) recordMwHealthDegraded('translation_failed', detail);
+    return {
+      result: null,
+      failure: {
+        reason: 'translation_failed',
+        detail,
+        attemptedEditions: matchedEdition ? [matchedEdition] : attemptedEditions
+      }
+    };
   }
+
+  if (matchedFromEnv) recordMwHealthOk(matchedEdition);
 
   const isInflected = !!(baseForm && baseForm !== cleanWord);
   const result: MerriamWebsterParsedResult = {
@@ -2877,10 +3221,11 @@ async function fetchMerriamWebsterMeanings(
     baseForm: isInflected ? baseForm : undefined,
     inflectionType: isInflected ? inflectionType : undefined,
     phonetic: phonetic || undefined,
-    dictionaryEdition: matchedEdition
+    dictionaryEdition: matchedEdition,
+    translationProvider
   };
   setCacheWithTtl(mwMeaningsCache, cacheKey, result, LONG_CACHE_TTL_MS);
-  return result;
+  return { result };
 }
 
 // Fetch authentic definitions directly from Cambridge HTML (fast 3.5s) and detect Cloudflare/anti-bot HTTP blocks cleanly
@@ -2976,14 +3321,147 @@ export interface WordAllMeaningsPayload {
   sourceLabel: string;
   cambridgeBlocked?: boolean;
   mwConfigured?: boolean;
+  mwFallbackReason?: MerriamWebsterFailureReason;
+  mwFallbackDetail?: string;
   message?: string;
 }
 
-// Lightweight status endpoint so frontend can truthfully label whether Merriam-Webster is available
-app.get('/api/dictionary/status', (req, res) => {
-  const mwApiKey = ((req.headers['x-mw-api-key'] as string) || '').trim();
+// Lightweight status endpoint so frontend (and owner/Muse) can truthfully inspect Merriam-Webster config & health
+app.get('/api/dictionary/status', async (req, res) => {
+  const mwApiKey = normalizeApiKeyValue(req.headers['x-mw-api-key'] as string);
+  const cfg = getMerriamWebsterConfigInfo(mwApiKey);
+  const shouldProbe = req.query.probe === '1' || req.query.probe === 'true';
+
+  if (!shouldProbe) {
+    return res.json({
+      merriamWebster: cfg.configured,
+      editions: {
+        learners: cfg.learners,
+        collegiate: cfg.collegiate,
+        custom: cfg.custom
+      },
+      mwHealth: mwRuntimeHealth
+    });
+  }
+
+  const probeCacheKey = getKeyFingerprint(mwApiKey);
+  const cachedProbe = getCacheWithTtl<string, MwProbeCacheValue>(mwProbeCache, probeCacheKey);
+  if (cachedProbe) {
+    return res.json({
+      merriamWebster: cfg.configured,
+      editions: {
+        learners: cfg.learners,
+        collegiate: cfg.collegiate,
+        custom: cfg.custom
+      },
+      mwHealth: mwRuntimeHealth,
+      probe: {
+        checkedAt: cachedProbe.checkedAt,
+        cached: true,
+        results: cachedProbe.results
+      }
+    });
+  }
+
+  const learnersEnvKey = normalizeApiKeyValue(process.env.MERRIAM_WEBSTER_LEARNERS_KEY);
+  const collegiateEnvKey = normalizeApiKeyValue(
+    process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY || process.env.MERRIAM_WEBSTER_API_KEY
+  );
+  const allSecrets = [
+    mwApiKey,
+    learnersEnvKey,
+    collegiateEnvKey,
+    process.env.MERRIAM_WEBSTER_LEARNERS_KEY,
+    process.env.MERRIAM_WEBSTER_COLLEGIATE_KEY,
+    process.env.MERRIAM_WEBSTER_API_KEY
+  ];
+
+  const probeTargets: Array<{
+    edition: MerriamWebsterEdition;
+    source: 'learners_env' | 'collegiate_env' | 'custom';
+    key: string;
+  }> = [];
+  if (learnersEnvKey) probeTargets.push({ edition: 'learners', source: 'learners_env', key: learnersEnvKey });
+  if (collegiateEnvKey) probeTargets.push({ edition: 'collegiate', source: 'collegiate_env', key: collegiateEnvKey });
+  if (mwApiKey) probeTargets.push({ edition: 'learners', source: 'custom', key: mwApiKey });
+
+  const results: MwProbeResultItem[] = [];
+  for (const target of probeTargets) {
+    try {
+      const url = `https://www.dictionaryapi.com/api/v3/references/${target.edition}/json/apple?key=${encodeURIComponent(target.key)}`;
+      const upstream = await fetch(url, { signal: AbortSignal.timeout(6500) });
+      const rawText = await upstream.text();
+      const classified = classifyMerriamWebsterHttpResponse(upstream.status, rawText, allSecrets);
+
+      if (classified.kind === 'entries' || classified.kind === 'suggestions' || classified.kind === 'not_found') {
+        results.push({
+          edition: target.edition,
+          source: target.source,
+          ok: true,
+          kind: classified.kind,
+          httpStatus: upstream.status
+        });
+      } else {
+        results.push({
+          edition: target.edition,
+          source: target.source,
+          ok: false,
+          kind: classified.kind,
+          reason: classified.kind,
+          httpStatus: classified.httpStatus,
+          detail: redactSecretFromText(classified.message, allSecrets)
+        });
+      }
+    } catch (err: any) {
+      const safeMsg = redactSecretFromText(err?.message || String(err), allSecrets);
+      const isTimeout =
+        err?.name === 'TimeoutError' ||
+        err?.name === 'AbortError' ||
+        /timed out|timeout/i.test(safeMsg);
+      const reason: MerriamWebsterFailureReason = isTimeout ? 'timeout' : 'network_error';
+      results.push({
+        edition: target.edition,
+        source: target.source,
+        ok: false,
+        kind: reason,
+        reason,
+        detail: safeMsg
+      });
+    }
+  }
+
+  const envResults = results.filter((r) => r.source !== 'custom');
+  if (envResults.length > 0) {
+    const okEnv = envResults.find((r) => r.ok);
+    if (okEnv) {
+      recordMwHealthOk(okEnv.edition);
+    } else {
+      const reasons = envResults.map((r) => r.reason || 'upstream_error');
+      const primaryReason = pickPrimaryMwFailureReason(reasons);
+      const detail = envResults.find((r) => r.detail)?.detail || `Probe failed (${primaryReason})`;
+      recordMwHealthDegraded(primaryReason, detail);
+    }
+  }
+
+  const probeValue: MwProbeCacheValue = {
+    checkedAt: Date.now(),
+    results
+  };
+  setCacheWithTtl(mwProbeCache, probeCacheKey, probeValue, MW_PROBE_CACHE_TTL_MS);
+
   return res.json({
-    merriamWebster: hasMerriamWebsterConfig(mwApiKey)
+    merriamWebster: cfg.configured,
+    editions: {
+      learners: cfg.learners,
+      collegiate: cfg.collegiate,
+      custom: cfg.custom
+    },
+    mwHealth: mwRuntimeHealth,
+    probe: {
+      checkedAt: probeValue.checkedAt,
+      cached: false,
+      results
+    }
   });
 });
 
@@ -2997,7 +3475,7 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
   const cleanWord = (word || '').trim();
   const forceRefresh = !!req.body.forceRefresh;
   const forceAI = !!req.body.forceAI;
-  const mwApiKey = ((req.headers['x-mw-api-key'] as string) || req.body?.mwApiKey || '').trim();
+  const mwApiKey = normalizeApiKeyValue((req.headers['x-mw-api-key'] as string) || req.body?.mwApiKey);
   const hasMwKey = hasMerriamWebsterConfig(mwApiKey);
 
   if (!cleanWord) {
@@ -3019,12 +3497,17 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
     });
   }
 
-  const keyFp = getKeyFingerprint(mwApiKey, (req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
+  const aiKey = (req.headers['x-gemini-api-key'] as string) || req.body?.apiKey;
+  const keyFp = getKeyFingerprint(mwApiKey, aiKey);
   const cacheKey = `${keyFp}::${cleanWord.toLowerCase()}`;
   if (!forceAI && !forceRefresh) {
     const cached = getCacheWithTtl<string, WordAllMeaningsPayload>(wordAllMeaningsCache, cacheKey);
     if (cached) {
-      const shouldUpgradeToMw = hasMwKey && cached.source !== 'merriam-webster';
+      const shouldUpgradeToMw =
+        hasMwKey &&
+        cached.source !== 'merriam-webster' &&
+        cached.mwFallbackReason !== 'not_found' &&
+        cached.mwFallbackReason !== 'unsupported_input';
       const isCorrupted = cached.meanings?.some(
         (m: any) =>
           m.def?.includes('英語文法') ||
@@ -3045,10 +3528,14 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
     }
   }
 
+  const ai = getAIClient(aiKey);
+  let mwFailure: MerriamWebsterLookupFailure | undefined;
+
   // 1. FIRST PRIORITY: Official Merriam-Webster Dictionary API (Learner's -> Collegiate cascade)
   if (!forceAI && hasMwKey) {
     try {
-      const mwParsed = await fetchMerriamWebsterMeanings(cleanWord, mwApiKey);
+      const mwOutcome = await fetchMerriamWebsterMeanings(cleanWord, mwApiKey, 0, ai);
+      const mwParsed = mwOutcome.result;
       if (mwParsed) {
         if (mwParsed.status === 'typo' && mwParsed.suggestions && mwParsed.suggestions.length > 0) {
           const payload: WordAllMeaningsPayload = {
@@ -3067,10 +3554,11 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
 
         if (mwParsed.meanings && mwParsed.meanings.length > 0) {
           const isInflected = mwParsed.isInflected && !!mwParsed.baseForm;
+          const zhOrigin = mwParsed.translationProvider === 'ai' ? '中文由 AI 輔助翻譯' : '中文為自動翻譯';
           const editionLabel =
             mwParsed.dictionaryEdition === 'collegiate'
-              ? '韋氏大學辭典 (Collegiate · 英英原文，中文為自動翻譯)'
-              : "韋氏學習者辭典 (Learner's · 英英原文，中文為自動翻譯)";
+              ? `韋氏大學辭典 (Collegiate · 英英原文，${zhOrigin})`
+              : `韋氏學習者辭典 (Learner's · 英英原文，${zhOrigin})`;
           const payload: WordAllMeaningsPayload = {
             term: cleanWord,
             status: isInflected ? 'inflected' : 'valid',
@@ -3090,13 +3578,31 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
           return res.json({ ...payload, fromCache: false });
         }
       }
+      mwFailure = mwOutcome.failure;
     } catch (mwErr: any) {
-      console.warn('Merriam-Webster lookup error, falling back to AI/validator:', mwErr?.message || mwErr);
+      const safeMsg = redactSecretFromText(mwErr?.message || String(mwErr), [mwApiKey]);
+      console.warn('Merriam-Webster lookup error, falling back to AI/validator:', safeMsg);
+      mwFailure = {
+        reason: 'upstream_error',
+        detail: safeMsg,
+        attemptedEditions: []
+      };
     }
   }
 
-  // 2. SECOND PRIORITY: Gemini AI (手動切換 AI 模式或韋氏辭典未收錄時自動備援)
-  const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
+  const mwHadTransientOrConfigError =
+    hasMwKey &&
+    !forceAI &&
+    !!mwFailure &&
+    mwFailure.reason !== 'not_found' &&
+    mwFailure.reason !== 'unsupported_input';
+  const fallbackCacheTtl = mwHadTransientOrConfigError ? SHORT_CACHE_TTL_MS : LONG_CACHE_TTL_MS;
+  const mwFallbackMeta =
+    hasMwKey && !forceAI && mwFailure
+      ? { mwFallbackReason: mwFailure.reason, mwFallbackDetail: mwFailure.detail }
+      : {};
+
+  // 2. SECOND PRIORITY: Gemini AI (手動切換 AI 模式或韋氏辭典未收錄/異常時自動備援)
 
   if (forceAI && !ai) {
     return res.status(400).json({
@@ -3288,18 +3794,21 @@ Return a JSON object conforming to the schema.`;
           source: 'ai',
           cambridgeBlocked: false,
           mwConfigured: hasMwKey,
-          sourceLabel: forceAI
-            ? `Gemini AI 深度解析（手動切換 AI 模式 · 偵測「${resolvedBase}」之變形）`
-            : hasMwKey
-            ? `Gemini AI 智能解析（韋氏辭典未收錄 · 偵測「${resolvedBase}」之變形）`
-            : `Gemini AI 智能解析（偵測為「${resolvedBase}」之變形）`
+          ...mwFallbackMeta,
+          sourceLabel: buildMerriamWebsterFallbackSourceLabel({
+            targetSource: 'ai',
+            forceAI,
+            hasMwKey,
+            mwFailureReason: mwFailure?.reason,
+            inflectedBase: resolvedBase
+          })
         };
         if (!forceAI) {
           setCacheWithTtl(
             wordAllMeaningsCache,
             cacheKey,
             payload,
-            validMeanings.length > 0 ? LONG_CACHE_TTL_MS : SHORT_CACHE_TTL_MS
+            validMeanings.length > 0 ? fallbackCacheTtl : SHORT_CACHE_TTL_MS
           );
         }
         return res.json({ ...payload, fromCache: false });
@@ -3318,13 +3827,15 @@ Return a JSON object conforming to the schema.`;
             source: 'ai',
             cambridgeBlocked: false,
             mwConfigured: hasMwKey,
-            sourceLabel: forceAI
-              ? 'Gemini AI 深度解析（手動切換 AI 模式）'
-              : hasMwKey
-              ? 'Gemini AI 智能解析（韋氏辭典未收錄 · AI 自動備援）'
-              : 'Gemini AI 智能解析'
+            ...mwFallbackMeta,
+            sourceLabel: buildMerriamWebsterFallbackSourceLabel({
+              targetSource: 'ai',
+              forceAI,
+              hasMwKey,
+              mwFailureReason: mwFailure?.reason
+            })
           };
-          if (!forceAI) setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, LONG_CACHE_TTL_MS);
+          if (!forceAI) setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, fallbackCacheTtl);
           return res.json({ ...payload, fromCache: false });
         }
       }
@@ -3459,9 +3970,15 @@ Return a JSON object conforming to the schema.`;
         meanings: fallbackMeanings,
         source: 'dictionary',
         cambridgeBlocked: false,
-        sourceLabel: '雙語辭典備援 (Google Dictionary)'
+        mwConfigured: hasMwKey,
+        ...mwFallbackMeta,
+        sourceLabel: buildMerriamWebsterFallbackSourceLabel({
+          targetSource: 'dictionary',
+          hasMwKey,
+          mwFailureReason: mwFailure?.reason
+        })
       };
-      setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, LONG_CACHE_TTL_MS);
+      setCacheWithTtl(wordAllMeaningsCache, cacheKey, payload, fallbackCacheTtl);
       return res.json({
         ...payload,
         fromCache: false
@@ -3477,6 +3994,7 @@ Return a JSON object conforming to the schema.`;
       meanings: [],
       source: 'fallback',
       mwConfigured: hasMwKey,
+      ...mwFallbackMeta,
       sourceLabel: '查無此單字',
       message: `查無「${cleanWord.length > 40 ? cleanWord.slice(0, 40) + '…' : cleanWord}」之有效繁體中文釋義。`
     };
@@ -3492,6 +4010,8 @@ Return a JSON object conforming to the schema.`;
       suggestions: [],
       meanings: [],
       source: 'fallback',
+      mwConfigured: hasMwKey,
+      ...mwFallbackMeta,
       sourceLabel: '查無此單字',
       fromCache: false
     });

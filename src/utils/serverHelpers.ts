@@ -749,3 +749,246 @@ export function validateWritingClinicResult<T extends Record<string, any>>(
   out.qualityWarnings = warnings;
   return out as T & { qualityWarnings: string[] };
 }
+
+export type MerriamWebsterEdition = 'learners' | 'collegiate';
+
+export type MerriamWebsterFailureReason =
+  | 'not_found'
+  | 'invalid_key'
+  | 'wrong_edition'
+  | 'rate_limited'
+  | 'timeout'
+  | 'network_error'
+  | 'upstream_error'
+  | 'translation_failed'
+  | 'unsupported_input';
+
+export type MerriamWebsterHttpClassification =
+  | { kind: 'entries'; entries: any[] }
+  | { kind: 'suggestions'; suggestions: string[] }
+  | { kind: 'not_found' }
+  | { kind: 'wrong_edition'; message: string; httpStatus: number }
+  | { kind: 'invalid_key'; message: string; httpStatus: number }
+  | { kind: 'rate_limited'; message: string; httpStatus: number }
+  | { kind: 'upstream_error'; message: string; httpStatus: number };
+
+/**
+ * Trims whitespace and strips matching surrounding single or double quotes from an API key value.
+ */
+export function normalizeApiKeyValue(raw?: string): string {
+  const trimmed = String(raw ?? '').trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Redacts known secret values and query-string key parameters from arbitrary diagnostic text.
+ */
+export function redactSecretFromText(text: string, secrets?: Array<string | undefined>): string {
+  let out = String(text ?? '');
+  if (Array.isArray(secrets)) {
+    for (const raw of secrets) {
+      const secret = normalizeApiKeyValue(raw);
+      if (secret.length >= 6) {
+        out = out.split(secret).join('[REDACTED]');
+      }
+      const trimmedRaw = String(raw ?? '').trim();
+      if (trimmedRaw.length >= 6 && trimmedRaw !== secret) {
+        out = out.split(trimmedRaw).join('[REDACTED]');
+      }
+    }
+  }
+  out = out.replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]');
+  return out;
+}
+
+/**
+ * Classifies a Merriam-Webster API v3 HTTP response accurately, distinguishing wrong edition,
+ * invalid key, rate limiting, upstream errors, genuine not-found, spelling suggestions, and entries.
+ */
+export function classifyMerriamWebsterHttpResponse(
+  status: number,
+  rawText: string,
+  secrets?: Array<string | undefined>
+): MerriamWebsterHttpClassification {
+  const body = String(rawText ?? '').trim();
+  const snippet = redactSecretFromText(body.replace(/\s+/g, ' ').slice(0, 160), secrets);
+
+  if (status === 429 || /rate limit|quota|too many requests/i.test(body)) {
+    return {
+      kind: 'rate_limited',
+      message: snippet || `HTTP ${status} rate limited`,
+      httpStatus: status
+    };
+  }
+
+  if (/not subscribed for this reference/i.test(body)) {
+    return {
+      kind: 'wrong_edition',
+      message: snippet || 'Invalid API key. Not subscribed for this reference.',
+      httpStatus: status
+    };
+  }
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    /invalid api key|key is required|missing.*key|api key/i.test(body)
+  ) {
+    return {
+      kind: 'invalid_key',
+      message: snippet || `HTTP ${status} invalid API key`,
+      httpStatus: status
+    };
+  }
+
+  if (status < 200 || status >= 300) {
+    return {
+      kind: 'upstream_error',
+      message: snippet || `HTTP ${status} upstream error`,
+      httpStatus: status
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return {
+      kind: 'upstream_error',
+      message: snippet || 'Non-JSON response from Merriam-Webster API',
+      httpStatus: status
+    };
+  }
+
+  if (!Array.isArray(parsed)) {
+    return {
+      kind: 'upstream_error',
+      message: snippet || 'Unexpected non-array JSON response from Merriam-Webster API',
+      httpStatus: status
+    };
+  }
+
+  if (parsed.length === 0) {
+    return { kind: 'not_found' };
+  }
+
+  if (typeof parsed[0] === 'string') {
+    const suggestions = parsed
+      .filter((s: unknown): s is string => typeof s === 'string' && /^[a-zA-Z\s'-]+$/.test(s))
+      .slice(0, 4);
+    return suggestions.length > 0 ? { kind: 'suggestions', suggestions } : { kind: 'not_found' };
+  }
+
+  if (typeof parsed[0] === 'object' && parsed[0] !== null) {
+    return { kind: 'entries', entries: parsed };
+  }
+
+  return {
+    kind: 'upstream_error',
+    message: snippet || 'Unexpected entry type in Merriam-Webster API response',
+    httpStatus: status
+  };
+}
+
+const MW_FAILURE_PRIORITY: MerriamWebsterFailureReason[] = [
+  'invalid_key',
+  'wrong_edition',
+  'rate_limited',
+  'timeout',
+  'network_error',
+  'upstream_error',
+  'translation_failed',
+  'unsupported_input',
+  'not_found'
+];
+
+/**
+ * Picks the highest-priority actionable failure reason when multiple MW editions were attempted.
+ */
+export function pickPrimaryMwFailureReason(
+  reasons: MerriamWebsterFailureReason[]
+): MerriamWebsterFailureReason {
+  if (!Array.isArray(reasons) || reasons.length === 0) return 'upstream_error';
+  for (const candidate of MW_FAILURE_PRIORITY) {
+    if (reasons.includes(candidate)) return candidate;
+  }
+  return reasons[0];
+}
+
+function getMwFailureLabelPrefix(reason?: MerriamWebsterFailureReason): string {
+  switch (reason) {
+    case 'not_found':
+    case 'unsupported_input':
+      return '韋氏辭典未收錄';
+    case 'invalid_key':
+      return '韋氏 API 金鑰無效';
+    case 'wrong_edition':
+      return '韋氏 API 金鑰與辭典版本不符';
+    case 'rate_limited':
+      return '韋氏 API 配額達上限';
+    case 'timeout':
+      return '韋氏 API 連線逾時';
+    case 'network_error':
+      return '韋氏 API 連線失敗';
+    case 'upstream_error':
+      return '韋氏服務暫時異常';
+    case 'translation_failed':
+      return '韋氏釋義中譯失敗';
+    default:
+      return '韋氏 API 查詢失敗';
+  }
+}
+
+/**
+ * Builds truthful source labels when lookup falls back from Merriam-Webster to AI or Google Dictionary.
+ */
+export function buildMerriamWebsterFallbackSourceLabel(opts: {
+  targetSource: 'ai' | 'dictionary';
+  forceAI?: boolean;
+  hasMwKey: boolean;
+  mwFailureReason?: MerriamWebsterFailureReason;
+  inflectedBase?: string;
+  cambridgeBlocked?: boolean;
+}): string {
+  const { targetSource, forceAI, hasMwKey, mwFailureReason, inflectedBase, cambridgeBlocked } = opts;
+
+  if (targetSource === 'ai') {
+    if (forceAI) {
+      return inflectedBase
+        ? `Gemini AI 深度解析（手動切換 AI 模式 · 偵測「${inflectedBase}」之變形）`
+        : 'Gemini AI 深度解析（手動切換 AI 模式）';
+    }
+    if (!hasMwKey) {
+      return inflectedBase
+        ? `Gemini AI 智能解析（偵測為「${inflectedBase}」之變形）`
+        : 'Gemini AI 智能解析';
+    }
+    const reasonPrefix = getMwFailureLabelPrefix(mwFailureReason);
+    const suffix =
+      mwFailureReason === 'not_found' || mwFailureReason === 'unsupported_input'
+        ? 'AI 自動備援'
+        : '已自動降級 AI';
+    return inflectedBase
+      ? `Gemini AI 智能解析（${reasonPrefix} · 偵測「${inflectedBase}」之變形）`
+      : `Gemini AI 智能解析（${reasonPrefix} · ${suffix}）`;
+  }
+
+  // targetSource === 'dictionary'
+  if (hasMwKey && mwFailureReason && mwFailureReason !== 'not_found' && mwFailureReason !== 'unsupported_input') {
+    const reasonPrefix = getMwFailureLabelPrefix(mwFailureReason);
+    if (cambridgeBlocked) {
+      return `${reasonPrefix} · 劍橋官網防爬蟲攔截 (HTTP 403) · 雙語辭典備援 (Google Dictionary)`;
+    }
+    return `${reasonPrefix} · 雙語辭典備援 (Google Dictionary)`;
+  }
+  return cambridgeBlocked
+    ? '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由雙語辭典備援'
+    : '雙語辭典備援 (Google Dictionary)';
+}

@@ -52,7 +52,12 @@ import {
   resolveWordAllMeaningsStatus,
   sanitizeSmartCategorizeGroups,
   filterExtractedVocabularyWithMeta,
-  validateWritingClinicResult
+  validateWritingClinicResult,
+  normalizeApiKeyValue,
+  redactSecretFromText,
+  classifyMerriamWebsterHttpResponse,
+  pickPrimaryMwFailureReason,
+  buildMerriamWebsterFallbackSourceLabel
 } from '../src/utils/serverHelpers';
 import {
   isValidFirestoreDocId,
@@ -1365,4 +1370,128 @@ test('Round 4 M-C2 & Small UI: syncInertForElement handles stacked/cross-depth d
   assert.equal(resolveTabTrapAction({ shiftKey: true, active: f1, container: c, focusables: [f1, f2] }), 'focus-last');
   assert.equal(resolveTabTrapAction({ shiftKey: false, active: f1, container: c, focusables: [f1, f2] }), 'none');
   assert.equal(resolveTabTrapAction({ shiftKey: false, active: c, container: c, focusables: [] }), 'focus-container');
+});
+
+// ---------------------------------------------------------------------------
+// Merriam-Webster API helpers & truthful fallback labeling
+// ---------------------------------------------------------------------------
+test('MW helpers: normalizeApiKeyValue trims whitespace and strips matching quotes', () => {
+  assert.equal(normalizeApiKeyValue('  abc-123  '), 'abc-123');
+  assert.equal(normalizeApiKeyValue('"abc-123"'), 'abc-123');
+  assert.equal(normalizeApiKeyValue("  'abc-123'  "), 'abc-123');
+  assert.equal(normalizeApiKeyValue('"abc-123\''), '"abc-123\'');
+  assert.equal(normalizeApiKeyValue(''), '');
+  assert.equal(normalizeApiKeyValue(undefined), '');
+});
+
+test('MW helpers: redactSecretFromText masks exact secrets and key query parameters', () => {
+  const secret = '12345678-1234-1234-1234-123456789abc';
+  const raw = `GET https://www.dictionaryapi.com/api/v3/references/learners/json/apple?key=${secret}&foo=bar failed with "${secret}"`;
+  const redacted = redactSecretFromText(raw, [`"${secret}"`]);
+  assert.equal(redacted.includes(secret), false);
+  assert.equal(redacted.includes('key=[REDACTED]&foo=bar'), true);
+  assert.equal(redacted.includes('"[REDACTED]"'), true);
+});
+
+test('MW helpers: classifyMerriamWebsterHttpResponse distinguishes entries, suggestions, not_found, wrong_edition, invalid_key, rate_limited, and upstream_error', () => {
+  const entries = classifyMerriamWebsterHttpResponse(200, JSON.stringify([{ meta: { id: 'apple' } }]));
+  assert.equal(entries.kind, 'entries');
+
+  const suggestions = classifyMerriamWebsterHttpResponse(200, JSON.stringify(['apple', 'apply', 'bad!@#', 'apt']));
+  assert.equal(suggestions.kind, 'suggestions');
+  if (suggestions.kind === 'suggestions') {
+    assert.deepEqual(suggestions.suggestions, ['apple', 'apply', 'apt']);
+  }
+
+  assert.equal(classifyMerriamWebsterHttpResponse(200, '[]').kind, 'not_found');
+
+  const wrongEdition = classifyMerriamWebsterHttpResponse(
+    200,
+    'Invalid API key. Not subscribed for this reference.'
+  );
+  assert.equal(wrongEdition.kind, 'wrong_edition');
+
+  assert.equal(classifyMerriamWebsterHttpResponse(200, 'Key is required.').kind, 'invalid_key');
+  assert.equal(classifyMerriamWebsterHttpResponse(401, 'Unauthorized').kind, 'invalid_key');
+  assert.equal(classifyMerriamWebsterHttpResponse(403, 'Forbidden').kind, 'invalid_key');
+  assert.equal(classifyMerriamWebsterHttpResponse(429, 'Too many requests').kind, 'rate_limited');
+  assert.equal(classifyMerriamWebsterHttpResponse(500, 'Internal Server Error').kind, 'upstream_error');
+  assert.equal(classifyMerriamWebsterHttpResponse(200, '<html>error</html>').kind, 'upstream_error');
+});
+
+test('MW helpers: pickPrimaryMwFailureReason prioritizes actionable failures over not_found', () => {
+  assert.equal(pickPrimaryMwFailureReason([]), 'upstream_error');
+  assert.equal(pickPrimaryMwFailureReason(['not_found', 'invalid_key']), 'invalid_key');
+  assert.equal(pickPrimaryMwFailureReason(['not_found', 'wrong_edition']), 'wrong_edition');
+  assert.equal(pickPrimaryMwFailureReason(['timeout', 'rate_limited']), 'rate_limited');
+  assert.equal(pickPrimaryMwFailureReason(['not_found', 'translation_failed']), 'translation_failed');
+  assert.equal(pickPrimaryMwFailureReason(['not_found']), 'not_found');
+});
+
+test('MW helpers: buildMerriamWebsterFallbackSourceLabel produces truthful labels for all states', () => {
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', forceAI: true, hasMwKey: true }),
+    'Gemini AI 深度解析（手動切換 AI 模式）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: false }),
+    'Gemini AI 智能解析'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'not_found' }),
+    'Gemini AI 智能解析（韋氏辭典未收錄 · AI 自動備援）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'invalid_key' }),
+    'Gemini AI 智能解析（韋氏 API 金鑰無效 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'wrong_edition' }),
+    'Gemini AI 智能解析（韋氏 API 金鑰與辭典版本不符 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'rate_limited' }),
+    'Gemini AI 智能解析（韋氏 API 配額達上限 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'timeout' }),
+    'Gemini AI 智能解析（韋氏 API 連線逾時 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'network_error' }),
+    'Gemini AI 智能解析（韋氏 API 連線失敗 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'upstream_error' }),
+    'Gemini AI 智能解析（韋氏服務暫時異常 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({ targetSource: 'ai', hasMwKey: true, mwFailureReason: 'translation_failed' }),
+    'Gemini AI 智能解析（韋氏釋義中譯失敗 · 已自動降級 AI）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({
+      targetSource: 'ai',
+      hasMwKey: true,
+      mwFailureReason: 'invalid_key',
+      inflectedBase: 'run'
+    }),
+    'Gemini AI 智能解析（韋氏 API 金鑰無效 · 偵測「run」之變形）'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({
+      targetSource: 'dictionary',
+      hasMwKey: true,
+      mwFailureReason: 'wrong_edition'
+    }),
+    '韋氏 API 金鑰與辭典版本不符 · 雙語辭典備援 (Google Dictionary)'
+  );
+  assert.equal(
+    buildMerriamWebsterFallbackSourceLabel({
+      targetSource: 'dictionary',
+      hasMwKey: false,
+      cambridgeBlocked: true
+    }),
+    '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由雙語辭典備援'
+  );
 });
