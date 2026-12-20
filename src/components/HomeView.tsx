@@ -1078,7 +1078,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <section className="vm-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative overflow-hidden">
           <div className="flex items-center gap-3.5 sm:gap-4 relative z-10 min-w-0">
             <img
-              src="/assets/ui/mascot-logo.png"
+              src="/vocabmin-icon.png"
               alt="VocabMin 吉祥物"
               width={56}
               height={56}

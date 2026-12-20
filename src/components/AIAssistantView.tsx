@@ -853,7 +853,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           <div className="flex items-center gap-3.5">
             <img
-              src="/assets/ui/mascot-logo.png"
+              src="/vocabmin-icon.png"
               alt="VocabMin AI 吉祥物"
               width={48}
               height={48}

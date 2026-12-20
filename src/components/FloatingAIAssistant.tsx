@@ -419,7 +419,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
           <div className="px-4 py-3 bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
               <img
-                src="/assets/ui/mascot-logo.png"
+                src="/vocabmin-icon.png"
                 alt="VocabMin 助教"
                 width={32}
                 height={32}

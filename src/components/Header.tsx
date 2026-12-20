@@ -54,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <div className="w-10 h-10 shrink-0 rounded-2xl overflow-hidden shadow-md shadow-indigo-500/20 ring-1 ring-black/5 dark:ring-white/10 group-hover:scale-105 transition-transform duration-200 bg-indigo-100 dark:bg-indigo-950">
             <img
-              src="/assets/ui/mascot-logo.png"
+              src="/vocabmin-icon.png"
               alt="VocabMin 吉祥物"
               width={40}
               height={40}

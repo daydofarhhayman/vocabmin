@@ -71,7 +71,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className="flex-1 space-y-5 text-center lg:text-left">
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/80 dark:bg-slate-800/80 border border-indigo-200/70 dark:border-indigo-700/60 text-indigo-600 dark:text-indigo-300 text-xs font-bold tracking-wide shadow-xs backdrop-blur-md">
             <img
-              src="/assets/ui/mascot-logo.png"
+              src="/vocabmin-icon.png"
               alt="VocabMin"
               width={20}
               height={20}
