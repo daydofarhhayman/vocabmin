@@ -20,6 +20,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { APP_VERSION } from '../src/data/changelog';
 
 // Provide a minimal in-memory localStorage stub BEFORE importing storage.ts
 const mockStore = new Map<string, string>();
@@ -1494,4 +1497,230 @@ test('MW helpers: buildMerriamWebsterFallbackSourceLabel produces truthful label
     }),
     '劍橋官網防爬蟲攔截 (HTTP 403) · 已自動由雙語辭典備援'
   );
+});
+
+test('Phase 0 guard: APP_VERSION matches package.json version', () => {
+  const pkgPath = path.resolve(process.cwd(), 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  assert.equal(APP_VERSION, pkg.version);
+});
+
+test('Phase 1 guard: i18n zh/en dictionaries have 100% key parity, non-empty values, and matching interpolation vars', async () => {
+  const { ZH_DICT, EN_DICT } = await import('../src/i18n/index.tsx');
+  const zhKeys = Object.keys(ZH_DICT).sort();
+  const enKeys = Object.keys(EN_DICT).sort();
+  assert.deepEqual(enKeys, zhKeys, 'zh and en dictionary keys must match exactly');
+
+  const extractVars = (s: string) => Array.from(s.matchAll(/\{([a-zA-Z0-9_]+)\}/g)).map((m) => m[1]).sort();
+  for (const k of zhKeys as Array<keyof typeof ZH_DICT>) {
+    assert.ok(ZH_DICT[k].trim().length > 0, `ZH key "${k}" must not be empty`);
+    assert.ok(EN_DICT[k].trim().length > 0, `EN key "${k}" must not be empty`);
+    assert.deepEqual(
+      extractVars(EN_DICT[k]),
+      extractVars(ZH_DICT[k]),
+      `Interpolation variables mismatch for key "${k}"`
+    );
+  }
+});
+
+test('Phase 1 guard: settings payload and Notion accents comply with firestore.rules whitelist', async () => {
+  const { DEFAULT_SETTINGS } = await import('../src/services/storage');
+  const { resolveNotionAccent, NOTION_ACCENTS } = await import('../src/utils/accent');
+  const {
+    sanitizeSettingsForCloud,
+    ALLOWED_ACCENT_COLORS,
+    ALLOWED_THEME_STYLES,
+    ALLOWED_FONT_SIZES,
+    ALLOWED_SETTINGS_KEYS
+  } = await import('../src/contexts/SettingsContext');
+
+  for (const accent of NOTION_ACCENTS) {
+    assert.ok(ALLOWED_ACCENT_COLORS.has(accent.key), `Notion accent "${accent.key}" must be in firestore whitelist`);
+  }
+  assert.equal(resolveNotionAccent('indigo'), 'indigo');
+  assert.equal(resolveNotionAccent('mocha'), 'mocha');
+  assert.equal(resolveNotionAccent('emerald'), 'emerald');
+  assert.equal(resolveNotionAccent('sunset'), 'indigo');
+  assert.equal(resolveNotionAccent('rose'), 'indigo');
+
+  const cloudPayload = sanitizeSettingsForCloud({
+    ...DEFAULT_SETTINGS,
+    geminiApiKey: 'AIzaSECRET_SHOULD_STRIP',
+    merriamWebsterApiKey: 'mw-secret-strip',
+    accentColor: 'blue' as any,
+    themeStyle: 'notion' as any,
+    fontSize: 'huge' as any
+  });
+
+  assert.equal('geminiApiKey' in cloudPayload, false);
+  assert.equal('merriamWebsterApiKey' in cloudPayload, false);
+  for (const k of Object.keys(cloudPayload)) {
+    assert.ok(ALLOWED_SETTINGS_KEYS.has(k), `Unexpected cloud settings key: ${k}`);
+  }
+  assert.ok(ALLOWED_ACCENT_COLORS.has(cloudPayload.accentColor));
+  assert.ok(ALLOWED_THEME_STYLES.has(cloudPayload.themeStyle));
+  assert.ok(ALLOWED_FONT_SIZES.has(cloudPayload.fontSize));
+});
+
+test('Phase 1 guard: static hygiene check (invalid CSS classes & pending i18n allowlist)', () => {
+  const PENDING_CLEANUP_FILES = new Set<string>([]);
+
+  const BAD_PATTERNS = ['py-0.2', 'custom-scrollbar', 'scrollbar-none', 'drop-indicator-pulse', 'hover:${'];
+  const srcDir = path.resolve(process.cwd(), 'src');
+
+  const walk = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walk(full));
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+
+  for (const file of walk(srcDir)) {
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    if (PENDING_CLEANUP_FILES.has(rel)) continue;
+    const content = fs.readFileSync(file, 'utf8');
+    for (const pat of BAD_PATTERNS) {
+      assert.equal(content.includes(pat), false, `Found forbidden class/pattern "${pat}" in ${rel}`);
+    }
+  }
+});
+
+test('Phase 2: categoryHelpers deterministic root color, MRU sort, and empty new-account categories', async () => {
+  const { getCategoryColor, buildCategoryMetas, parseTvDraftLines } = await import('../src/utils/categoryHelpers');
+  const { DEFAULT_SETTINGS, getAllWordCategories, DEFAULT_CATEGORIES } = await import('../src/services/storage');
+
+  // Same root shares same deterministic Notion tag color
+  assert.deepEqual(getCategoryColor('The Bear/S1'), getCategoryColor('The Bear/S2'));
+  assert.deepEqual(getCategoryColor('The Bear/S1'), getCategoryColor('the bear / E03'));
+
+  // New accounts default to empty categories, while undefined falls back to legacy DEFAULT_CATEGORIES
+  assert.deepEqual(DEFAULT_SETTINGS.customCategories, []);
+  assert.deepEqual(getAllWordCategories([], { ...DEFAULT_SETTINGS, customCategories: [] }), []);
+  assert.deepEqual(
+    getAllWordCategories([], { ...DEFAULT_SETTINGS, customCategories: undefined }),
+    DEFAULT_CATEGORIES
+  );
+
+  // MRU sorting puts most recently added word category first
+  const words: any[] = [
+    { id: '1', term: 'alpha', pos: 'n.', def: '甲', category: 'Old Show', level: 0, interval: 1, easeFactor: 2.5, timestamp: 1000, lastReview: 0, nextReview: 0 },
+    { id: '2', term: 'beta', pos: 'n.', def: '乙', category: 'The Bear/S1', level: 0, interval: 1, easeFactor: 2.5, timestamp: 5000, lastReview: 0, nextReview: 0 }
+  ];
+  const { metas } = buildCategoryMetas(['Old Show', 'The Bear/S1', 'Brand New'], words, 10000);
+  assert.equal(metas[0].name, 'The Bear/S1');
+  assert.equal(metas[1].name, 'Old Show');
+  assert.equal(metas[2].name, 'Brand New');
+  assert.equal(metas[2].count, 0);
+
+  // Relaxed TV draft parser handles slang, digits, punctuation, and dash notes
+  const parsed = parseTvDraftLines(`
+    - call it a day
+    cut someone some slack - go easy on them
+    what's up?
+    24/7 all day
+    純中文備註忽略
+    CALL IT A DAY
+  `);
+  assert.equal(parsed.length, 4);
+  assert.equal(parsed[0].term, 'call it a day');
+  assert.equal(parsed[1].term, 'cut someone some slack');
+  assert.equal(parsed[1].note, 'go easy on them');
+  assert.equal(parsed[2].term, "what's up?");
+  assert.equal(parsed[3].term, '24/7 all day');
+});
+
+test('Phase 2: safe merge transfers words BEFORE deleting source & user-scoped draft clears on logout', async () => {
+  const {
+    executeSafeCategoryMerge,
+    saveLastCategory,
+    loadLastCategory,
+    saveBatchDraft,
+    loadBatchDraft,
+    clearUserUiEphemeral
+  } = await import('../src/utils/categoryHelpers');
+
+  const ops: string[] = [];
+  await executeSafeCategoryMerge({
+    sourceCategory: 'Bear S1E1',
+    targetCategory: 'The Bear/S1',
+    words: [
+      { id: '1', term: 'yes chef', pos: 'phr.', def: '收到主廚', category: 'Bear S1E1', level: 0, interval: 1, easeFactor: 2.5, timestamp: 1, lastReview: 0, nextReview: 0 },
+      { id: '2', term: 'behind', pos: 'adv.', def: '借過', category: 'Bear S1E1', level: 0, interval: 1, easeFactor: 2.5, timestamp: 2, lastReview: 0, nextReview: 0 }
+    ],
+    onBatchUpdateTermsCategory: (terms, target) => {
+      ops.push(`move:${terms.length}->${target}`);
+    },
+    onDeleteCategory: (name, opts) => {
+      ops.push(`delete:${name}:silent=${Boolean(opts?.silent)}`);
+    }
+  });
+  assert.deepEqual(ops, ['move:2->The Bear/S1', 'delete:Bear S1E1:silent=true']);
+
+  saveLastCategory('The Bear/S1', 'uid-A');
+  saveBatchDraft('nail it\ncall it', 'uid-A');
+  assert.equal(loadLastCategory('uid-A'), 'The Bear/S1');
+  assert.equal(loadLastCategory('uid-B'), '未分類');
+  assert.equal(loadBatchDraft('uid-B'), '');
+  clearUserUiEphemeral('uid-A');
+  assert.equal(loadLastCategory('uid-A'), '未分類');
+  assert.equal(loadBatchDraft('uid-A'), '');
+});
+
+test('Phase 3 (I2): structured quiz options live-project zh <-> en without reshuffling', async () => {
+  const { buildStructuredQuizOptions, projectStructuredOptions } = await import('../src/utils/studyOptions');
+  const sampleWords: any[] = [
+    { id: 'w1', term: 'nail it', pos: 'phr.', def: '表現超棒', defEn: 'to do something brilliantly', level: 0, interval: 1, easeFactor: 2.5, timestamp: 1, lastReview: 0, nextReview: 0 },
+    { id: 'w2', term: 'fluke', pos: 'n.', def: '僥倖', defEn: 'an unlikely stroke of luck', level: 0, interval: 1, easeFactor: 2.5, timestamp: 2, lastReview: 0, nextReview: 0 },
+    { id: 'w3', term: 'bail', pos: 'v.', def: '中途閃人', defEn: 'to leave abruptly', level: 0, interval: 1, easeFactor: 2.5, timestamp: 3, lastReview: 0, nextReview: 0 },
+    { id: 'w4', term: 'legit', pos: 'adj.', def: '正宗可靠的', defEn: 'genuine and reliable', level: 0, interval: 1, easeFactor: 2.5, timestamp: 4, lastReview: 0, nextReview: 0 }
+  ];
+  const byId = new Map(sampleWords.map((w) => [w.id, w]));
+  const built = buildStructuredQuizOptions(sampleWords[0], sampleWords);
+  assert.equal(built.refs.length, 4);
+  const zhOpts = projectStructuredOptions(built.refs, byId, 'zh');
+  const enOpts = projectStructuredOptions(built.refs, byId, 'en');
+  assert.equal(zhOpts[built.correctOptionIndex], '表現超棒');
+  assert.equal(enOpts[built.correctOptionIndex], 'to do something brilliantly');
+  assert.notEqual(zhOpts.join('|'), enOpts.join('|'));
+});
+
+test('Phase 4 (I3): formatDictSourceText honestly separates EN dictionary vs ZH translation source', async () => {
+  const { formatDictSourceText } = await import('../src/components/ui/DictSourceBadge');
+
+  const mwAiZh = formatDictSourceText({
+    source: 'merriam-webster',
+    dictionaryEdition: 'learners',
+    translationProvider: 'ai'
+  }, 'zh');
+  assert.ok(mwAiZh.enLabel.includes('韋氏學習者辭典'));
+  assert.ok(mwAiZh.zhLabel.includes('AI 輔助翻譯'));
+
+  const mwMtEn = formatDictSourceText({
+    source: 'merriam-webster',
+    dictionaryEdition: 'collegiate',
+    translationProvider: 'mt'
+  }, 'en');
+  assert.ok(mwMtEn.enLabel.includes('Collegiate'));
+  assert.ok(mwMtEn.zhLabel.includes('Machine-translated'));
+
+  const aiOnly = formatDictSourceText({ source: 'ai', inflectedBase: 'run' }, 'en');
+  assert.equal(aiOnly.tone, 'ai');
+  assert.ok(aiOnly.zhLabel.includes('run'));
+});
+
+test('Phase 5 regression: getWordSecondaryDef does not duplicate ZH when defEn is empty', async () => {
+  const { getWordDisplayDef, getWordSecondaryDef } = await import('../src/utils/wordLang');
+  const zhOnly = { def: '正宗的', defEn: '' };
+  assert.equal(getWordDisplayDef(zhOnly, 'en'), '正宗的');
+  assert.equal(getWordSecondaryDef(zhOnly, 'en'), undefined);
+  assert.equal(getWordSecondaryDef(zhOnly, 'zh'), undefined);
+
+  const bilingual = { def: '正宗的', defEn: 'genuine and reliable' };
+  assert.equal(getWordDisplayDef(bilingual, 'en'), 'genuine and reliable');
+  assert.equal(getWordSecondaryDef(bilingual, 'en'), '正宗的');
+  assert.equal(getWordDisplayDef(bilingual, 'zh'), '正宗的');
+  assert.equal(getWordSecondaryDef(bilingual, 'zh'), 'genuine and reliable');
 });

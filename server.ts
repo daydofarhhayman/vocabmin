@@ -1045,8 +1045,10 @@ async function handleAIAssistantRequest(req: any, res: any) {
       rawInputWords = [],
       currentArticle = null,
       screenContext = null,
-      quizWords = []
+      quizWords = [],
+      uiLang = 'zh'
     } = req.body;
+    const isEnUi = uiLang === 'en';
 
     const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
 
@@ -1055,7 +1057,7 @@ async function handleAIAssistantRequest(req: any, res: any) {
         error: '尚未配置 Google Gemini API Key',
         reason: 'NO_API_KEY',
         details: '伺服器未檢測到 GEMINI_API_KEY，且請求中未附帶個人 API Key。',
-        suggestion: '請點擊右上角「設定 > 雲端同步與帳號」填入您的 Google Gemini API Key。',
+        suggestion: '請點擊右上角「設定 > 進階金鑰」填入您的 Google Gemini API Key。',
         reply: '目前尚未設定 Google Gemini API Key。請前往右上角「設定」輸入金鑰後即可啟用 AI 語言助手！',
         words: []
       });
@@ -1585,7 +1587,9 @@ ${STRICT_LANGUAGE_RULE}`;
 
     const tutorSystemInstruction = `你是 VocabMin AI 首席英語學習家教與隨身語言助教。
 你的任務是精準理解使用者的問題，提供條理分明、深入淺出、零幻覺的專業解答。
-${STRICT_LANGUAGE_RULE}
+${isEnUi
+  ? '### UI LANGUAGE RULE (uiLang=en):\nDefault to clear, natural English for your explanations and feedback. However, if the user writes or explicitly asks in Chinese in their current message, reply in natural Traditional Chinese (Taiwan usage).'
+  : STRICT_LANGUAGE_RULE}
 
 ### 回答準則：
 1. **緊扣問題核心**：直接回答使用者的問題（如文法解析、句意翻譯、單字比較、記憶方法、學習建議、文章段落解讀、測驗題目解析）。若使用者詢問單字數量、待複習數、分類分布或字庫有哪些字，請直接根據下方「使用者目前學習狀態與字庫摘要」精準回答。
@@ -2071,6 +2075,8 @@ app.post('/api/ai/article-lookup', async (req, res) => {
           status: isInflected ? 'inflected' : 'valid',
           baseForm: isInflected ? mwParsed.baseForm : undefined,
           inflectionType: isInflected ? mwParsed.inflectionType : undefined,
+          dictionaryEdition: mwParsed.dictionaryEdition || 'learners',
+          translationProvider: mwParsed.translationProvider || 'mt',
           pos: primary.pos || 'n.',
           def: primary.def,
           defEn: primary.defEn || '',
@@ -3319,6 +3325,8 @@ export interface WordAllMeaningsPayload {
   meanings: any[];
   source: 'merriam-webster' | 'cambridge' | 'ai' | 'dictionary' | 'validator' | 'fallback';
   sourceLabel: string;
+  dictionaryEdition?: 'learners' | 'collegiate' | 'google' | 'cambridge' | 'ai';
+  translationProvider?: 'ai' | 'mt' | 'native' | 'google';
   cambridgeBlocked?: boolean;
   mwConfigured?: boolean;
   mwFallbackReason?: MerriamWebsterFailureReason;
@@ -3568,6 +3576,8 @@ app.post('/api/ai/word-all-meanings', async (req, res) => {
             suggestions: [],
             meanings: mwParsed.meanings,
             source: 'merriam-webster',
+            dictionaryEdition: mwParsed.dictionaryEdition || 'learners',
+            translationProvider: mwParsed.translationProvider || 'mt',
             cambridgeBlocked: false,
             mwConfigured: true,
             sourceLabel: isInflected
@@ -4021,13 +4031,14 @@ Return a JSON object conforming to the schema.`;
 
 // API: Article Sentence Grammar & Structure Analysis
 app.post('/api/ai/analyze-sentence', async (req, res) => {
-  const { sentence, forceRefresh } = req.body;
+  const { sentence, forceRefresh, uiLang = 'zh' } = req.body;
   const cleanSentence = (sentence || '').trim();
   if (!cleanSentence) {
     return res.status(400).json({ error: 'Sentence is required' });
   }
 
-  const cacheKey = cleanSentence.toLowerCase();
+  const isEnUi = uiLang === 'en';
+  const cacheKey = `${isEnUi ? 'en' : 'zh'}::${cleanSentence.toLowerCase()}`;
   const cachedSentence = !forceRefresh
     ? getCacheWithTtl<string, any>(sentenceAnalysisCache, cacheKey)
     : undefined;
@@ -4068,7 +4079,18 @@ app.post('/api/ai/analyze-sentence', async (req, res) => {
   }
 
   try {
-    const prompt = `You are a master English grammar teacher and translator.
+    const prompt = isEnUi
+      ? `You are a master English grammar teacher and translator.
+Analyze this English sentence for an intermediate/advanced English learner:
+"${cleanSentence}"
+
+Provide clear, concise structural breakdown in natural English (keeping JSON schema keys unchanged):
+- "sentence": original sentence
+- "translation": natural, high-quality Traditional Chinese translation (for bilingual reference)
+- "grammarBreakdown": clear bullet-point breakdown of key structure in natural English (clauses, tense, modifiers, idioms, tone)
+- "vocabularyNotes": array of key idioms/collocations/words in this sentence with term and concise English explanation
+- "learningTip": one memorable English learning tip, nuance, or sentence pattern application`
+      : `You are a master English grammar teacher and translator.
 Analyze this English sentence for an intermediate/advanced English learner:
 "${cleanSentence}"
 
@@ -4149,7 +4171,8 @@ Provide detailed, insightful structural breakdown in Taiwan Traditional Chinese 
 // API: AI Reading Companion & Tutor (針對當前閱讀文章的深度對話、答疑與助讀)
 app.post('/api/ai/article-chat', async (req, res) => {
   const abortController = createRequestAbortController(res);
-  const { article, messages, userPrompt, selectedContext } = req.body;
+  const { article, messages, userPrompt, selectedContext, uiLang = 'zh' } = req.body;
+  const isEnUi = uiLang === 'en';
   const ai = getAIClient((req.headers['x-gemini-api-key'] as string) || req.body?.apiKey);
   if (!ai) {
     return res.status(503).json({
@@ -4179,7 +4202,7 @@ app.post('/api/ai/article-chat', async (req, res) => {
       cleanSelectedContext && currentPrompt.includes(cleanSelectedContext)
     );
 
-    const systemInstruction = `You are "VocabMin AI 閱讀伴讀導師" (VocabMin Reading Companion & English Tutor), an inspiring, erudite, and friendly bilingual English reading teacher and literary coach.
+    const systemInstruction = `You are "VocabMin AI 閱讀伴讀導師" (VocabMin Reading Companion & English Tutor), an inspiring, erudite, and friendly bilingual English reading teacher and literary coach.${isEnUi ? '\nRespond in clear, natural English by default; if the user explicitly writes or asks in Chinese, reply in natural Traditional Chinese (Taiwan usage).' : ''}
 The learner is currently reading this English article in the reader app:
 
 【文章標題】: ${articleTitle}

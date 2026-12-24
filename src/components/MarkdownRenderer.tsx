@@ -70,11 +70,7 @@ function renderInlineTokens(tokens: InlineToken[], isUser?: boolean): React.Reac
         return (
           <strong
             key={idx}
-            className={`font-semibold ${
-              isUser
-                ? 'text-white'
-                : 'text-slate-900 dark:text-slate-50'
-            }`}
+            className={`font-semibold ${isUser ? 'text-white' : 'text-ink'}`}
           >
             {token.text}
           </strong>
@@ -83,9 +79,7 @@ function renderInlineTokens(tokens: InlineToken[], isUser?: boolean): React.Reac
         return (
           <strong
             key={idx}
-            className={`font-semibold italic ${
-              isUser ? 'text-white' : 'text-slate-900 dark:text-slate-50'
-            }`}
+            className={`font-semibold italic ${isUser ? 'text-white' : 'text-ink'}`}
           >
             {token.text}
           </strong>
@@ -103,7 +97,7 @@ function renderInlineTokens(tokens: InlineToken[], isUser?: boolean): React.Reac
             className={`px-1.5 py-0.5 mx-0.5 rounded font-mono text-[11px] font-medium ${
               isUser
                 ? 'bg-white/20 text-white border border-white/30'
-                : 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60'
+                : 'bg-surface-subtle text-accent-text border border-border-subtle'
             }`}
           >
             {token.text}
@@ -124,8 +118,8 @@ function renderInlineTokens(tokens: InlineToken[], isUser?: boolean): React.Reac
             rel="noopener noreferrer"
             className={`underline underline-offset-2 ${
               isUser
-                ? 'text-white hover:text-indigo-100'
-                : 'text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300'
+                ? 'text-white hover:opacity-80'
+                : 'text-accent-text hover:underline'
             }`}
           >
             {token.text}
@@ -325,7 +319,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                     className={`font-bold text-sm sm:text-base mt-2.5 mb-1 pb-1 border-b ${
                       isUser
                         ? 'text-white border-white/20'
-                        : 'text-slate-900 dark:text-slate-100 border-slate-200 dark:border-slate-700/80'
+                        : 'text-ink border-border-subtle'
                     }`}
                   >
                     {contentNode}
@@ -336,7 +330,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                   <h2
                     key={idx}
                     className={`font-bold text-xs sm:text-sm mt-2 mb-1 ${
-                      isUser ? 'text-white' : 'text-slate-900 dark:text-slate-100'
+                      isUser ? 'text-white' : 'text-ink'
                     }`}
                   >
                     {contentNode}
@@ -348,7 +342,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                   <h3
                     key={idx}
                     className={`font-semibold text-xs mt-1.5 mb-0.5 ${
-                      isUser ? 'text-white' : 'text-indigo-900 dark:text-indigo-300'
+                      isUser ? 'text-white' : 'text-ink'
                     }`}
                   >
                     {contentNode}
@@ -381,7 +375,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                 className={`my-1.5 pl-3 py-1 border-l-3 rounded-r-lg text-xs italic ${
                   isUser
                     ? 'border-white/60 bg-white/10 text-white/95'
-                    : 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-slate-700 dark:text-slate-300'
+                    : 'border-border-strong bg-surface-subtle text-ink-secondary'
                 }`}
               >
                 {block.lines.map((qLine, qIdx) => (
@@ -394,7 +388,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             return (
               <ul
                 key={idx}
-                className={`space-y-1 my-1.5 pl-4 text-xs list-disc marker:text-indigo-500 dark:marker:text-indigo-400 ${
+                className={`space-y-1 my-1.5 pl-4 text-xs list-disc marker:text-ink-muted ${
                   isUser ? 'marker:text-white/80' : ''
                 }`}
               >
@@ -413,7 +407,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                 className={`space-y-1 my-1.5 pl-4 text-xs list-decimal marker:font-semibold ${
                   isUser
                     ? 'marker:text-white'
-                    : 'marker:text-indigo-600 dark:marker:text-indigo-400'
+                    : 'marker:text-ink-muted'
                 }`}
               >
                 {block.items.map((item, itemIdx) => (
@@ -426,12 +420,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 
           case 'table':
             return (
-              <div key={idx} className="my-2 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+              <div key={idx} className="my-2 overflow-x-auto rounded-lg border border-border-subtle">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">
+                    <tr className="bg-surface-subtle text-ink">
                       {block.headers.map((h, hIdx) => (
-                        <th key={hIdx} className="p-2 border-b border-slate-200 dark:border-slate-700 font-semibold">
+                        <th key={hIdx} className="p-2 border-b border-border-subtle font-semibold">
                           {renderInlineTokens(parseInline(h), isUser)}
                         </th>
                       ))}
@@ -441,12 +435,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
                     {block.rows.map((row, rIdx) => (
                       <tr
                         key={rIdx}
-                        className="even:bg-slate-50/50 dark:even:bg-slate-900/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors"
+                        className="even:bg-surface-subtle/50 hover:bg-surface-hover/50 transition-colors"
                       >
                         {row.map((cell, cIdx) => (
                           <td
                             key={cIdx}
-                            className="p-2 border-t border-slate-200/60 dark:border-slate-700/60 text-slate-700 dark:text-slate-300"
+                            className="p-2 border-t border-border-subtle text-ink-secondary"
                           >
                             {renderInlineTokens(parseInline(cell), isUser)}
                           </td>
@@ -463,7 +457,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
               <hr
                 key={idx}
                 className={`my-2.5 border-t ${
-                  isUser ? 'border-white/20' : 'border-slate-200 dark:border-slate-700/80'
+                  isUser ? 'border-white/20' : 'border-border-subtle'
                 }`}
               />
             );

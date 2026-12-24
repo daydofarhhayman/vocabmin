@@ -1,6 +1,8 @@
 import React, { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AlertTriangle } from 'lucide-react';
 import App from './App.tsx';
+import { loadDeviceUiPrefs, translate } from './i18n';
 import './index.css';
 
 interface ErrorBoundaryState {
@@ -18,9 +20,10 @@ class AppErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const lang = loadDeviceUiPrefs().lang;
     return {
       hasError: true,
-      errorMessage: error?.message || '未知錯誤'
+      errorMessage: error?.message || translate(lang, 'error.unknown')
     };
   }
 
@@ -30,16 +33,19 @@ class AppErrorBoundary extends React.Component<
 
   render() {
     if (this.state.hasError) {
+      const lang = loadDeviceUiPrefs().lang;
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
-          <div className="max-w-md w-full p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-4 text-center">
-            <div className="text-3xl">⚠️</div>
-            <h1 className="text-lg font-black">畫面發生暫時性錯誤</h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              請放心，您的單字資料已安全保存在本機或雲端，不會因此遺失。
+        <div className="min-h-screen flex items-center justify-center p-6 bg-canvas text-ink">
+          <div className="max-w-md w-full p-6 rounded-xl bg-surface border border-border-subtle space-y-4 text-center">
+            <div className="w-11 h-11 mx-auto rounded-xl bg-warn-soft text-warn flex items-center justify-center">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <h1 className="text-lg font-semibold">{translate(lang, 'error.boundary_title')}</h1>
+            <p className="text-sm text-ink-secondary leading-relaxed">
+              {translate(lang, 'error.boundary_desc')}
             </p>
             {this.state.errorMessage && (
-              <p className="text-xs font-mono text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 rounded-xl p-2.5 break-words">
+              <p className="text-xs font-mono text-danger bg-danger-soft rounded-lg p-2.5 break-words">
                 {this.state.errorMessage.slice(0, 200)}
               </p>
             )}
@@ -47,16 +53,16 @@ class AppErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={() => this.setState({ hasError: false, errorMessage: '' })}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
+                className="vm-btn-secondary min-h-[44px] sm:min-h-[36px] px-4 text-sm"
               >
-                嘗試恢復
+                {translate(lang, 'error.boundary_recover')}
               </button>
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 transition cursor-pointer"
+                className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-sm"
               >
-                重新整理頁面
+                {translate(lang, 'error.boundary_reload')}
               </button>
             </div>
           </div>

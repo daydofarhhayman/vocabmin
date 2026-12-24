@@ -2,48 +2,52 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Sliders,
+  Palette,
+  BookOpen,
   CloudCheck,
+  KeyRound,
   LogIn,
   LogOut,
-  Info,
+  CloudUpload,
+  RefreshCw,
+  Download,
+  Upload,
+  FileJson,
+  FileSpreadsheet,
+  Lock,
+  Unlock,
+  Volume2,
+  Check,
   ChevronDown,
   ChevronUp,
   History,
-  BookOpen,
-  Palette,
-  Check,
-  Layout,
-  CloudUpload,
-  RefreshCw,
-  ShieldAlert,
-  Lock,
-  Unlock,
-  KeyRound,
-  Download,
-  Upload,
-  FileSpreadsheet,
-  FileJson
+  Info
 } from 'lucide-react';
+import { User } from 'firebase/auth';
 import { AppSettings } from '../types';
 import { useDialogA11y } from '../utils/useDialogA11y';
-import { TRANSLATIONS } from '../utils/translations';
-import { User } from 'firebase/auth';
+import { useI18n } from '../i18n';
 import { CHANGELOG, APP_VERSION } from '../data/changelog';
-import { COLOR_THEMES, HomeAccentColor } from '../utils/homeConfig';
+import { NOTION_ACCENTS, resolveNotionAccent } from '../utils/accent';
+import { tts, speakWithSettings, FormattedVoiceOption } from '../services/tts';
+import { Switch, Badge } from './ui';
+import { ConfirmModal } from './ConfirmModal';
+
+type SettingsTab = 'general' | 'learning' | 'sync' | 'keys';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   settings: AppSettings;
   onUpdateSettings: (settings: Partial<AppSettings>) => void;
+  dailyGoalTarget?: number;
+  onUpdateDailyGoal?: (target: number) => void;
   user: User | null;
   onLogin: () => void;
   onLogout: () => void;
   onSyncCloud: () => void;
   onPullCloud?: () => void;
   onLinkGoogle?: () => void;
-  onOpenAI?: () => void;
-  onOpenCustomizeHome?: () => void;
   onExportJSON?: () => void;
   onExportCSV?: () => void;
   onImportJSON?: (file: File) => void;
@@ -56,967 +60,928 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   settings,
   onUpdateSettings,
+  dailyGoalTarget,
+  onUpdateDailyGoal,
   user,
   onLogin,
   onLogout,
   onSyncCloud,
   onPullCloud,
   onLinkGoogle,
-  onOpenCustomizeHome,
   onExportJSON,
   onExportCSV,
   onImportJSON,
   wordsCount,
   isSyncing
 }) => {
-  const t = TRANSLATIONS[settings.lang];
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [isEditingApiKey, setIsEditingApiKey] = useState(false);
-  const [draftApiKey, setDraftApiKey] = useState(settings.geminiApiKey || '');
-  const [isEditingMwApiKey, setIsEditingMwApiKey] = useState(false);
-  const [draftMwApiKey, setDraftMwApiKey] = useState(settings.merriamWebsterApiKey || '');
+  const { t, lang } = useI18n();
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [draftNickname, setDraftNickname] = useState(settings.appNickname ?? 'VocabMin');
+  const [isEditingGemini, setIsEditingGemini] = useState(false);
+  const [draftGemini, setDraftGemini] = useState(settings.geminiApiKey || '');
+  const [isEditingMw, setIsEditingMw] = useState(false);
+  const [draftMw, setDraftMw] = useState(settings.merriamWebsterApiKey || '');
+  const [clearKeyTarget, setClearKeyTarget] = useState<'gemini' | 'mw' | null>(null);
+  const [voices, setVoices] = useState<FormattedVoiceOption[]>([]);
+  const [showChangelog, setShowChangelog] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) {
-      setShowAdvanced(false);
-      setIsEditingApiKey(false);
-      setIsEditingMwApiKey(false);
-    }
-    setDraftApiKey(settings.geminiApiKey || '');
-    setDraftMwApiKey(settings.merriamWebsterApiKey || '');
-  }, [isOpen, settings.geminiApiKey, settings.merriamWebsterApiKey]);
-
+  const nicknameTimerRef = useRef<number | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogA11y(isOpen, onClose, dialogRef);
 
+  useEffect(() => {
+    setVoices(tts.getFormattedEnglishVoices(lang));
+    return tts.subscribeVoices(() => {
+      setVoices(tts.getFormattedEnglishVoices(lang));
+    });
+  }, [lang]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsEditingGemini(false);
+      setIsEditingMw(false);
+      setClearKeyTarget(null);
+      if (nicknameTimerRef.current) {
+        window.clearTimeout(nicknameTimerRef.current);
+        nicknameTimerRef.current = null;
+      }
+    }
+    setDraftNickname(settings.appNickname ?? 'VocabMin');
+    setDraftGemini(settings.geminiApiKey || '');
+    setDraftMw(settings.merriamWebsterApiKey || '');
+  }, [isOpen, settings.appNickname, settings.geminiApiKey, settings.merriamWebsterApiKey]);
+
   if (!isOpen) return null;
 
-  const maskedKey = settings.geminiApiKey
-    ? `${settings.geminiApiKey.slice(0, 6)}${'•'.repeat(Math.max(8, Math.min(18, settings.geminiApiKey.length - 10)))}${settings.geminiApiKey.slice(-4)}`
-    : '';
-  const maskedMwKey = settings.merriamWebsterApiKey
-    ? `${settings.merriamWebsterApiKey.slice(0, 6)}${'•'.repeat(Math.max(8, Math.min(16, settings.merriamWebsterApiKey.length - 10)))}${settings.merriamWebsterApiKey.slice(-4)}`
-    : '';
+  const activeAccent = resolveNotionAccent(settings.accentColor);
+
+  const handleNicknameChange = (val: string) => {
+    setDraftNickname(val);
+    if (nicknameTimerRef.current) window.clearTimeout(nicknameTimerRef.current);
+    nicknameTimerRef.current = window.setTimeout(() => {
+      onUpdateSettings({ appNickname: val.trim() || 'VocabMin' });
+    }, 400);
+  };
+
+  const maskSecret = (val?: string) => {
+    if (!val) return '';
+    if (val.length <= 10) return '••••••••';
+    return `${val.slice(0, 6)}${'•'.repeat(Math.min(14, val.length - 10))}${val.slice(-4)}`;
+  };
+
+  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'general', label: t('settings.tab_general'), icon: <Palette className="w-4 h-4 shrink-0" /> },
+    { id: 'learning', label: t('settings.tab_learning'), icon: <Sliders className="w-4 h-4 shrink-0" /> },
+    { id: 'sync', label: t('settings.tab_sync'), icon: <CloudCheck className="w-4 h-4 shrink-0" /> },
+    { id: 'keys', label: t('settings.tab_keys'), icon: <KeyRound className="w-4 h-4 shrink-0" /> }
+  ];
+
+  const TYPE_BADGE_TONE: Record<string, 'accent' | 'danger' | 'success' | 'warn'> = {
+    feat: 'accent',
+    fix: 'danger',
+    improve: 'success',
+    breaking: 'warn'
+  };
+
+  const TYPE_LABEL = (type: string) => {
+    if (type === 'fix') return t('settings.changelog_fix');
+    if (type === 'improve') return t('settings.changelog_improve');
+    if (type === 'breaking') return t('settings.changelog_breaking');
+    return t('settings.changelog_feat');
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm animate-enter">
+    <>
       <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label="系統設定"
-        className="vm-modal-surface max-w-xl w-full p-5 sm:p-7 max-h-[90vh] flex flex-col focus:outline-none"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
+        onClick={onClose}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-700 mb-4 flex-shrink-0">
-          <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-black text-xl">
-            <Sliders className="w-5 h-5" />
-            <span>{t.title_settings}</span>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
-            title="關閉"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Content - Categorized Settings */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar space-y-4 pr-1">
-          {/* ── 1. 雲端同步與帳號 (Cloud & Account) ── */}
-          <div className="p-4 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
-              <CloudCheck className="w-4 h-4" />
-              <span>{t.sec_cloud}</span>
-            </h4>
-
-            {user ? (
-              user.isAnonymous ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-sm font-bold text-slate-800 dark:text-white block flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-purple-500 animate-pulse"></span>
-                        <span>訪客體驗帳號 (匿名登入)</span>
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">目前以匿名訪客身分體驗，進度暫存於此裝置</span>
-                    </div>
-                    <button
-                      onClick={onLogout}
-                      className="px-3 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold hover:bg-slate-300 transition flex items-center gap-1"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>登出</span>
-                    </button>
-                  </div>
-                  {onLinkGoogle && (
-                    <div className="p-3 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 rounded-xl flex items-center justify-between">
-                      <div className="text-xs text-purple-700 dark:text-purple-300">
-                        想要跨裝置保留單字庫？立即綁定 Google 帳號！
-                      </div>
-                      <button
-                        onClick={onLinkGoogle}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 flex-shrink-0"
-                      >
-                        <LogIn className="w-3.5 h-3.5" />
-                        <span>綁定 Google</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-sm font-bold text-slate-800 dark:text-white block">
-                        {user.displayName || user.email}
-                      </span>
-                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                          雲端自動同步已啟用
-                        </span>
-                        {wordsCount !== undefined && (
-                          <span>• 本機單字：{wordsCount} 個</span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      onClick={onLogout}
-                      className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-700/60 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold transition flex items-center gap-1"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>登出</span>
-                    </button>
-                  </div>
-                </div>
-              )
-            ) : (
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-sm font-bold text-slate-800 dark:text-white block">
-                    訪客本機模式 (Guest)
-                  </span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">登入後可跨裝置同步單字庫與閱讀進度</span>
-                </div>
-                <button
-                  onClick={onLogin}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md transition flex items-center gap-1.5"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Google 登入</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* ── 2. 閱讀與字典設定 (Reading & Dictionary) ── */}
-          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <BookOpen className="w-4 h-4 text-indigo-500" />
-              <span>閱讀與字典設定</span>
-            </h4>
-
-            {/* Article Reader AI Lookup Mode */}
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  文章閱讀 AI 查詢模式
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {settings.autoAILookup ? '點擊單字立即自動查詢 AI（耗用額度）' : '點擊單字後手動按鈕查詢（節省額度）'}
-                </span>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ autoAILookup: false })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    !settings.autoAILookup
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  手動查詢
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ autoAILookup: true })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    settings.autoAILookup
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  自動查詢
-                </button>
-              </div>
-            </div>
-
-            {/* Cambridge Dictionary Language */}
-            <div className="pt-2 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  劍橋字典語言版本
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {(settings.cambridgeLang ?? 'en') === 'zh-tw' ? '開啟英漢雙語繁中頁面' : '開啟英英完整頁面'}
-                </span>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ cambridgeLang: 'en' })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    (settings.cambridgeLang ?? 'en') === 'en'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  英文版
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ cambridgeLang: 'zh-tw' })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    settings.cambridgeLang === 'zh-tw'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  英漢雙語
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* ── 3. 複習與測驗設定 (Review & Quiz) ── */}
-          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <Sliders className="w-4 h-4 text-indigo-500" />
-              <span>{t.sec_review}</span>
-            </h4>
-
-            {/* Review limit */}
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  {t.opt_review_limit}
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">{t.desc_review_limit}</span>
-              </div>
-              <select
-                value={settings.reviewLimit}
-                onChange={(e) => onUpdateSettings({ reviewLimit: parseInt(e.target.value) })}
-                className="p-2 rounded-xl bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600 text-xs font-bold focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
+        <div
+          ref={dialogRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('settings.title')}
+          onClick={(e) => e.stopPropagation()}
+          className="vm-modal-surface max-w-3xl w-full h-[90dvh] sm:h-[620px] sm:max-h-[90dvh] flex flex-col sm:flex-row overflow-hidden rounded-b-none rounded-t-2xl sm:rounded-xl pb-safe sm:pb-0 focus:outline-none"
+        >
+          {/* Sidebar (Desktop) / Top Tab Strip (Mobile) */}
+          <aside className="sm:w-52 shrink-0 bg-surface-subtle border-b sm:border-b-0 sm:border-r border-border-subtle flex flex-col">
+            <div className="flex items-center justify-between px-4 py-3.5 sm:py-4">
+              <h2 className="text-sm font-semibold text-ink">{t('settings.title')}</h2>
+              <button
+                type="button"
+                aria-label={t('common.close')}
+                onClick={onClose}
+                className="vm-btn-ghost sm:hidden min-w-[44px] min-h-[44px] -mr-2"
               >
-                <option value="10">10 個</option>
-                <option value="20">20 個</option>
-                <option value="30">30 個</option>
-                <option value="50">50 個</option>
-                <option value="100">100 個</option>
-                <option value="9999">無限制</option>
-              </select>
+                <X className="w-4 h-4" />
+              </button>
             </div>
-
-            {/* Show Timer in Review */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  顯示答題即時碼錶
-                </span>
-                <span className="text-xs text-slate-400">
-                  在複習題目右上角顯示秒數。若感到時間壓力可關閉（背後仍會默默自適應推算）。
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.showTimerInReview ?? true}
-                onChange={(e) => onUpdateSettings({ showTimerInReview: e.target.checked })}
-                className="w-5 h-5 accent-indigo-600 cursor-pointer"
-              />
-            </div>
-
-            {/* Show Feedback in Review */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  顯示作答速度與評級判定
-                </span>
-                <span className="text-xs text-slate-400">
-                  答題後顯示「秒殺/流暢/猶豫」及等級變化。關閉後僅顯示簡約正確標記，無評判壓力。
-                </span>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.showFeedbackInReview ?? true}
-                onChange={(e) => onUpdateSettings({ showFeedbackInReview: e.target.checked })}
-                className="w-5 h-5 accent-indigo-600 cursor-pointer"
-              />
-            </div>
-
-            {/* Built-in SRS Decay explanation */}
-            <div className="p-3 rounded-xl bg-slate-100/80 dark:bg-slate-700/50 border border-slate-200/60 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 space-y-1 mt-2">
-              <div className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                <span>智能遺忘衰減機制（系統內建常駐）</span>
-              </div>
-              <p className="leading-relaxed text-[11px]">
-                系統會自動追蹤嚴重逾期未複習的單字，並依時間差平緩調整熟練度，無需手動開關或設定。
-              </p>
-            </div>
-          </div>
-
-          {/* ── 4. 介面與外觀個性化 (Appearance & Personalization) ── */}
-          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-              <Palette className="w-4 h-4 text-indigo-500" />
-              <span>介面與外觀個性化</span>
-            </h4>
-
-            {/* Accent Theme Colors */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                  主題色彩風格
-                </span>
-                <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                  {COLOR_THEMES[(settings.accentColor as HomeAccentColor) || 'indigo']?.name || '經典靛藍'}
-                </span>
-              </div>
-              <div className="grid grid-cols-7 gap-2 pt-1">
-                {(Object.keys(COLOR_THEMES) as HomeAccentColor[]).map((cKey) => {
-                  const item = COLOR_THEMES[cKey];
-                  const isSelected = ((settings.accentColor as HomeAccentColor) || 'indigo') === cKey;
-                  return (
-                    <button
-                      key={cKey}
-                      type="button"
-                      onClick={() => onUpdateSettings({ accentColor: cKey as any })}
-                      className={`group relative flex flex-col items-center gap-1.5 p-2 rounded-xl transition ${
-                        isSelected
-                          ? 'bg-white dark:bg-slate-800 shadow-sm ring-2 ring-indigo-500'
-                          : 'hover:bg-white/60 dark:hover:bg-slate-800/60'
-                      }`}
-                      title={item.name}
-                    >
-                      <div
-                        className={`w-7 h-7 rounded-full ${item.swatch} flex items-center justify-center shadow-xs transition-transform group-hover:scale-110`}
-                      >
-                        {isSelected && <Check className="w-3.5 h-3.5 text-white stroke-[3]" />}
-                      </div>
-                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate w-full text-center">
-                        {item.name.split(' ')[0]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Custom App / Learning Space Name */}
-            <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60 space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                    學習空間自訂名稱
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    顯示於左上角 Logo 與專屬學習空間
-                  </span>
-                </div>
-                {settings.appNickname && settings.appNickname !== 'VocabMin' && (
+            <nav className="flex sm:flex-col gap-1 px-3 pb-3 sm:px-2.5 overflow-x-auto no-scrollbar">
+              {tabs.map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
                   <button
+                    key={tab.id}
                     type="button"
-                    onClick={() => onUpdateSettings({ appNickname: 'VocabMin' })}
-                    className="text-[11px] text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 font-semibold"
+                    onClick={(e) => {
+                      setActiveTab(tab.id);
+                      e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+                    }}
+                    className={`flex items-center gap-2.5 px-3 min-h-[44px] sm:min-h-[36px] rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+                      isActive
+                        ? 'bg-surface-hover text-ink'
+                        : 'text-ink-secondary hover:bg-surface-hover/60 hover:text-ink'
+                    }`}
                   >
-                    恢復預設
+                    <span className={isActive ? 'text-accent-text' : 'text-ink-muted'}>{tab.icon}</span>
+                    <span>{tab.label}</span>
                   </button>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={18}
-                  value={settings.appNickname ?? 'VocabMin'}
-                  onChange={(e) => onUpdateSettings({ appNickname: e.target.value })}
-                  placeholder="輸入您的專屬 App 空間名稱..."
-                  className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+                );
+              })}
+            </nav>
+          </aside>
+
+          {/* Main Content Pane */}
+          <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-surface">
+            <div className="hidden sm:flex items-center justify-between px-6 py-4 border-b border-border-subtle shrink-0">
+              <h3 className="text-sm font-semibold text-ink">
+                {tabs.find((x) => x.id === activeTab)?.label}
+              </h3>
+              <button
+                type="button"
+                aria-label={t('common.close')}
+                onClick={onClose}
+                className="vm-btn-ghost min-w-[32px] min-h-[32px] -mr-1.5"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* Font Scale */}
-            <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  閱讀字體大小
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  調節單字與閱讀文章字體舒適度
-                </span>
-              </div>
-              <div className="flex gap-1.5">
-                {[
-                  { key: 'normal', label: '標準' },
-                  { key: 'medium', label: '舒適' },
-                  { key: 'large', label: '放大' }
-                ].map((sizeOpt) => {
-                  const isCur = (settings.fontSize || 'normal') === sizeOpt.key;
-                  return (
-                    <button
-                      key={sizeOpt.key}
-                      type="button"
-                      onClick={() => onUpdateSettings({ fontSize: sizeOpt.key as any })}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                        isCur
-                          ? 'bg-indigo-600 text-white shadow-xs'
-                          : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                      }`}
-                    >
-                      {sizeOpt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <div className="flex-1 overflow-y-auto vm-scrollbar px-5 sm:px-6 py-5 space-y-6">
+              {/* ── TAB 1: General & Appearance ── */}
+              {activeTab === 'general' && (
+                <div className="space-y-6">
+                  {/* Dark Mode */}
+                  <SettingRow
+                    title={t('settings.dark_mode')}
+                    desc={t('settings.dark_mode_desc')}
+                  >
+                    <Switch
+                      checked={settings.darkMode}
+                      ariaLabel={t('settings.dark_mode')}
+                      onChange={(checked) => onUpdateSettings({ darkMode: checked })}
+                    />
+                  </SettingRow>
 
-            {/* Card Texture Style */}
-            <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  卡片視覺風格
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {settings.themeStyle === 'simple' ? '極簡純色俐落無光暈' : '現代毛玻璃微光半透明'}
-                </span>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ themeStyle: 'glass' })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    settings.themeStyle !== 'simple'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  微光玻璃
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ themeStyle: 'simple' })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    settings.themeStyle === 'simple'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  極簡純色
-                </button>
-              </div>
-            </div>
+                  {/* Language */}
+                  <SettingRow
+                    title={t('settings.language')}
+                    desc={t('settings.language_desc')}
+                  >
+                    <SegmentedControl
+                      value={settings.lang}
+                      options={[
+                        { value: 'zh', label: t('settings.lang_zh') },
+                        { value: 'en', label: t('settings.lang_en') }
+                      ]}
+                      onChange={(v) => onUpdateSettings({ lang: v as 'zh' | 'en' })}
+                    />
+                  </SettingRow>
 
-            {/* Dark Mode */}
-            <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  {t.opt_dark_mode}
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">切換深色主題護眼模式</span>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.darkMode}
-                onChange={(e) => onUpdateSettings({ darkMode: e.target.checked })}
-                className="w-5 h-5 accent-indigo-600 cursor-pointer"
-              />
-            </div>
-
-            {/* Language */}
-            <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between">
-              <div>
-                <span className="text-sm font-bold text-slate-800 dark:text-slate-200 block">
-                  {t.sec_language}
-                </span>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {settings.lang === 'zh'
-                    ? '單字庫與複習測驗主要顯示「中文解釋」'
-                    : 'Vocabulary & reviews primarily display "English definitions"'}
-                </span>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ lang: 'zh' })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    settings.lang === 'zh'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  繁體中文
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ lang: 'en' })}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-                    settings.lang === 'en'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                  }`}
-                >
-                  English
-                </button>
-              </div>
-            </div>
-
-            {/* Customize Home Layout Shortcut Button */}
-            {onOpenCustomizeHome && (
-              <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenCustomizeHome();
-                  }}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center justify-between group"
-                >
-                  <span className="flex items-center gap-2">
-                    <Layout className="w-4 h-4 text-indigo-500" />
-                    <span>首頁小工具桌面自由排版模式</span>
-                  </span>
-                  <span className="text-[11px] text-indigo-600 dark:text-indigo-400 group-hover:translate-x-0.5 transition-transform">
-                    進入拖曳編輯 →
-                  </span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* ── 5. 進階選項 (Advanced Options: Cloud Sync & API Key) ── */}
-          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
-            <button
-              type="button"
-              onClick={() => {
-                setShowAdvanced((v) => !v);
-                if (showAdvanced) setIsEditingApiKey(false);
-              }}
-              className="w-full flex items-center justify-between text-left cursor-pointer group"
-            >
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-amber-500" />
-                <div>
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                    進階選項（雲端同步設定 & API 金鑰）
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    手動全量同步、拉取雲端備份與配置專屬 Gemini API Key（預設收合防誤觸）
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
-                <span>{showAdvanced ? '收起' : '展開'}</span>
-                {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </div>
-            </button>
-
-            {showAdvanced && (
-              <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/70 space-y-4 animate-enter">
-                {/* 5-1. 手動雲端同步控制 */}
-                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                      <CloudCheck className="w-3.5 h-3.5 text-indigo-500" />
-                      <span>雲端同步手動管理</span>
-                    </span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                      {user && !user.isAnonymous ? `本機共 ${wordsCount ?? 0} 個單字` : '需登入 Google 帳號'}
-                    </span>
+                  {/* Accent (3 restrained Notion palettes mapped to firestore whitelist) */}
+                  <div className="pt-4 border-t border-border-subtle space-y-3">
+                    <div>
+                      <div className="text-sm font-medium text-ink">{t('settings.accent')}</div>
+                      <div className="text-xs text-ink-muted mt-0.5">{t('settings.accent_desc')}</div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {NOTION_ACCENTS.map((item) => {
+                        const selected = activeAccent === item.key;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => onUpdateSettings({ accentColor: item.key })}
+                            className={`flex items-center gap-2.5 px-3 min-h-[44px] sm:min-h-[42px] rounded-lg border text-left transition cursor-pointer ${
+                              selected
+                                ? 'bg-accent-soft border-accent text-ink'
+                                : 'bg-surface border-border-subtle hover:bg-surface-hover text-ink-secondary'
+                            }`}
+                          >
+                            <span
+                              className="w-4 h-4 rounded-full shrink-0 flex items-center justify-center"
+                              style={{
+                                backgroundColor: settings.darkMode ? item.swatchDark : item.swatchLight
+                              }}
+                            >
+                              {selected && (
+                                <Check
+                                  className="w-2.5 h-2.5"
+                                  style={{ color: settings.darkMode && item.key === 'mocha' ? '#191919' : '#ffffff' }}
+                                />
+                              )}
+                            </span>
+                            <span className="text-xs font-medium whitespace-nowrap">
+                              {lang === 'en' ? item.labelEn : item.labelZh}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    平時新增或複習單字皆會自動同步。僅在跨裝置首次對齊或需要強制覆寫/拉取雲端資料時才需使用下方按鈕：
-                  </p>
-                  {user && !user.isAnonymous ? (
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={onSyncCloud}
-                        disabled={isSyncing}
-                        className="flex-1 py-2 px-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm shadow-indigo-600/20 cursor-pointer"
-                        title="將此裝置的單字全量推播至雲端，供手機等其他裝置存取"
-                      >
-                        <CloudUpload className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                        <span>{isSyncing ? '正在同步至雲端...' : '立即同步至雲端 (推播本機)'}</span>
-                      </button>
 
-                      {onPullCloud && (
+                  {/* Font Scale */}
+                  <SettingRow
+                    title={t('settings.font_size')}
+                    desc={t('settings.font_size_desc')}
+                    bordered
+                  >
+                    <SegmentedControl
+                      value={settings.fontSize || 'normal'}
+                      options={[
+                        { value: 'normal', label: t('settings.font_normal') },
+                        { value: 'medium', label: t('settings.font_medium') },
+                        { value: 'large', label: t('settings.font_large') }
+                      ]}
+                      onChange={(v) => onUpdateSettings({ fontSize: v as 'normal' | 'medium' | 'large' })}
+                    />
+                  </SettingRow>
+
+                  {/* Workspace Nickname */}
+                  <div className="pt-4 border-t border-border-subtle space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-medium text-ink">{t('settings.nickname')}</div>
+                        <div className="text-xs text-ink-muted mt-0.5">{t('settings.nickname_desc')}</div>
+                      </div>
+                      {draftNickname !== 'VocabMin' && (
                         <button
                           type="button"
-                          onClick={onPullCloud}
-                          disabled={isSyncing}
-                          className="py-2 px-3 bg-slate-100 dark:bg-slate-700/70 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                          title="自雲端重新下載最新單字庫（適合手機端或新裝置）"
+                          onClick={() => {
+                            setDraftNickname('VocabMin');
+                            onUpdateSettings({ appNickname: 'VocabMin' });
+                          }}
+                          className="vm-btn-ghost text-xs px-2 min-h-[32px]"
                         >
-                          <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                          <span>重新拉取</span>
+                          {t('common.reset_default')}
                         </button>
                       )}
                     </div>
-                  ) : (
-                    <div className="text-[11px] text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 rounded-lg border border-amber-200/60 dark:border-amber-800/60">
-                      目前為訪客模式，請先於上方登入 Google 帳號以啟用雲端同步控制。
-                    </div>
-                  )}
-                </div>
-
-                {/* 5-2. Google Gemini API Key (帶鎖定防誤觸機制) */}
-                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                      <KeyRound className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Google Gemini API Key 配置（選填）</span>
-                    </span>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
-                      {settings.geminiApiKey ? '✅ 已配置專屬金鑰' : '預設內建通道'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    為防止誤觸修改或瀏覽器自動填入覆蓋，金鑰欄位預設為鎖定狀態。若未配置專屬金鑰，系統會自動透過內建雙語詞典與伺服器通道運作。
-                  </p>
-
-                  {!isEditingApiKey ? (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Lock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        <span className="text-xs font-mono text-slate-600 dark:text-slate-300 truncate">
-                          {settings.geminiApiKey ? maskedKey : '尚未設定個人 API Key（使用系統預設通道）'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftApiKey(settings.geminiApiKey || '');
-                          setIsEditingApiKey(true);
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition flex items-center gap-1 flex-shrink-0 cursor-pointer"
-                      >
-                        <Unlock className="w-3.5 h-3.5" />
-                        <span>解鎖修改</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2 pt-1">
-                      <input
-                        type="password"
-                        value={draftApiKey}
-                        onChange={(e) => setDraftApiKey(e.target.value)}
-                        placeholder="貼上您的 Gemini API Key (AIzaSy...)"
-                        autoComplete="off"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-amber-300 dark:border-amber-600 text-xs font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-amber-500"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        {settings.geminiApiKey && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm('確定要清除目前已儲存的專屬 Gemini API Key 嗎？')) {
-                                onUpdateSettings({ geminiApiKey: '' });
-                                setDraftApiKey('');
-                                setIsEditingApiKey(false);
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold hover:bg-rose-100 transition mr-auto cursor-pointer"
-                          >
-                            清除金鑰
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDraftApiKey(settings.geminiApiKey || '');
-                            setIsEditingApiKey(false);
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer"
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateSettings({ geminiApiKey: draftApiKey.trim() });
-                            setIsEditingApiKey(false);
-                          }}
-                          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer"
-                        >
-                          儲存並鎖定
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* 5-3. Merriam-Webster 韋氏字典 API Key (官方權威字典免封鎖通道) */}
-                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>Merriam-Webster 韋氏字典 API Key 配置（選填）</span>
-                    </span>
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 flex-shrink-0">
-                      {settings.merriamWebsterApiKey ? '✅ 已啟用韋氏官方字典' : '未配置（每日 1,000 次免費）'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    申請韋氏官方免費開發者金鑰後，系統查字將優先直連韋氏官方 API（不受反爬蟲 403 攔截影響），支援 Collegiate 或 Learner&apos;s 字典金鑰，且僅保存於本機瀏覽器。
-                    <a
-                      href="https://dictionaryapi.com/register/index"
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline ml-1"
-                    >
-                      免費申請官方 Key ↗
-                    </a>
-                  </p>
-
-                  {!isEditingMwApiKey ? (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Lock className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        <span className="text-xs font-mono text-slate-600 dark:text-slate-300 truncate">
-                          {settings.merriamWebsterApiKey ? maskedMwKey : '尚未設定 Merriam-Webster API Key'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftMwApiKey(settings.merriamWebsterApiKey || '');
-                          setIsEditingMwApiKey(true);
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-xs font-bold transition flex items-center gap-1 flex-shrink-0 cursor-pointer"
-                      >
-                        <Unlock className="w-3.5 h-3.5" />
-                        <span>解鎖修改</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2 pt-1">
-                      <input
-                        type="password"
-                        value={draftMwApiKey}
-                        onChange={(e) => setDraftMwApiKey(e.target.value)}
-                        placeholder="貼上您的 Merriam-Webster API Key (xxxxxxxx-xxxx-...)"
-                        autoComplete="off"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-emerald-300 dark:border-emerald-600 text-xs font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        {settings.merriamWebsterApiKey && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm('確定要清除目前已儲存的 Merriam-Webster API Key 嗎？')) {
-                                onUpdateSettings({ merriamWebsterApiKey: '' });
-                                setDraftMwApiKey('');
-                                setIsEditingMwApiKey(false);
-                              }
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold hover:bg-rose-100 transition mr-auto cursor-pointer"
-                          >
-                            清除金鑰
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDraftMwApiKey(settings.merriamWebsterApiKey || '');
-                            setIsEditingMwApiKey(false);
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-200 transition cursor-pointer"
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateSettings({ merriamWebsterApiKey: draftMwApiKey.trim() });
-                            setIsEditingMwApiKey(false);
-                          }}
-                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-xs cursor-pointer"
-                        >
-                          儲存並鎖定
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* ── 5.5 資料備份與匯入 / 匯出 ── */}
-          {(onExportJSON || onExportCSV || onImportJSON) && (
-            <div className="bg-slate-50 dark:bg-slate-900/40 rounded-2xl p-4 sm:p-5 border border-slate-200/80 dark:border-slate-700/70 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-black text-slate-800 dark:text-white flex items-center gap-2">
-                    <Download className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>資料備份與匯入 / 匯出</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    匯出單字庫與學習記錄（不含 API Key），或從 JSON 備份 / 擴充套件還原資料。
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                {onExportJSON && (
-                  <button
-                    type="button"
-                    onClick={onExportJSON}
-                    className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold transition shadow-xs cursor-pointer"
-                  >
-                    <FileJson className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>匯出完整備份 (JSON)</span>
-                  </button>
-                )}
-
-                {onExportCSV && (
-                  <button
-                    type="button"
-                    onClick={onExportCSV}
-                    className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-bold transition shadow-xs cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span>匯出單字清單 (CSV)</span>
-                  </button>
-                )}
-
-                {onImportJSON && (
-                  <label className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-xs cursor-pointer">
-                    <Upload className="w-4 h-4" />
-                    <span>匯入 JSON 還原</span>
                     <input
-                      type="file"
-                      accept=".json,application/json"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          onImportJSON(file);
-                        }
-                        e.target.value = '';
-                      }}
+                      type="text"
+                      maxLength={18}
+                      value={draftNickname}
+                      onChange={(e) => handleNicknameChange(e.target.value)}
+                      placeholder={t('settings.nickname_placeholder')}
+                      className="vm-input w-full px-3 min-h-[44px] sm:min-h-[38px] text-sm"
                     />
-                  </label>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ── 6. 關於與更新日誌 (About & Changelog) ── */}
-          <AboutSection />
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// ── About + Changelog sub-component ──────────────────────────────────────────
-const TYPE_META: Record<string, { label: string; color: string }> = {
-  feat:     { label: '新功能',  color: 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300' },
-  fix:      { label: '問題修復', color: 'bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300' },
-  improve:  { label: '優化改進', color: 'bg-emerald-100 dark:bg-emerald-900/60 text-emerald-600 dark:text-emerald-300' },
-  breaking: { label: '重大變更', color: 'bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-300' },
-};
-
-const AboutSection: React.FC = () => {
-  const [showChangelog, setShowChangelog] = useState(false);
-
-  return (
-    <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/30 border border-slate-200/80 dark:border-slate-700 space-y-3">
-      {/* Title row */}
-      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-        <Info className="w-3.5 h-3.5 text-indigo-500" />
-        <span>關於 VocabMin</span>
-      </h4>
-
-      {/* App name + version + GitHub */}
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-extrabold text-slate-800 dark:text-white">VocabMin</span>
-            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300">
-              v{APP_VERSION}
-            </span>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">AI 驅動的英文單字學習工具</p>
-        </div>
-        <a
-          href="https://github.com/daydofarhhayman/vocabmin"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="px-3 py-1.5 rounded-xl bg-slate-800 dark:bg-slate-600 hover:bg-slate-700 dark:hover:bg-slate-500 text-white text-xs font-bold transition flex items-center gap-1.5"
-        >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" />
-          </svg>
-          <span>GitHub</span>
-        </a>
-      </div>
-
-      {/* Changelog toggle button */}
-      <button
-        type="button"
-        onClick={() => setShowChangelog((v) => !v)}
-        className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
-      >
-        <span className="flex items-center gap-1.5">
-          <History className="w-3.5 h-3.5 text-indigo-500" />
-          更新日誌
-        </span>
-        {showChangelog ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-      </button>
-
-      {/* Changelog list */}
-      {showChangelog && (
-        <div className="space-y-3 pt-1">
-          {CHANGELOG.map((entry, idx) => {
-            const meta = TYPE_META[entry.type] || TYPE_META.feat;
-            return (
-              <div
-                key={entry.version}
-                className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                  idx === 0
-                    ? 'bg-indigo-50/60 dark:bg-indigo-950/40 border-indigo-200/80 dark:border-indigo-800/60'
-                    : 'bg-white dark:bg-slate-800 border-slate-200/80 dark:border-slate-700/60'
-                }`}
-              >
-                {/* Version header */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`font-extrabold ${idx === 0 ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-700 dark:text-slate-200'}`}>
-                    v{entry.version}
-                  </span>
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${meta.color}`}>
-                    {meta.label}
-                  </span>
-                  <span className="text-slate-500 dark:text-slate-400 text-[10px] ml-auto">{entry.date}</span>
+                  </div>
                 </div>
-                {/* Changes */}
-                <ul className="space-y-0.5 pl-0.5">
-                  {entry.changes.map((change, cIdx) => (
-                    <li key={cIdx} className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {change}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
+              )}
+
+              {/* ── TAB 2: Learning & Speech ── */}
+              {activeTab === 'learning' && (
+                <div className="space-y-6">
+                  {/* Review & Quiz */}
+                  <section className="space-y-4">
+                    <SectionHeader icon={<Sliders className="w-3.5 h-3.5" />} title={t('settings.sec_review')} />
+
+                    <SettingRow
+                      title={t('settings.review_limit')}
+                      desc={t('settings.review_limit_desc')}
+                    >
+                      <select
+                        value={settings.reviewLimit}
+                        onChange={(e) => onUpdateSettings({ reviewLimit: parseInt(e.target.value, 10) })}
+                        className="vm-input px-3 min-h-[44px] sm:min-h-[36px] text-xs font-medium cursor-pointer"
+                      >
+                        {[10, 20, 30, 50, 100].map((n) => (
+                          <option key={n} value={n}>{t('settings.limit_count', { count: n })}</option>
+                        ))}
+                        <option value={9999}>{t('settings.limit_unlimited')}</option>
+                      </select>
+                    </SettingRow>
+
+                    {onUpdateDailyGoal && typeof dailyGoalTarget === 'number' && (
+                      <SettingRow
+                        title={t('settings.daily_goal')}
+                        desc={t('settings.daily_goal_desc')}
+                        bordered
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateDailyGoal(Math.max(5, dailyGoalTarget - 5))}
+                            className="vm-btn-secondary min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] text-sm"
+                          >
+                            −
+                          </button>
+                          <span className="w-12 text-center text-sm font-semibold tabular-nums text-ink">
+                            {dailyGoalTarget}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateDailyGoal(Math.min(500, dailyGoalTarget + 5))}
+                            className="vm-btn-secondary min-w-[40px] min-h-[40px] sm:min-w-[32px] sm:min-h-[32px] text-sm"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </SettingRow>
+                    )}
+
+                    <SettingRow
+                      title={t('settings.show_timer')}
+                      desc={t('settings.show_timer_desc')}
+                      bordered
+                    >
+                      <Switch
+                        checked={settings.showTimerInReview ?? true}
+                        ariaLabel={t('settings.show_timer')}
+                        onChange={(checked) => onUpdateSettings({ showTimerInReview: checked })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title={t('settings.show_feedback')}
+                      desc={t('settings.show_feedback_desc')}
+                      bordered
+                    >
+                      <Switch
+                        checked={settings.showFeedbackInReview ?? true}
+                        ariaLabel={t('settings.show_feedback')}
+                        onChange={(checked) => onUpdateSettings({ showFeedbackInReview: checked })}
+                      />
+                    </SettingRow>
+
+                    <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-ink-muted leading-relaxed">
+                      <span className="font-medium text-ink-secondary">{t('settings.srs_note_title')}：</span>
+                      {t('settings.srs_note_desc')}
+                    </div>
+                  </section>
+
+                  {/* Reading & Dictionaries */}
+                  <section className="pt-4 border-t border-border-subtle space-y-4">
+                    <SectionHeader icon={<BookOpen className="w-3.5 h-3.5" />} title={t('settings.sec_reading')} />
+
+                    <SettingRow
+                      title={t('settings.auto_ai_lookup')}
+                      desc={
+                        settings.autoAILookup
+                          ? t('settings.auto_ai_lookup_desc_auto')
+                          : t('settings.auto_ai_lookup_desc_manual')
+                      }
+                    >
+                      <SegmentedControl
+                        value={settings.autoAILookup ? 'auto' : 'manual'}
+                        options={[
+                          { value: 'manual', label: t('settings.auto_ai_lookup_manual') },
+                          { value: 'auto', label: t('settings.auto_ai_lookup_auto') }
+                        ]}
+                        onChange={(v) => onUpdateSettings({ autoAILookup: v === 'auto' })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title={t('settings.cambridge_lang')}
+                      desc={
+                        (settings.cambridgeLang ?? 'en') === 'zh-tw'
+                          ? t('settings.cambridge_desc_zh')
+                          : t('settings.cambridge_desc_en')
+                      }
+                      bordered
+                    >
+                      <SegmentedControl
+                        value={settings.cambridgeLang ?? 'en'}
+                        options={[
+                          { value: 'en', label: t('settings.cambridge_en') },
+                          { value: 'zh-tw', label: t('settings.cambridge_zh') }
+                        ]}
+                        onChange={(v) => onUpdateSettings({ cambridgeLang: v as 'en' | 'zh-tw' })}
+                      />
+                    </SettingRow>
+                  </section>
+
+                  {/* Speech (TTS) */}
+                  <section className="pt-4 border-t border-border-subtle space-y-4">
+                    <SectionHeader icon={<Volume2 className="w-3.5 h-3.5" />} title={t('settings.sec_speech')} />
+
+                    <SettingRow
+                      title={t('settings.speech_rate')}
+                      desc={t('settings.speech_rate_desc')}
+                    >
+                      <SegmentedControl
+                        value={String(settings.speechRate ?? 1.0)}
+                        options={[
+                          { value: '0.75', label: '0.75x' },
+                          { value: '1', label: '1.0x' },
+                          { value: '1.25', label: '1.25x' },
+                          { value: '1.5', label: '1.5x' }
+                        ]}
+                        onChange={(v) => onUpdateSettings({ speechRate: parseFloat(v) })}
+                      />
+                    </SettingRow>
+
+                    <div className="pt-3 border-t border-border-subtle space-y-2">
+                      <div className="text-sm font-medium text-ink">{t('settings.speech_voice')}</div>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <select
+                          value={settings.voiceURI || ''}
+                          onChange={(e) => onUpdateSettings({ voiceURI: e.target.value || undefined })}
+                          className="vm-input flex-1 px-3 min-h-[44px] sm:min-h-[36px] text-xs cursor-pointer"
+                        >
+                          <option value="">{t('settings.speech_voice_auto')}</option>
+                          {voices.map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => speakWithSettings(t('settings.speech_test_phrase'), settings)}
+                          className="vm-btn-secondary min-h-[44px] sm:min-h-[36px] px-3.5 text-xs shrink-0"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>{t('settings.speech_test')}</span>
+                        </button>
+                      </div>
+                      {voices.length === 0 && (
+                        <p className="text-xs text-ink-muted">{t('settings.speech_no_voices')}</p>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* ── TAB 3: Sync & Backup ── */}
+              {activeTab === 'sync' && (
+                <div className="space-y-6">
+                  {/* Account */}
+                  <section className="space-y-3">
+                    <SectionHeader icon={<CloudCheck className="w-3.5 h-3.5" />} title={t('settings.sec_account')} />
+                    <div className="p-4 rounded-xl bg-surface-subtle border border-border-subtle space-y-3">
+                      {user ? (
+                        user.isAnonymous ? (
+                          <div className="space-y-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <div className="text-sm font-medium text-ink">{t('settings.anon_title')}</div>
+                                <div className="text-xs text-ink-muted mt-0.5">{t('settings.anon_desc')}</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={onLogout}
+                                className="vm-btn-secondary min-h-[40px] sm:min-h-[34px] px-3 text-xs shrink-0"
+                              >
+                                <LogOut className="w-3.5 h-3.5" />
+                                <span>{t('nav.logout')}</span>
+                              </button>
+                            </div>
+                            {onLinkGoogle && (
+                              <button
+                                type="button"
+                                onClick={onLinkGoogle}
+                                className="vm-btn-primary w-full min-h-[44px] sm:min-h-[38px] text-xs"
+                              >
+                                <LogIn className="w-3.5 h-3.5" />
+                                <span>{t('settings.link_google')}</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-ink truncate">
+                                {user.displayName || user.email}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted mt-0.5">
+                                <span className="inline-flex items-center gap-1 text-success">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                                  {t('settings.sync_enabled')}
+                                </span>
+                                {wordsCount !== undefined && (
+                                  <span>· {t('settings.local_words_count', { count: wordsCount })}</span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={onLogout}
+                              className="vm-btn-secondary min-h-[40px] sm:min-h-[34px] px-3 text-xs shrink-0"
+                            >
+                              <LogOut className="w-3.5 h-3.5" />
+                              <span>{t('nav.logout')}</span>
+                            </button>
+                          </div>
+                        )
+                      ) : (
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-medium text-ink">{t('settings.guest_title')}</div>
+                            <div className="text-xs text-ink-muted mt-0.5">{t('settings.guest_desc')}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onLogin}
+                            className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-3.5 text-xs shrink-0"
+                          >
+                            <LogIn className="w-3.5 h-3.5" />
+                            <span>{t('nav.login')}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Manual Cloud Sync */}
+                    <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-2.5">
+                      <div className="text-sm font-medium text-ink">{t('settings.manual_sync_title')}</div>
+                      <p className="text-xs text-ink-muted leading-relaxed">{t('settings.manual_sync_desc')}</p>
+                      {user && !user.isAnonymous ? (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={onSyncCloud}
+                            disabled={isSyncing}
+                            className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-xs"
+                          >
+                            <CloudUpload className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                            <span>{isSyncing ? t('settings.syncing_cloud') : t('settings.push_cloud')}</span>
+                          </button>
+                          {onPullCloud && (
+                            <button
+                              type="button"
+                              onClick={onPullCloud}
+                              disabled={isSyncing}
+                              className="vm-btn-secondary min-h-[44px] sm:min-h-[36px] px-4 text-xs"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                              <span>{t('settings.pull_cloud')}</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-warn bg-warn-soft px-3 py-2 rounded-lg">
+                          {t('settings.need_google_sync')}
+                        </p>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Backup */}
+                  {(onExportJSON || onExportCSV || onImportJSON) && (
+                    <section className="pt-4 border-t border-border-subtle space-y-3">
+                      <SectionHeader icon={<Download className="w-3.5 h-3.5" />} title={t('settings.sec_backup')} />
+                      <p className="text-xs text-ink-muted">{t('settings.backup_desc')}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {onExportJSON && (
+                          <button
+                            type="button"
+                            onClick={onExportJSON}
+                            className="vm-btn-secondary min-h-[44px] sm:min-h-[38px] px-3 text-xs whitespace-nowrap"
+                          >
+                            <FileJson className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('settings.export_json')}</span>
+                          </button>
+                        )}
+                        {onExportCSV && (
+                          <button
+                            type="button"
+                            onClick={onExportCSV}
+                            className="vm-btn-secondary min-h-[44px] sm:min-h-[38px] px-3 text-xs whitespace-nowrap"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('settings.export_csv')}</span>
+                          </button>
+                        )}
+                        {onImportJSON && (
+                          <label className="vm-btn-primary min-h-[44px] sm:min-h-[38px] px-3 text-xs whitespace-nowrap cursor-pointer">
+                            <Upload className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('settings.import_json')}</span>
+                            <input
+                              type="file"
+                              accept=".json,application/json"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) onImportJSON(file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* About & Changelog */}
+                  <section className="pt-4 border-t border-border-subtle space-y-3">
+                    <SectionHeader icon={<Info className="w-3.5 h-3.5" />} title={t('settings.sec_about')} />
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-ink">VocabMin</span>
+                          <Badge tone="neutral">v{APP_VERSION}</Badge>
+                        </div>
+                        <p className="text-xs text-ink-muted mt-0.5">{t('settings.about_desc')}</p>
+                      </div>
+                      <a
+                        href="https://github.com/daydofarhhayman/vocabmin"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="vm-btn-secondary min-h-[40px] sm:min-h-[32px] px-3 text-xs shrink-0"
+                      >
+                        GitHub
+                      </a>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowChangelog((v) => !v)}
+                      className="vm-btn-secondary w-full justify-between px-3 min-h-[40px] sm:min-h-[36px] text-xs"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <History className="w-3.5 h-3.5 text-ink-muted" />
+                        {t('settings.changelog')}
+                      </span>
+                      {showChangelog ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                    {showChangelog && (
+                      <div className="space-y-2">
+                        {CHANGELOG.map((entry) => (
+                          <div
+                            key={entry.version}
+                            className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs space-y-1.5"
+                          >
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-ink tabular-nums">v{entry.version}</span>
+                              <Badge tone={TYPE_BADGE_TONE[entry.type] || 'neutral'}>
+                                {TYPE_LABEL(entry.type)}
+                              </Badge>
+                              <span className="text-ink-muted tabular-nums ml-auto">{entry.date}</span>
+                            </div>
+                            <ul className="space-y-0.5 text-ink-secondary leading-relaxed">
+                              {entry.changes.map((c, idx) => (
+                                <li key={idx}>{c}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* ── TAB 4: Local API Keys ── */}
+              {activeTab === 'keys' && (
+                <div className="space-y-5">
+                  <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-ink-secondary leading-relaxed">
+                    {t('settings.keys_privacy_note')}
+                  </div>
+
+                  {/* Gemini */}
+                  <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-ink">{t('settings.gemini_title')}</span>
+                      <Badge tone={settings.geminiApiKey ? 'success' : 'neutral'}>
+                        {settings.geminiApiKey ? t('settings.gemini_status_on') : t('settings.gemini_status_off')}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-ink-muted leading-relaxed">{t('settings.gemini_desc')}</p>
+
+                    {!isEditingGemini ? (
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-surface-subtle border border-border-subtle">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Lock className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                          <span className="text-xs font-mono text-ink-secondary truncate">
+                            {settings.geminiApiKey ? maskSecret(settings.geminiApiKey) : t('settings.gemini_unset')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftGemini(settings.geminiApiKey || '');
+                            setIsEditingGemini(true);
+                          }}
+                          className="vm-btn-secondary min-h-[40px] sm:min-h-[32px] px-3 text-xs shrink-0"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>{t('settings.key_unlock')}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={draftGemini}
+                          onChange={(e) => setDraftGemini(e.target.value)}
+                          placeholder={t('settings.gemini_placeholder')}
+                          className="vm-input w-full px-3 min-h-[44px] sm:min-h-[38px] text-xs font-mono"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          {settings.geminiApiKey && (
+                            <button
+                              type="button"
+                              onClick={() => setClearKeyTarget('gemini')}
+                              className="vm-btn-danger min-h-[40px] sm:min-h-[32px] px-3 text-xs mr-auto"
+                            >
+                              {t('settings.key_clear')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftGemini(settings.geminiApiKey || '');
+                              setIsEditingGemini(false);
+                            }}
+                            className="vm-btn-secondary min-h-[40px] sm:min-h-[32px] px-3 text-xs"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({ geminiApiKey: draftGemini.trim() });
+                              setIsEditingGemini(false);
+                            }}
+                            className="vm-btn-primary min-h-[40px] sm:min-h-[32px] px-3.5 text-xs"
+                          >
+                            {t('settings.key_save_lock')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Merriam-Webster */}
+                  <div className="p-4 rounded-xl bg-surface border border-border-subtle space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-ink">{t('settings.mw_title')}</span>
+                      <Badge tone={settings.merriamWebsterApiKey ? 'success' : 'neutral'}>
+                        {settings.merriamWebsterApiKey ? t('settings.mw_status_on') : t('settings.mw_status_off')}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-ink-muted leading-relaxed">
+                      {t('settings.mw_desc')}{' '}
+                      <a
+                        href="https://dictionaryapi.com/register/index"
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="text-accent-text hover:underline font-medium"
+                      >
+                        {t('settings.mw_apply')}
+                      </a>
+                    </p>
+
+                    {!isEditingMw ? (
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-surface-subtle border border-border-subtle">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Lock className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                          <span className="text-xs font-mono text-ink-secondary truncate">
+                            {settings.merriamWebsterApiKey ? maskSecret(settings.merriamWebsterApiKey) : t('settings.mw_unset')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftMw(settings.merriamWebsterApiKey || '');
+                            setIsEditingMw(true);
+                          }}
+                          className="vm-btn-secondary min-h-[40px] sm:min-h-[32px] px-3 text-xs shrink-0"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>{t('settings.key_unlock')}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={draftMw}
+                          onChange={(e) => setDraftMw(e.target.value)}
+                          placeholder={t('settings.mw_placeholder')}
+                          className="vm-input w-full px-3 min-h-[44px] sm:min-h-[38px] text-xs font-mono"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          {settings.merriamWebsterApiKey && (
+                            <button
+                              type="button"
+                              onClick={() => setClearKeyTarget('mw')}
+                              className="vm-btn-danger min-h-[40px] sm:min-h-[32px] px-3 text-xs mr-auto"
+                            >
+                              {t('settings.key_clear')}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftMw(settings.merriamWebsterApiKey || '');
+                              setIsEditingMw(false);
+                            }}
+                            className="vm-btn-secondary min-h-[40px] sm:min-h-[32px] px-3 text-xs"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({ merriamWebsterApiKey: draftMw.trim() });
+                              setIsEditingMw(false);
+                            }}
+                            className="vm-btn-primary min-h-[40px] sm:min-h-[32px] px-3.5 text-xs"
+                          >
+                            {t('settings.key_save_lock')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-      )}
-    </div>
+      </div>
+
+      <ConfirmModal
+        isOpen={clearKeyTarget !== null}
+        title={t('settings.key_clear_confirm_title')}
+        message={
+          clearKeyTarget === 'gemini'
+            ? t('settings.key_clear_gemini_msg')
+            : t('settings.key_clear_mw_msg')
+        }
+        type="danger"
+        onCancel={() => setClearKeyTarget(null)}
+        onConfirm={() => {
+          if (clearKeyTarget === 'gemini') {
+            onUpdateSettings({ geminiApiKey: '' });
+            setDraftGemini('');
+            setIsEditingGemini(false);
+          } else if (clearKeyTarget === 'mw') {
+            onUpdateSettings({ merriamWebsterApiKey: '' });
+            setDraftMw('');
+            setIsEditingMw(false);
+          }
+          setClearKeyTarget(null);
+        }}
+      />
+    </>
   );
 };
+
+const SectionHeader: React.FC<{ icon: React.ReactNode; title: string }> = ({ icon, title }) => (
+  <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
+    {icon}
+    <span>{title}</span>
+  </h4>
+);
+
+const SettingRow: React.FC<{
+  title: string;
+  desc?: string;
+  bordered?: boolean;
+  children: React.ReactNode;
+}> = ({ title, desc, bordered = false, children }) => (
+  <div
+    className={`flex items-center justify-between gap-4 ${
+      bordered ? 'pt-4 border-t border-border-subtle' : ''
+    }`}
+  >
+    <div className="min-w-0">
+      <div className="text-sm font-medium text-ink">{title}</div>
+      {desc && <div className="text-xs text-ink-muted leading-relaxed mt-0.5">{desc}</div>}
+    </div>
+    <div className="shrink-0">{children}</div>
+  </div>
+);
+
+const SegmentedControl: React.FC<{
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}> = ({ value, options, onChange }) => (
+  <div className="inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
+    {options.map((opt) => {
+      const active = value === opt.value;
+      return (
+        <button
+          key={opt.value}
+          type="button"
+          onClick={() => onChange(opt.value)}
+          className={`px-2.5 min-h-[36px] sm:min-h-[30px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+            active
+              ? 'bg-surface text-ink border border-border-subtle shadow-xs'
+              : 'text-ink-muted hover:text-ink border border-transparent'
+          }`}
+        >
+          {opt.label}
+        </button>
+      );
+    })}
+  </div>
+);

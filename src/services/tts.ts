@@ -51,7 +51,7 @@ class TTSService {
     return this.voices.filter((v) => v.lang.startsWith('en'));
   }
 
-  public getFormattedEnglishVoices(): FormattedVoiceOption[] {
+  public getFormattedEnglishVoices(uiLang: 'zh' | 'en' = 'zh'): FormattedVoiceOption[] {
     const list = this.getAvailableEnglishVoices();
     if (!list.length) return [];
 
@@ -60,17 +60,17 @@ class TTSService {
       const isGB = v.lang.toLowerCase().includes('gb') || v.lang.toLowerCase().includes('uk');
       const isAU = v.lang.toLowerCase().includes('au');
       const isCA = v.lang.toLowerCase().includes('ca');
-      
-      let regionTag = '美音 (US)';
-      if (isGB) regionTag = '英音 (UK)';
-      else if (isAU) regionTag = '澳音 (AU)';
-      else if (isCA) regionTag = '加音 (CA)';
-      else if (!isUS) regionTag = `英語 (${v.lang})`;
+
+      let regionTag = uiLang === 'en' ? 'US' : '美音 (US)';
+      if (isGB) regionTag = uiLang === 'en' ? 'UK' : '英音 (UK)';
+      else if (isAU) regionTag = uiLang === 'en' ? 'AU' : '澳音 (AU)';
+      else if (isCA) regionTag = uiLang === 'en' ? 'CA' : '加音 (CA)';
+      else if (!isUS) regionTag = uiLang === 'en' ? `EN (${v.lang})` : `英語 (${v.lang})`;
 
       const isNatural = v.name.includes('Natural') || v.name.includes('Online') || v.name.includes('Neural') || v.name.includes('Google');
       const cleanName = v.name.replace(/\(.*?\)/g, '').replace(/Microsoft|Google|Apple|English/g, '').trim() || v.name;
 
-      const label = `${regionTag} - ${cleanName}${isNatural ? ' ⭐ 精品' : ''}`;
+      const label = `${regionTag} - ${cleanName}${isNatural ? (uiLang === 'en' ? ' · Recommended' : ' · 推薦') : ''}`;
 
       return {
         voiceURI: v.voiceURI,
@@ -211,3 +211,20 @@ class TTSService {
 }
 
 export const tts = new TTSService();
+
+export function speakWithSettings(
+  text: string,
+  settings?: { speechRate?: number; voiceURI?: string } | null,
+  extra?: {
+    lang?: string;
+    onEnd?: () => void;
+    onError?: (err: any) => void;
+    onCancel?: () => void;
+  }
+): void {
+  tts.speak(text, {
+    rate: settings?.speechRate ?? 1.0,
+    voiceURI: settings?.voiceURI || undefined,
+    ...extra
+  });
+}

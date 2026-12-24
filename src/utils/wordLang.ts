@@ -30,10 +30,11 @@ export function getWordSecondaryDef(
   const defEn = word.defEn?.trim();
 
   if (lang === 'en') {
-    if (defZh && defZh !== defEn) return defZh;
+    // Only show secondary ZH if primary is actually EN (avoids duplicating ZH twice when defEn is empty!)
+    if (defEn && defZh && defZh !== defEn) return defZh;
     return undefined;
   } else {
-    if (defEn && defEn !== defZh) return defEn;
+    if (defZh && defEn && defEn !== defZh) return defEn;
     return undefined;
   }
 }

@@ -1,4 +1,5 @@
 import { Word, DailyStats, AppSettings, POS, Article, ReaderSettings, SentenceAnalysisData, WordAnalysisData, CloudSyncResult } from '../types';
+import { APP_VERSION } from '../data/changelog';
 import { DEFAULT_ARTICLES } from '../utils/defaultArticles';
 import { normalizePos } from '../utils/pos';
 import { parseFiniteNumber, MAX_FIRESTORE_TIMESTAMP_MS, isValidFirestoreDocId } from '../utils/wordBatch';
@@ -79,7 +80,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   appNickname: 'VocabMin',
   geminiApiKey: '',
   merriamWebsterApiKey: '',
-  customCategories: DEFAULT_CATEGORIES
+  customCategories: []
 };
 
 // Helper: Get union of all user categories from settings and existing words
@@ -1949,6 +1950,8 @@ export class StorageService {
       settings: exportSafeSettings,
       articles: articles || [],
       homeConfig: homeConfig || undefined,
+      schemaVersion: '7.2-react',
+      appVersion: APP_VERSION,
       version: '7.2-react',
       exportedAt: new Date().toISOString()
     };

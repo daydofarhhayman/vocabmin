@@ -1,6 +1,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
-import { Word, WordGroup, DailyStats, AppSettings, ViewTab, Article } from './types';
-import { storage, DEFAULT_SETTINGS, getLocalDateString, getAllWordCategories } from './services/storage';
+import { Word, WordGroup, DailyStats, AppSettings, ViewTab, Article, ReaderSettings } from './types';
+import { storage, DEFAULT_SETTINGS, DEFAULT_READER_SETTINGS, getLocalDateString, getAllWordCategories } from './services/storage';
+import { I18nProvider, loadDeviceUiPrefs, saveDeviceUiPrefs, translate } from './i18n';
+import { SettingsProvider } from './contexts/SettingsContext';
+import { resolveNotionAccent } from './utils/accent';
+import { clearUserUiEphemeral } from './utils/categoryHelpers';
 import { applySRSDecay } from './services/srs';
 import { prepareWordsToAdd, sanitizeExtensionWordPayload, mergeImportedWords, mergeDailyStats } from './utils/wordBatch';
 import {
@@ -27,7 +31,6 @@ const AddWordModal = lazy(() => import('./components/AddWordModal').then((m) => 
 const EditWordModal = lazy(() => import('./components/EditWordModal').then((m) => ({ default: m.EditWordModal })));
 const WordDetailModal = lazy(() => import('./components/WordDetailModal').then((m) => ({ default: m.WordDetailModal })));
 const CambridgeModal = lazy(() => import('./components/CambridgeModal').then((m) => ({ default: m.CambridgeModal })));
-import { BookOpen } from 'lucide-react';
 import { LoginView } from './components/LoginView';
 import { normalizePos } from './utils/pos';
 import { User } from 'firebase/auth';
@@ -155,11 +158,19 @@ export default function App() {
   useEffect(() => {
     dailyStatsRef.current = dailyStats;
   }, [dailyStats]);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const prefs = loadDeviceUiPrefs();
+    return {
+      ...DEFAULT_SETTINGS,
+      lang: prefs.lang,
+      darkMode: prefs.darkMode
+    };
+  });
+  const settingsRef = useRef<AppSettings>(settings);
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+  const [readerSettings, setReaderSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
 
   const homeConfigRef = useRef<HomeConfig>(DEFAULT_HOME_CONFIG);
 
@@ -226,9 +237,11 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [addModalInitialTerm, setAddModalInitialTerm] = useState<string>('');
+  const [addModalInitialCategory, setAddModalInitialCategory] = useState<string | undefined>(undefined);
+  const [initialStudyCategory, setInitialStudyCategory] = useState<string | undefined>(undefined);
+  const [isWordListBatchActive, setIsWordListBatchActive] = useState(false);
   const [editModalWord, setEditModalWord] = useState<Word | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isHomeEditMode, setIsHomeEditMode] = useState(false);
   const [homeConfig, setHomeConfig] = useState<HomeConfig>(() => loadHomeConfig());
   useEffect(() => {
     homeConfigRef.current = homeConfig;
@@ -375,10 +388,11 @@ export default function App() {
       setUser(currentUser);
 
       if (currentUser) {
+        const uiLang = settingsRef.current?.lang || loadDeviceUiPrefs().lang;
         const welcomeName = currentUser.isAnonymous
-          ? '訪客朋友'
-          : (currentUser.displayName || currentUser.email?.split('@')[0] || '使用者');
-        showToast(`歡迎回來，${welcomeName}`);
+          ? translate(uiLang, 'auth.guest_name')
+          : (currentUser.displayName || currentUser.email?.split('@')[0] || 'User');
+        showToast(translate(uiLang, 'auth.welcome_back', { name: welcomeName }));
 
         // 1. Load user-scoped local cache for instant UI rendering
         const localWords = storage.getLocalWords(currentUser.uid);
@@ -386,8 +400,17 @@ export default function App() {
         const localSettings = storage.getLocalSettings(currentUser.uid);
         const localArticles = storage.getLocalArticles(currentUser.uid);
         const localHome = loadHomeConfig(currentUser.uid);
+        const localReader = storage.getLocalReaderSettings(currentUser.uid);
+        const devicePrefs = loadDeviceUiPrefs();
+        const hydratedSettings: AppSettings = {
+          ...localSettings,
+          lang: devicePrefs.hasExplicitLang ? devicePrefs.lang : (localSettings.lang || devicePrefs.lang),
+          darkMode: devicePrefs.hasExplicitDarkMode ? devicePrefs.darkMode : Boolean(localSettings.darkMode)
+        };
 
-        setSettings(localSettings);
+        settingsRef.current = hydratedSettings;
+        setSettings(hydratedSettings);
+        setReaderSettings(localReader);
         setDailyStats(localStats);
         setArticles(localArticles);
         setHomeConfig(localHome);
@@ -415,8 +438,10 @@ export default function App() {
               setDailyStats(state.stats);
               settingsRef.current = state.settings;
               setSettings(state.settings);
+              saveDeviceUiPrefs({ lang: state.settings.lang, darkMode: state.settings.darkMode });
               articlesRef.current = state.articles;
               setArticles(state.articles);
+              setReaderSettings(storage.getLocalReaderSettings(currentUser.uid));
               if (state.homeConfig) {
                 homeConfigRef.current = state.homeConfig;
                 setHomeConfig(state.homeConfig);
@@ -427,12 +452,18 @@ export default function App() {
           console.warn('Initial cloud sync error:', syncErr);
         }
       } else {
-        // Logged out: Clear all in-memory state completely
+        // Logged out: Clear all in-memory account state while preserving device UI prefs (lang & darkMode)
+        const devicePrefs = loadDeviceUiPrefs();
         wordsRef.current = [];
         setWords([]);
         setDailyStats({});
         setArticles([]);
-        setSettings(DEFAULT_SETTINGS);
+        setReaderSettings(DEFAULT_READER_SETTINGS);
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          lang: devicePrefs.lang,
+          darkMode: devicePrefs.darkMode
+        });
         setHomeConfig(DEFAULT_HOME_CONFIG);
       }
     });
@@ -440,24 +471,20 @@ export default function App() {
     return () => unsubscribe();
   }, [showToast]);
 
-  // Apply Dark Mode, Font Scale & Theme class to HTML root
+  // Apply Dark Mode, Font Scale, Accent, HTML Lang & Document Title
   useEffect(() => {
     const root = document.documentElement;
-    if (settings.darkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    root.classList.toggle('dark', Boolean(settings.darkMode));
+    root.setAttribute('data-accent', resolveNotionAccent(settings.accentColor));
+    root.lang = settings.lang === 'en' ? 'en' : 'zh-TW';
+    document.title = (settings.appNickname || 'VocabMin').trim() || 'VocabMin';
 
-    if (settings.themeStyle === 'simple') {
-      document.body.classList.add('theme-simple');
-    } else {
-      document.body.classList.remove('theme-simple');
-    }
+    // Keep body theme-simple consistent with Notion flat surfaces
+    document.body.classList.add('theme-simple');
 
     root.classList.toggle('font-scale-medium', settings.fontSize === 'medium');
     root.classList.toggle('font-scale-large', settings.fontSize === 'large');
-  }, [settings.darkMode, settings.themeStyle, settings.fontSize]);
+  }, [settings.darkMode, settings.accentColor, settings.fontSize, settings.lang, settings.appNickname]);
 
   // Count due words today
   const dueWordsCount = useMemo(() => {
@@ -498,6 +525,12 @@ export default function App() {
   // Settings update handler
   const handleUpdateSettings = useCallback(
     (newSettings: Partial<AppSettings>) => {
+      if (newSettings.lang !== undefined || newSettings.darkMode !== undefined) {
+        saveDeviceUiPrefs({
+          ...(newSettings.lang !== undefined ? { lang: newSettings.lang, hasExplicitLang: true } : {}),
+          ...(newSettings.darkMode !== undefined ? { darkMode: newSettings.darkMode, hasExplicitDarkMode: true } : {})
+        });
+      }
       setSettings((prev) => {
         const base = settingsRef.current || prev;
         const merged = { ...base, ...newSettings };
@@ -519,9 +552,26 @@ export default function App() {
         setHomeConfig((prevHome) => {
           const updatedHome = { ...prevHome, accentColor: newSettings.accentColor as any };
           saveHomeConfig(updatedHome, user?.uid);
+          if (user) {
+            storage.saveCloudHomeConfig(updatedHome, user.uid).catch(console.error);
+          }
           return updatedHome;
         });
       }
+    },
+    [user]
+  );
+
+  const handleUpdateReaderSettings = useCallback(
+    (patch: Partial<ReaderSettings>) => {
+      setReaderSettings((prev) => {
+        const merged = { ...prev, ...patch };
+        storage.saveLocalReaderSettings(merged, user?.uid);
+        if (user) {
+          storage.saveCloudReaderSettings(merged, user.uid).catch(console.error);
+        }
+        return merged;
+      });
     },
     [user]
   );
@@ -533,7 +583,7 @@ export default function App() {
       const { created, newUniqueTerms } = prepareWordsToAdd(newWordItems, currentWords, Date.now());
 
       if (created.length === 0) {
-        showToast('所選單字或釋義已存在於單字庫中，未重複新增。');
+        showToast(translate(settingsRef.current.lang, 'toast.words_added', { count: 0 }));
         return;
       }
 
@@ -547,11 +597,7 @@ export default function App() {
       if (newUniqueTerms.size > 0) {
         recordActivity('added', newUniqueTerms.size);
       }
-      showToast(
-        newUniqueTerms.size > 0 && newUniqueTerms.size < created.length
-          ? `成功新增 ${newUniqueTerms.size} 個新單字（共 ${created.length} 筆釋義）！`
-          : `成功新增 ${created.length} 筆${newUniqueTerms.size > 0 ? '單字' : '新釋義'}！`
-      );
+      showToast(translate(settingsRef.current.lang, 'toast.words_added', { count: created.length }));
 
       if (user) {
         storage.upsertCloudWords(created, user.uid)
@@ -889,7 +935,7 @@ export default function App() {
         cloudOk = await storage.saveCloudSettings(nextSettings, user.uid);
         if (cloudOk) storage.clearSettingsDirty(user.uid, settingsTs);
       }
-      showToast(cloudOk ? `已建立分類「${clean}」` : `已在本機建立分類「${clean}」（雲端同步失敗，將於連線後重試）`);
+      showToast(cloudOk ? translate(settingsRef.current.lang, 'toast.category_added', { name: clean }) : `已在本機建立分類「${clean}」（雲端同步失敗，將於連線後重試）`);
     },
     [settings, user, showToast]
   );
@@ -951,7 +997,7 @@ export default function App() {
   );
 
   const handleDeleteCategory = useCallback(
-    async (categoryName: string) => {
+    async (categoryName: string, opts?: { silent?: boolean }) => {
       const clean = categoryName.trim();
       if (!clean) return;
 
@@ -994,11 +1040,13 @@ export default function App() {
         if (affectedWords.length > 0) storage.markWordsDirty(affectedWords.map((w) => w.id));
       }
 
-      showToast(
-        cloudOk
-          ? `已刪除分類「${clean}」，原單字已設為未分類`
-          : `已在本機刪除分類「${clean}」（雲端同步失敗，將於連線後重試）`
-      );
+      if (!opts?.silent) {
+        showToast(
+          cloudOk
+            ? translate(settingsRef.current.lang, 'toast.category_deleted', { name: clean })
+            : `已在本機刪除分類「${clean}」（雲端同步失敗，將於連線後重試）`
+        );
+      }
     },
     [settings, user, showToast, syncAdapter]
   );
@@ -1359,7 +1407,7 @@ export default function App() {
         }
         pruneArticlesSavedTerms(new Set([clean]));
         setConfirmConfig((c) => ({ ...c, isOpen: false }));
-        showToast(`已刪除「${term}」`);
+        showToast(translate(settingsRef.current.lang, 'toast.word_deleted', { term }));
       };
 
       if (skipConfirm) {
@@ -1369,10 +1417,10 @@ export default function App() {
 
       setConfirmConfig({
         isOpen: true,
-        title: '刪除單字',
-        message: `確定要從單字庫中刪除「${term}」及其所有詞性釋義嗎？`,
+        title: translate(settingsRef.current.lang, 'confirm.delete_word_title'),
+        message: translate(settingsRef.current.lang, 'confirm.delete_word_msg', { term }),
         type: 'danger',
-        confirmText: '確認刪除',
+        confirmText: translate(settingsRef.current.lang, 'common.delete'),
         onConfirm: executeDelete
       });
     },
@@ -1411,16 +1459,16 @@ export default function App() {
         }
         pruneArticlesSavedTerms(lowerSet);
         setConfirmConfig((c) => ({ ...c, isOpen: false }));
-        showToast(`🗑️ 已批次刪除 ${cleanList.length} 個單字`);
+        showToast(translate(settingsRef.current.lang, 'toast.words_deleted', { count: cleanList.length }));
         onConfirmed?.();
       };
 
       setConfirmConfig({
         isOpen: true,
-        title: '批次刪除單字',
-        message: `確定要永久刪除所選的 ${cleanList.length} 個單字及其所有釋義嗎？此操作無法復原。`,
+        title: translate(settingsRef.current.lang, 'confirm.delete_batch_title'),
+        message: translate(settingsRef.current.lang, 'confirm.delete_batch_msg', { count: cleanList.length }),
         type: 'danger',
-        confirmText: `確認刪除 (${cleanList.length})`,
+        confirmText: `${translate(settingsRef.current.lang, 'common.delete')} (${cleanList.length})`,
         onConfirm: executeBatchDelete
       });
     },
@@ -1432,10 +1480,10 @@ export default function App() {
     (wordId: string, term: string, defSnippet?: string) => {
       setConfirmConfig({
         isOpen: true,
-        title: '刪除單字釋義',
-        message: `確定要刪除「${term}」的此項釋義${defSnippet ? `「${defSnippet}」` : ''}嗎？`,
+        title: translate(settingsRef.current.lang, 'confirm.delete_def_title'),
+        message: translate(settingsRef.current.lang, 'confirm.delete_def_msg', { term }),
         type: 'danger',
-        confirmText: '確認刪除',
+        confirmText: translate(settingsRef.current.lang, 'common.delete'),
         onConfirm: () => {
           const currentWords = wordsRef.current;
           const updated = currentWords.filter((w) => w.id !== wordId);
@@ -1536,12 +1584,12 @@ export default function App() {
   // Import / Export
   const handleExportJSON = () => {
     storage.exportJSON(wordsRef.current, dailyStats, settings, articles, homeConfig);
-    showToast('備份 JSON 已匯出！');
+    showToast(translate(settingsRef.current.lang, 'toast.export_done'));
   };
 
   const handleExportCSV = () => {
     storage.exportCSV(wordsRef.current);
-    showToast('單字 CSV 清單已匯出！');
+    showToast(translate(settingsRef.current.lang, 'toast.export_done'));
   };
 
   const handleImportJSON = (file: File) => {
@@ -1791,26 +1839,61 @@ export default function App() {
     }
   };
 
+  // Global quick capture shortcuts: Cmd/Ctrl+K or N (outside text inputs)
+  useEffect(() => {
+    if (!user) return;
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setAddModalInitialTerm('');
+        setAddModalInitialCategory(undefined);
+        setIsAddModalOpen(true);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (isAddModalOpen || isSettingsOpen || editModalWord || detailWordGroup || cambridgeWord) return;
+      if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setAddModalInitialTerm('');
+        setAddModalInitialCategory(undefined);
+        setIsAddModalOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [user, isAddModalOpen, isSettingsOpen, editModalWord, detailWordGroup, cambridgeWord]);
+
   const handleLogout = async () => {
+    const prevUid = user?.uid;
     try {
       await storage.signOut();
+      clearUserUiEphemeral(prevUid);
+      const devicePrefs = loadDeviceUiPrefs();
       wordsRef.current = [];
       articlesRef.current = [];
       setUser(null);
       setWords([]);
       setDailyStats({});
       setArticles([]);
-      setSettings(DEFAULT_SETTINGS);
+      setReaderSettings(DEFAULT_READER_SETTINGS);
+      setSettings({
+        ...DEFAULT_SETTINGS,
+        lang: devicePrefs.lang,
+        darkMode: devicePrefs.darkMode
+      });
       setHomeConfig(DEFAULT_HOME_CONFIG);
       setCurrentTab('home');
       setIsSettingsOpen(false);
       setCambridgeWord(null);
       setEditModalWord(null);
       setDetailWordGroup(null);
-      showToast('已安全登出並清空本機暫存資料');
+      showToast(translate(devicePrefs.lang, 'auth.logout_success'));
     } catch (e: any) {
       console.error('Logout error:', e);
-      showToast('登出時發生異常');
+      showToast(translate(settingsRef.current?.lang || loadDeviceUiPrefs().lang, 'auth.logout_error'));
     }
   };
 
@@ -1886,18 +1969,31 @@ export default function App() {
     }
   };
 
+  const settingsContextValue = useMemo(
+    () => ({
+      settings,
+      homeConfig,
+      readerSettings,
+      updateSettings: handleUpdateSettings,
+      updateHomeConfig: (next: HomeConfig) => {
+        homeConfigRef.current = next;
+        setHomeConfig(next);
+        saveHomeConfig(next, user?.uid);
+        if (user) storage.saveCloudHomeConfig(next, user.uid).catch(console.error);
+      },
+      updateReaderSettings: handleUpdateReaderSettings
+    }),
+    [settings, homeConfig, readerSettings, handleUpdateSettings, handleUpdateReaderSettings, user]
+  );
+
   // 1. Splash Screen: When verifying authentication on startup
   if (isAuthChecking) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
-        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center text-white shadow-xl shadow-indigo-500/25 mb-4 animate-bounce">
-          <BookOpen className="w-6 h-6" />
-        </div>
-        <div className="text-base font-bold text-slate-700 dark:text-slate-200">
-          VocabMin
-        </div>
-        <div className="text-xs text-slate-400 mt-1 animate-pulse">
-          正在同步認證狀態...
+      <div className="min-h-screen flex flex-col items-center justify-center bg-canvas text-ink">
+        <img src="/vocabmin-icon.png" alt="VocabMin" className="w-10 h-10 rounded-xl mb-3" />
+        <div className="text-sm font-semibold text-ink">VocabMin</div>
+        <div className="text-xs text-ink-muted mt-1">
+          {translate(settings.lang, 'common.syncing_auth')}
         </div>
       </div>
     );
@@ -1906,37 +2002,28 @@ export default function App() {
   // 2. Login Screen: When user is not authenticated
   if (!user) {
     return (
-      <LoginView
-        onGoogleLogin={handleGoogleLogin}
-        onAnonymousLogin={handleAnonymousLogin}
-        isLoggingIn={isLoggingIn}
-        loginError={loginError}
-        onClearError={() => setLoginError(null)}
-        isDarkMode={settings.darkMode}
-        onToggleDarkMode={() => handleUpdateSettings({ darkMode: !settings.darkMode })}
-      />
+      <I18nProvider lang={settings.lang}>
+        <SettingsProvider value={settingsContextValue}>
+          <LoginView
+            onGoogleLogin={handleGoogleLogin}
+            onAnonymousLogin={handleAnonymousLogin}
+            isLoggingIn={isLoggingIn}
+            loginError={loginError}
+            onClearError={() => setLoginError(null)}
+            isDarkMode={settings.darkMode}
+            onToggleDarkMode={() => handleUpdateSettings({ darkMode: !settings.darkMode })}
+            lang={settings.lang}
+            onToggleLang={() => handleUpdateSettings({ lang: settings.lang === 'en' ? 'zh' : 'en' })}
+          />
+        </SettingsProvider>
+      </I18nProvider>
     );
   }
 
-  const currentAccent = (settings.accentColor as string) || 'indigo';
-  const ambientGlowMap: Record<string, [string, string]> = {
-    indigo: ['bg-indigo-300 dark:bg-indigo-900/40', 'bg-purple-300 dark:bg-purple-900/40'],
-    ocean: ['bg-sky-300 dark:bg-sky-900/40', 'bg-blue-300 dark:bg-blue-900/40'],
-    emerald: ['bg-emerald-300 dark:bg-emerald-900/40', 'bg-teal-300 dark:bg-teal-900/40'],
-    sunset: ['bg-rose-300 dark:bg-rose-900/40', 'bg-amber-300 dark:bg-amber-900/40'],
-    cyber: ['bg-purple-300 dark:bg-purple-900/40', 'bg-pink-300 dark:bg-pink-900/40'],
-    mocha: ['bg-amber-300 dark:bg-amber-900/40', 'bg-orange-300 dark:bg-orange-900/40'],
-    rose: ['bg-pink-300 dark:bg-pink-900/40', 'bg-rose-300 dark:bg-rose-900/40']
-  };
-  const [ambientGlowTop, ambientGlowBottom] = ambientGlowMap[currentAccent] || ambientGlowMap.indigo;
-
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--vm-bg)] text-[var(--vm-text)] transition-colors duration-300">
-      {/* Decorative ambient background with dynamic theme colors */}
-      <div className="fixed top-0 left-0 w-full h-full overflow-hidden -z-10 pointer-events-none opacity-40 dark:opacity-20 transition-all duration-700">
-        <div className={`absolute top-[-10%] left-[-10%] w-[50%] h-[50%] ${ambientGlowTop} rounded-full blur-[130px] mix-blend-multiply filter transition-colors duration-700`}></div>
-        <div className={`absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] ${ambientGlowBottom} rounded-full blur-[130px] mix-blend-multiply filter transition-colors duration-700`}></div>
-      </div>
+    <I18nProvider lang={settings.lang}>
+      <SettingsProvider value={settingsContextValue}>
+        <div className="min-h-screen flex flex-col bg-canvas text-ink transition-colors duration-150">
 
       {/* Header */}
       <Header
@@ -1945,6 +2032,11 @@ export default function App() {
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAdd={() => {
+          setAddModalInitialTerm('');
+          setAddModalInitialCategory(undefined);
+          setIsAddModalOpen(true);
+        }}
         user={user}
         onLogin={handleGoogleLogin}
         onLogout={handleLogout}
@@ -1962,9 +2054,9 @@ export default function App() {
         <Suspense
           fallback={
             <div className="flex flex-col items-center justify-center min-h-[50vh] py-16 gap-3">
-              <div className="w-9 h-9 border-3 border-indigo-500/30 border-t-indigo-600 rounded-full animate-spin" />
-              <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 animate-pulse">
-                載入中...
+              <div className="w-7 h-7 border-2 border-border-strong border-t-accent rounded-full animate-spin" />
+              <span className="text-xs font-medium text-ink-muted">
+                {translate(settings.lang, 'common.loading')}
               </span>
             </div>
           }
@@ -1972,9 +2064,11 @@ export default function App() {
         {currentTab === 'home' && (
           <HomeView
             words={words}
+            articles={articles}
             setTab={setCurrentTab}
-            onOpenAdd={(term?: string) => {
+            onOpenAdd={(term?: string, category?: string) => {
               setAddModalInitialTerm(typeof term === 'string' ? term : '');
+              setAddModalInitialCategory(category);
               setIsAddModalOpen(true);
             }}
             onSelectWord={handleOpenWordDetail}
@@ -1995,10 +2089,11 @@ export default function App() {
             }}
             onAddWords={handleAddWords}
             homeConfig={homeConfig}
-            isEditMode={isHomeEditMode}
-            onToggleEditMode={setIsHomeEditMode}
-            onOpenCustomizeHome={() => setIsHomeEditMode(true)}
             onUpdateHomeConfig={handleUpdateHomeConfig}
+            onStudyCategory={(cat) => {
+              setInitialStudyCategory(cat);
+              setCurrentTab('review');
+            }}
             onActiveStudyQuestionChange={setActiveStudyQuestion}
             onRecordQuizActivity={() => recordActivity('quizzes', 1)}
           />
@@ -2009,12 +2104,24 @@ export default function App() {
             words={words}
             settings={settings}
             initialMode={currentTab === 'quiz' ? 'cloze' : 'choice'}
+            initialStudyCategory={initialStudyCategory}
+            onClearInitialStudyCategory={() => setInitialStudyCategory(undefined)}
+            onUpdateSettings={handleUpdateSettings}
             onUpdateWordReview={handleUpdateWordReview}
             onBatchUpdateReview={handleBatchUpdateReview}
             onFinishReviewSession={() => {}}
-            onRecordQuizActivity={(score) => recordActivity('quizzes', 1)}
+            onRecordQuizActivity={(_score) => recordActivity('quizzes', 1)}
             onActiveStudyQuestionChange={setActiveStudyQuestion}
             onBack={() => setCurrentTab('home')}
+            onNavigateToListCategory={(_cat) => {
+              setCurrentTab('list');
+            }}
+            onOpenAI={(prompt) => {
+              if (prompt) {
+                setInitialAIPrompt({ id: `ai-${Date.now()}`, text: prompt });
+              }
+              setCurrentTab('ai');
+            }}
           />
         )}
 
@@ -2022,8 +2129,9 @@ export default function App() {
           <WordListView
             words={words}
             settings={settings}
-            onOpenAdd={(term?: string) => {
+            onOpenAdd={(term?: string, category?: string) => {
               setAddModalInitialTerm(typeof term === 'string' ? term : '');
+              setAddModalInitialCategory(category);
               setIsAddModalOpen(true);
             }}
             onEditWord={(w) => setEditModalWord(w)}
@@ -2040,6 +2148,12 @@ export default function App() {
             onAddCategory={handleAddCategory}
             onRenameCategory={handleRenameCategory}
             onDeleteCategory={handleDeleteCategory}
+            onStudyCategory={(cat) => {
+              setInitialStudyCategory(cat);
+              setCurrentTab('review');
+            }}
+            onBatchBarChange={setIsWordListBatchActive}
+            onShowToast={showToast}
           />
         )}
 
@@ -2055,6 +2169,9 @@ export default function App() {
             initialArticleId={activeReaderArticleId}
             onActiveArticleChange={setActiveReaderArticleId}
             appSettings={settings}
+            externalReaderSettings={readerSettings}
+            onUpdateAppSettings={handleUpdateSettings}
+            onGlobalToast={showToast}
             categories={allCategories}
             onAddCategory={handleAddCategory}
             onRequestConfirm={(config) => {
@@ -2121,20 +2238,22 @@ export default function App() {
       </main>
 
       {/* Floating Contextual AI Assistant Orb & Drawer */}
-      <FloatingAIAssistant
-        userUid={user?.uid}
-        currentTab={currentTab}
-        words={words}
-        articles={articles}
-        dueWordsCount={dueWordsCount}
-        dailyStats={dailyStats}
-        activeReaderArticleId={activeReaderArticleId}
-        activeStudyQuestion={activeStudyQuestion}
-        activeInspectedWord={editModalWord?.term || detailWordGroup?.term || null}
-        onAddWords={handleAddWords}
-        onNavigateToTab={(tab) => setCurrentTab(tab)}
-        settings={settings}
-      />
+      {!(isAddModalOpen || isSettingsOpen || editModalWord || currentDetailWordGroup || cambridgeWord || confirmConfig.isOpen || isWordListBatchActive) && (
+        <FloatingAIAssistant
+          userUid={user?.uid}
+          currentTab={currentTab}
+          words={words}
+          articles={articles}
+          dueWordsCount={dueWordsCount}
+          dailyStats={dailyStats}
+          activeReaderArticleId={activeReaderArticleId}
+          activeStudyQuestion={activeStudyQuestion}
+          activeInspectedWord={null}
+          onAddWords={handleAddWords}
+          onNavigateToTab={(tab) => setCurrentTab(tab)}
+          settings={settings}
+        />
+      )}
 
       {/* Mobile Bottom Navigation */}
       <MobileNav
@@ -2151,14 +2270,17 @@ export default function App() {
             onClose={() => {
               setIsAddModalOpen(false);
               setAddModalInitialTerm('');
+              setAddModalInitialCategory(undefined);
             }}
             onAddWords={handleAddWords}
             lang={settings.lang}
             existingWords={words}
             initialTerm={addModalInitialTerm}
+            initialCategory={addModalInitialCategory}
             categories={allCategories}
             onAddCategory={handleAddCategory}
             apiKey={settings.geminiApiKey}
+            userUid={user?.uid}
           />
         )}
 
@@ -2182,6 +2304,10 @@ export default function App() {
             isOpen={!!currentDetailWordGroup}
             onClose={() => setDetailWordGroup(null)}
             settings={settings}
+            allWords={words}
+            categories={allCategories}
+            onAddCategory={handleAddCategory}
+            onUpdateTermCategory={handleUpdateTermCategory}
             onEditWord={(w) => {
               setDetailWordGroup(null);
               setEditModalWord(w);
@@ -2201,9 +2327,13 @@ export default function App() {
             onClose={() => setIsSettingsOpen(false)}
             settings={settings}
             onUpdateSettings={handleUpdateSettings}
-            onOpenAI={() => {
-              setIsSettingsOpen(false);
-              setCurrentTab('ai');
+            dailyGoalTarget={homeConfig.dailyGoalTarget ?? 15}
+            onUpdateDailyGoal={(target) => {
+              const updatedHome = { ...homeConfigRef.current, dailyGoalTarget: target };
+              homeConfigRef.current = updatedHome;
+              setHomeConfig(updatedHome);
+              saveHomeConfig(updatedHome, user?.uid);
+              if (user) storage.saveCloudHomeConfig(updatedHome, user.uid).catch(console.error);
             }}
             user={user}
             onLogin={handleGoogleLogin}
@@ -2216,12 +2346,6 @@ export default function App() {
             onImportJSON={handleImportJSON}
             wordsCount={words.length}
             isSyncing={isSyncing}
-            onOpenCustomizeHome={() => {
-              setIsSettingsOpen(false);
-              setCurrentTab('home');
-              setIsHomeEditMode(true);
-              showToast('🎨 已進入主畫面桌面編輯模式，想要什麼直接拖曳排版！');
-            }}
           />
         )}
 
@@ -2245,12 +2369,19 @@ export default function App() {
         onCancel={() => setConfirmConfig((c) => ({ ...c, isOpen: false }))}
       />
 
-      {/* Toast Notification */}
+      {/* Toast Notification (single global toast) */}
       {toastMsg && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 rounded-full shadow-2xl text-xs sm:text-sm font-bold flex items-center gap-2 animate-enter pointer-events-none">
-          <span>{toastMsg}</span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 lg:top-auto lg:left-auto lg:translate-x-0 lg:bottom-24 lg:right-6 z-[85] max-w-[92vw] sm:max-w-md bg-surface-elevated border border-border-strong text-ink px-4 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-2 animate-enter pointer-events-none"
+          style={{ boxShadow: 'var(--vm-shadow-md)' }}
+        >
+          <span className="truncate">{toastMsg}</span>
         </div>
       )}
-    </div>
+        </div>
+      </SettingsProvider>
+    </I18nProvider>
   );
 }

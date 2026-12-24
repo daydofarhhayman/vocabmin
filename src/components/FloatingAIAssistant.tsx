@@ -33,6 +33,7 @@ import { buildAIStudyContextStats } from '../utils/aiContext';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { AILoadingStatus } from './AILoadingStatus';
 import { useDialogA11y } from '../utils/useDialogA11y';
+import { useI18n } from '../i18n';
 
 interface FloatingAIAssistantProps {
   userUid?: string | null;
@@ -81,6 +82,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
   onNavigateToTab,
   settings
 }) => {
+  const { t, lang } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [isScrolling, setIsScrolling] = useState(false);
   const [input, setInput] = useState('');
@@ -306,6 +308,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'tutor',
+            uiLang: lang,
             userPrompt: promptText,
             messages: historyForApi,
             currentArticle: activeArticle,
@@ -381,27 +384,19 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
 
   return (
     <>
-      {/* Floating Trigger Button (48px mobile target, scroll-aware dim, hidden on mobile during unanswered active quiz #21) */}
-      {!isOpen && (
+      {/* Floating Trigger Button — restrained Notion 48x48 surface button; 100% hidden during active quiz/review! */}
+      {!isOpen && !(activeStudyQuestion && (currentTab === 'review' || currentTab === 'quiz')) && (
         <button
+          type="button"
           onClick={() => setIsOpen(true)}
-          className={`fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-40 group items-center justify-center sm:gap-2.5 w-12 h-12 p-0 sm:w-auto sm:h-auto sm:pl-3.5 sm:pr-4 sm:py-2.5 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white shadow-xl shadow-indigo-500/30 hover:scale-105 active:scale-95 transition-all cursor-pointer ${
-            (currentTab === 'home' || currentTab === 'review' || currentTab === 'quiz') &&
-            activeStudyQuestion &&
-            !activeStudyQuestion.isAnswered
-              ? 'hidden sm:flex'
-              : 'flex'
-          } ${isScrolling ? 'opacity-45 scale-90 sm:opacity-100 sm:scale-100' : 'opacity-100 scale-100'}`}
-          title="開啟隨身 AI 助教"
-          aria-label="開啟隨身 AI 助教"
+          className={`fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 flex items-center justify-center w-12 h-12 rounded-full bg-surface-elevated border border-border-strong text-ink hover:bg-surface-hover transition cursor-pointer ${
+            isScrolling ? 'opacity-50 lg:opacity-100' : 'opacity-100'
+          }`}
+          style={{ boxShadow: 'var(--vm-shadow-md)' }}
+          title={t('ai.fab_aria')}
+          aria-label={t('ai.fab_aria')}
         >
-          <div className="relative flex items-center justify-center">
-            <Sparkles className="w-5 h-5" />
-            {activeContextBanner && (
-              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-indigo-600" />
-            )}
-          </div>
-          <span className="hidden sm:inline text-xs sm:text-sm font-black tracking-wide">AI 隨身助教</span>
+          <Sparkles className="w-5 h-5 text-accent-text" />
         </button>
       )}
 
@@ -412,57 +407,54 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
           tabIndex={-1}
           role="dialog"
           aria-modal="true"
-          aria-label="VocabMin 隨身英語助教"
+          aria-label={t('ai.title')}
           className="fixed inset-x-3 bottom-20 lg:bottom-6 sm:inset-x-auto sm:right-6 z-50 sm:w-[430px] h-[72vh] max-h-[640px] vm-modal-surface flex flex-col overflow-hidden animate-enter focus:outline-none"
         >
           {/* Header */}
-          <div className="px-4 py-3 bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2.5">
-              <img
-                src="/vocabmin-icon.png"
-                alt="VocabMin 助教"
-                width={32}
-                height={32}
-                loading="lazy"
-                decoding="async"
-                className="w-8 h-8 rounded-xl object-cover ring-1 ring-white/40 shadow-xs shrink-0"
-              />
-              <div>
-                <div className="text-sm font-black leading-tight">VocabMin 隨身英語助教</div>
-                <div className="text-[11px] text-indigo-100">結合當前題目與閱讀內容・繁體中文解析</div>
+          <div className="px-4 py-3 bg-surface-subtle border-b border-border-subtle text-ink flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Sparkles className="w-4 h-4 text-accent-text shrink-0" />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold leading-tight truncate">{t('ai.title')}</div>
               </div>
             </div>
 
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 onClick={() => {
                   setIsOpen(false);
                   onNavigateToTab('ai');
                 }}
-                className="p-1.5 rounded-xl hover:bg-white/20 text-white/90 transition-colors"
-                title="展開完整 AI 語言工作台"
+                aria-label={t('ai.fab_expand')}
+                title={t('ai.fab_expand')}
+                className="vm-btn-ghost min-w-[36px] min-h-[36px]"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() =>
                   setMessages([
                     {
                       id: 'copilot-init',
                       role: 'model',
-                      content: '對話已重置！請點選下方情境問題或直接輸入您的疑問。'
+                      content: t('ai.fab_welcome')
                     }
                   ])
                 }
-                className="p-1.5 rounded-xl hover:bg-white/20 text-white/90 transition-colors"
-                title="清空對話"
+                aria-label={t('ai.fab_clear')}
+                title={t('ai.fab_clear')}
+                className="vm-btn-ghost min-w-[36px] min-h-[36px]"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-white/20 text-white transition-colors"
-                title="關閉"
+                aria-label={t('ai.fab_close')}
+                title={t('ai.fab_close')}
+                className="vm-btn-ghost min-w-[36px] min-h-[36px]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -496,8 +488,8 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
                       m.role === 'user'
                         ? 'bg-indigo-600 text-white rounded-br-sm'
                         : m.isError
-                        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 border border-rose-200'
-                        : 'bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 border border-slate-200/70 dark:border-slate-700/60 rounded-bl-sm'
+                        ? 'bg-danger-soft text-danger border border-[var(--vm-danger-border)]'
+                        : 'bg-surface-subtle text-ink border border-border-subtle rounded-bl-sm'
                     }`}
                   >
                     {m.role === 'user' ? (
@@ -540,14 +532,14 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
                             <button
                               onClick={() => handleSaveWord(w)}
                               disabled={isSaved}
-                              className={`px-2 py-1 rounded-lg text-[11px] font-bold shrink-0 flex items-center gap-1 ${
+                              className={`px-2 py-1 rounded-lg text-[11px] font-semibold shrink-0 flex items-center gap-1 cursor-pointer ${
                                 isSaved
-                                  ? 'bg-emerald-50 text-emerald-600'
-                                  : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                  ? 'bg-success-soft text-success'
+                                  : 'vm-btn-primary'
                               }`}
                             >
                               {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                              <span>{isSaved ? '已收錄' : '收錄'}</span>
+                              <span>{isSaved ? t('ai.saved') : t('ai.save_word')}</span>
                             </button>
                           </div>
                         );
@@ -586,7 +578,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
             {isLoading && (
               <AILoadingStatus
                 compact
-                label="正在分析並整理繁體中文解答"
+                label={t('common.loading')}
                 onCancel={() => {
                   abortRef.current?.abort();
                   setIsLoading(false);
@@ -623,13 +615,14 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="詢問當前題目、單字或文章內容..."
-              className="flex-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              placeholder={t('ai.fab_placeholder')}
+              className="vm-input flex-1 px-3 py-2 text-xs sm:text-sm"
             />
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
-              className="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white transition-all shrink-0"
+              aria-label={t('ai.fab_send')}
+              className="vm-btn-primary p-2.5 shrink-0"
             >
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             </button>

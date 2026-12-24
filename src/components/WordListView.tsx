@@ -1,45 +1,66 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   Plus,
+  Volume2,
+  Star,
   LayoutGrid,
   List as ListIcon,
-  Volume2,
-  ChevronRight,
-  Tag,
-  FolderPlus,
   CheckSquare,
   Square,
-  X,
-  Star,
-  Trash2
+  Trash2,
+  Play,
+  FolderCog,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ChevronDown,
+  Inbox,
+  Layers,
+  X
 } from 'lucide-react';
 import { Word, WordGroup, AppSettings } from '../types';
-import { TRANSLATIONS } from '../utils/translations';
-import { tts } from '../services/tts';
-import { storage, getAllWordCategories } from '../services/storage';
-import { WordDetailModal } from './WordDetailModal';
+import { speakWithSettings } from '../services/tts';
+import { getWordDisplayDef, getWordSecondaryDef } from '../utils/wordLang';
+import { storage } from '../services/storage';
+import { useI18n } from '../i18n';
+import {
+  buildCategoryMetas,
+  getCategoryColor,
+  executeSafeCategoryMerge
+} from '../utils/categoryHelpers';
+import { CategoryCombobox } from './CategoryCombobox';
 import { CategoryManagerModal } from './CategoryManagerModal';
+import { WordDetailModal } from './WordDetailModal';
+import { Badge, EmptyState } from './ui';
 
 interface WordListViewProps {
   words: Word[];
   settings: AppSettings;
-  onOpenAdd: (initialTerm?: string) => void;
+  onOpenAdd: (term?: string, category?: string) => void;
   onEditWord: (word: Word) => void;
   onDeleteGroup: (term: string) => void;
   onDeleteSingleWord?: (wordId: string, term: string, defSnippet?: string) => void;
   onAddWords?: (newWords: Partial<Word>[]) => void;
-  onUpdateWordGroup?: (oldTerm: string, updatedList: Partial<Word>[]) => void;
+  onUpdateWordGroup?: (oldTerm: string, newWords: Partial<Word>[]) => void;
   onUpdateSettings: (settings: Partial<AppSettings>) => void;
-  onOpenCambridge: (word: string) => void;
-  onUpdateTermCategory?: (term: string, newCategory: string) => void;
-  onBatchUpdateTermsCategory?: (terms: string[], newCategory: string) => void;
+  onOpenCambridge: (term: string) => void;
+  onUpdateTermCategory?: (term: string, category: string) => void;
+  onBatchUpdateTermsCategory?: (terms: string[], newCategory?: string) => unknown;
   onBatchDeleteGroups?: (terms: string[], onConfirmed?: () => void) => void;
   onToggleStarTerm?: (term: string) => void;
-  onAddCategory?: (categoryName: string) => void;
+  onAddCategory?: (name: string) => void;
   onRenameCategory?: (oldName: string, newName: string) => void;
-  onDeleteCategory?: (categoryName: string) => void;
+  onDeleteCategory?: (name: string, opts?: { silent?: boolean }) => void;
+  onStudyCategory?: (category: string) => void;
+  onBatchBarChange?: (active: boolean) => void;
+  onShowToast?: (msg: string) => void;
 }
+
+type SortKey = 'time' | 'alpha' | 'levelAsc' | 'levelDesc';
+
+const STARRED_KEY = '__STARRED__';
+const UNCAT_KEY = '未分類';
 
 export const WordListView: React.FC<WordListViewProps> = ({
   words,
@@ -58,1004 +79,1000 @@ export const WordListView: React.FC<WordListViewProps> = ({
   onToggleStarTerm,
   onAddCategory,
   onRenameCategory,
-  onDeleteCategory
+  onDeleteCategory,
+  onStudyCategory,
+  onBatchBarChange,
+  onShowToast
 }) => {
-  const t = TRANSLATIONS[settings.lang];
-  const [searchTerm, setSearchTerm] = useState('');
-  const [posFilter, setPosFilter] = useState<string>('ALL');
-  const [levelFilter, setLevelFilter] = useState<string>('ALL');
-  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const sortStorageKey = `vocabmin_list_sort_${storage.getCurrentUser()?.uid || 'guest'}`;
-  const [sortBy, setSortBy] = useState<
-    'time' | 'alpha' | 'category' | 'category-desc' | 'category-uncat' | 'level' | 'level-asc' | 'due'
-  >(() => {
+  const { t, lang } = useI18n();
+  const uid = storage.getCurrentUser()?.uid;
+  const sortKeyStorage = uid ? `vocabmin_list_sort_${uid}` : 'vocabmin_list_sort_guest';
+
+  const [selectedCat, setSelectedCat] = useState<string>('all');
+  const [search, setSearch] = useState('');
+  const [posFilter, setPosFilter] = useState<string>('all');
+  const [levelFilter, setLevelFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortKey>(() => {
     try {
-      const saved = localStorage.getItem(sortStorageKey);
-      if (
-        saved &&
-        [
-          'time',
-          'alpha',
-          'category',
-          'category-desc',
-          'category-uncat',
-          'level',
-          'level-asc',
-          'due'
-        ].includes(saved)
-      ) {
-        return saved as any;
-      }
+      const saved = localStorage.getItem(sortKeyStorage);
+      if (saved === 'alpha' || saved === 'levelAsc' || saved === 'levelDesc' || saved === 'time') return saved;
     } catch {}
     return 'time';
   });
-  const [pageSize] = useState<number>(48);
-  const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Category Manager Modal state
-  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [hideEmptyCats, setHideEmptyCats] = useState(true);
+  const [mobileCatSheetOpen, setMobileCatSheetOpen] = useState(false);
+  const [isCatManagerOpen, setIsCatManagerOpen] = useState(false);
+  const [detailGroupTerm, setDetailGroupTerm] = useState<string | null>(null);
 
-  // Multi-select batch mode
-  const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
+  // Batch multi-select state
+  const [isBatchMode, setIsBatchMode] = useState(false);
   const [selectedTerms, setSelectedTerms] = useState<Set<string>>(new Set());
+  const lastClickedIdxRef = useRef<number | null>(null);
+  const [undoMove, setUndoMove] = useState<{ prevCategories: { term: string; cat: string }[]; target: string } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
 
-  // Selected word group for detailed modal
-  const [selectedGroup, setSelectedGroup] = useState<WordGroup | null>(null);
+  useEffect(() => {
+    onBatchBarChange?.(isBatchMode && selectedTerms.size > 0);
+  }, [isBatchMode, selectedTerms.size, onBatchBarChange]);
 
-  // Categories list
-  const categoriesList = useMemo(() => {
-    return getAllWordCategories(words, settings);
-  }, [words, settings]);
+  useEffect(() => {
+    return () => {
+      onBatchBarChange?.(false);
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    };
+  }, [onBatchBarChange]);
 
-  // Group multiple definitions of same term
-  const groupedWords = useMemo(() => {
-    const map: Record<string, Word[]> = {};
+  const handleSortChange = (next: SortKey) => {
+    setSortBy(next);
+    try {
+      localStorage.setItem(sortKeyStorage, next);
+    } catch {}
+  };
+
+  const categories = settings.customCategories ?? [];
+
+  const { metas, uncategorizedCount, uncategorizedDue, starredCount, totalUnique } = useMemo(
+    () => buildCategoryMetas(categories, words),
+    [categories, words]
+  );
+
+  // Build unique WordGroups
+  const groups = useMemo<WordGroup[]>(() => {
+    const map = new Map<string, Word[]>();
     words.forEach((w) => {
-      const key = w.term.trim().toLowerCase();
-      if (!map[key]) map[key] = [];
-      map[key].push(w);
+      const k = (w.term || '').trim().toLowerCase();
+      if (!k) return;
+      const arr = map.get(k) || [];
+      arr.push(w);
+      map.set(k, arr);
     });
-
-    const groups: WordGroup[] = Object.values(map).map((entries) => {
+    const list: WordGroup[] = [];
+    map.forEach((entries) => {
+      const sortedEntries = [...entries].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
       const minLevel = Math.min(...entries.map((e) => e.level || 0));
       const minNextReview = Math.min(...entries.map((e) => e.nextReview || Date.now()));
       const maxLastReview = Math.max(...entries.map((e) => e.lastReview || 0));
-      const avgInterval = Math.round(
-        entries.reduce((acc, curr) => acc + (curr.interval || 1), 0) / entries.length
-      );
-      // Dominant category of the entries
-      const category = entries.find(
-        (e) => e.category && e.category.trim() && e.category.trim() !== '未分類'
-      )?.category?.trim();
-
-      return {
-        term: entries[0].term,
-        entries,
+      const avgInterval = Math.round(entries.reduce((acc, c) => acc + (c.interval || 1), 0) / entries.length);
+      const validCat = entries.find((e) => e.category && e.category !== '未分類')?.category;
+      list.push({
+        term: sortedEntries[0].term,
+        entries: sortedEntries,
         minLevel,
         interval: avgInterval,
         nextReview: minNextReview,
         lastReview: maxLastReview,
-        category,
+        category: validCat,
         phonetic: entries.find((e) => e.phonetic)?.phonetic,
-        isStarred: entries.some((e) => Boolean(e.isStarred))
-      };
+        isStarred: entries.some((e) => e.isStarred)
+      });
     });
-
-    return groups;
+    return list;
   }, [words]);
 
-    // Calculate counts for categories based on word groups
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    let uncategorized = 0;
-    let starred = 0;
-    groupedWords.forEach((g) => {
-      if (g.isStarred) starred++;
-      const cleanCat = (g.category || '').trim();
-      if (!cleanCat || cleanCat === '未分類') {
-        uncategorized++;
-      } else {
-        counts[cleanCat] = (counts[cleanCat] || 0) + 1;
-      }
-    });
-    return { counts, uncategorized, starred, total: groupedWords.length };
-  }, [groupedWords]);
-
-  // Filter & Search
   const filteredGroups = useMemo(() => {
-    let result = groupedWords;
-
-    // Search term (searches term, Chinese def, English def, and examples)
-    const q = searchTerm.trim().toLowerCase();
-    if (q) {
-      result = result.filter(
-        (g) =>
-          g.term.toLowerCase().includes(q) ||
-          g.entries.some(
-            (e) =>
-              e.def.toLowerCase().includes(q) ||
-              (e.defEn && e.defEn.toLowerCase().includes(q)) ||
-              (e.ex && e.ex.toLowerCase().includes(q))
-          )
-      );
-    }
-
-    // POS filter
-    if (posFilter !== 'ALL') {
-      result = result.filter((g) => g.entries.some((e) => e.pos === posFilter));
-    }
-
-    // Level filter (matches if any definition in the word group is at this level)
-    if (levelFilter !== 'ALL') {
-      const lvl = parseInt(levelFilter);
-      result = result.filter((g) => g.entries.some((e) => (e.level || 0) === lvl));
-    }
-
-    // Category / Starred filter
-    if (categoryFilter !== 'ALL') {
-      if (categoryFilter === 'STARRED') {
-        result = result.filter((g) => Boolean(g.isStarred));
-      } else if (categoryFilter === 'UNCATEGORIZED') {
-        result = result.filter((g) => {
-          const cleanCat = (g.category || '').trim();
-          return !cleanCat || cleanCat === '未分類';
-        });
-      } else {
-        const cleanFilter = categoryFilter.trim();
-        result = result.filter((g) => (g.category || '').trim() === cleanFilter);
+    const q = search.trim().toLowerCase();
+    const out = groups.filter((g) => {
+      if (selectedCat === STARRED_KEY && !g.isStarred) return false;
+      if (selectedCat === UNCAT_KEY && g.category) return false;
+      if (selectedCat !== 'all' && selectedCat !== STARRED_KEY && selectedCat !== UNCAT_KEY) {
+        if ((g.category || '') !== selectedCat) return false;
       }
-    }
-
-    // Sort
-    result = [...result].sort((a, b) => {
-      if (sortBy === 'alpha') {
-        return a.term.localeCompare(b.term);
-      } else if (sortBy === 'level') {
-        return b.minLevel - a.minLevel;
-      } else if (sortBy === 'level-asc') {
-        return a.minLevel - b.minLevel;
-      } else if (sortBy === 'due') {
-        return a.nextReview - b.nextReview;
-      } else if (sortBy === 'category' || sortBy === 'category-desc' || sortBy === 'category-uncat') {
-        const catA = (a.category || '').trim();
-        const catB = (b.category || '').trim();
-        const isUncatA = !catA || catA === '未分類';
-        const isUncatB = !catB || catB === '未分類';
-
-        if (sortBy === 'category-uncat') {
-          // Uncategorized first
-          if (isUncatA && !isUncatB) return -1;
-          if (!isUncatA && isUncatB) return 1;
-          if (isUncatA && isUncatB) return a.term.localeCompare(b.term);
-          const comp = catA.localeCompare(catB, 'zh-Hant', { numeric: true });
-          if (comp !== 0) return comp;
-          return a.term.localeCompare(b.term);
-        } else if (sortBy === 'category-desc') {
-          // Categorized Z-A, unclassified at the end
-          if (isUncatA && !isUncatB) return 1;
-          if (!isUncatA && isUncatB) return -1;
-          if (isUncatA && isUncatB) return a.term.localeCompare(b.term);
-          const comp = catB.localeCompare(catA, 'zh-Hant', { numeric: true });
-          if (comp !== 0) return comp;
-          return a.term.localeCompare(b.term);
-        } else {
-          // sortBy === 'category' (A-Z, unclassified at the end)
-          if (isUncatA && !isUncatB) return 1;
-          if (!isUncatA && isUncatB) return -1;
-          if (isUncatA && isUncatB) return a.term.localeCompare(b.term);
-          const comp = catA.localeCompare(catB, 'zh-Hant', { numeric: true });
-          if (comp !== 0) return comp;
-          return a.term.localeCompare(b.term);
-        }
-      } else {
-        // time (newest first)
-        const timeA = Math.max(...a.entries.map((e) => e.timestamp || 0));
-        const timeB = Math.max(...b.entries.map((e) => e.timestamp || 0));
-        return timeB - timeA;
+      if (posFilter !== 'all' && !g.entries.some((e) => e.pos === posFilter)) return false;
+      if (levelFilter !== 'all' && g.minLevel !== Number(levelFilter)) return false;
+      if (q) {
+        const hitTerm = g.term.toLowerCase().includes(q);
+        const hitEntry = g.entries.some(
+          (e) =>
+            (e.def || '').toLowerCase().includes(q) ||
+            (e.defEn || '').toLowerCase().includes(q) ||
+            (e.ex || '').toLowerCase().includes(q)
+        );
+        if (!hitTerm && !hitEntry) return false;
       }
+      return true;
     });
 
-    return result;
-  }, [groupedWords, searchTerm, posFilter, levelFilter, categoryFilter, sortBy]);
+    out.sort((a, b) => {
+      if (sortBy === 'alpha') return a.term.localeCompare(b.term);
+      if (sortBy === 'levelAsc') return a.minLevel - b.minLevel;
+      if (sortBy === 'levelDesc') return b.minLevel - a.minLevel;
+      const aTs = Math.max(...a.entries.map((e) => e.timestamp || 0));
+      const bTs = Math.max(...b.entries.map((e) => e.timestamp || 0));
+      return bTs - aTs;
+    });
 
-  // Keep selectedGroup in sync if groupedWords changes
-  const currentSelectedGroup = useMemo(() => {
-    if (!selectedGroup) return null;
-    const clean = selectedGroup.term.trim().toLowerCase();
-    return groupedWords.find((g) => g.term.trim().toLowerCase() === clean) || null;
-  }, [selectedGroup, groupedWords]);
+    return out;
+  }, [groups, selectedCat, posFilter, levelFilter, search, sortBy]);
 
-  const selectedIndex = useMemo(() => {
-    if (!currentSelectedGroup) return -1;
-    return filteredGroups.findIndex(
-      (g) => g.term.toLowerCase() === currentSelectedGroup.term.toLowerCase()
-    );
-  }, [currentSelectedGroup, filteredGroups]);
+  // Group categories by '/' root for virtual hierarchy display
+  const { visibleGroupsByRoot, hiddenEmptyCount } = useMemo(() => {
+    const roots = new Map<string, typeof metas>();
+    let hidden = 0;
+    metas.forEach((m) => {
+      if (hideEmptyCats && m.count === 0 && m.name !== selectedCat) {
+        hidden++;
+        return;
+      }
+      const arr = roots.get(m.root) || [];
+      arr.push(m);
+      roots.set(m.root, arr);
+    });
+    return { visibleGroupsByRoot: Array.from(roots.entries()), hiddenEmptyCount: hidden };
+  }, [metas, hideEmptyCats, selectedCat]);
 
-  // Paginated slice
-  const totalPages = Math.ceil(filteredGroups.length / pageSize) || 1;
-  const paginatedGroups = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredGroups.slice(start, start + pageSize);
-  }, [filteredGroups, currentPage, pageSize]);
+  const activeCategoryLabel =
+    selectedCat === 'all'
+      ? t('cat.all')
+      : selectedCat === STARRED_KEY
+      ? t('cat.starred')
+      : selectedCat === UNCAT_KEY
+      ? t('cat.uncategorized')
+      : selectedCat;
 
-  const getLevelDot = (level: number) => {
-    switch (level) {
-      case 3:
-        return 'bg-emerald-500';
-      case 2:
-        return 'bg-blue-500';
-      case 1:
-        return 'bg-amber-500';
-      default:
-        return 'bg-rose-400';
+  const activeCategoryDue = useMemo(() => {
+    if (selectedCat === 'all') {
+      return groups.filter((g) => g.nextReview <= Date.now()).length;
     }
-  };
+    if (selectedCat === STARRED_KEY) {
+      return groups.filter((g) => g.isStarred && g.nextReview <= Date.now()).length;
+    }
+    if (selectedCat === UNCAT_KEY) return uncategorizedDue;
+    return metas.find((m) => m.name === selectedCat)?.dueCount ?? 0;
+  }, [groups, metas, selectedCat, uncategorizedDue]);
 
-  const toggleTermSelect = (term: string) => {
+  const currentDetailIndex = detailGroupTerm
+    ? filteredGroups.findIndex((g) => g.term.toLowerCase() === detailGroupTerm.toLowerCase())
+    : -1;
+  const activeDetailGroup = currentDetailIndex >= 0 ? filteredGroups[currentDetailIndex] : null;
+
+  const toggleSelectTerm = (term: string, idx: number, shiftKey: boolean) => {
     setSelectedTerms((prev) => {
       const next = new Set(prev);
-      if (next.has(term)) next.delete(term);
-      else next.add(term);
+      if (shiftKey && lastClickedIdxRef.current !== null && lastClickedIdxRef.current !== idx) {
+        const start = Math.min(lastClickedIdxRef.current, idx);
+        const end = Math.max(lastClickedIdxRef.current, idx);
+        for (let i = start; i <= end; i++) {
+          next.add(filteredGroups[i].term);
+        }
+      } else {
+        if (next.has(term)) next.delete(term);
+        else next.add(term);
+      }
+      lastClickedIdxRef.current = idx;
       return next;
     });
   };
 
-  return (
-    <div className="flex flex-col h-[calc(100vh-140px)] animate-enter max-w-7xl mx-auto w-full px-2 sm:px-4">
-      {/* Search & Action Bar */}
-      <div className="bg-white/80 dark:bg-slate-800/80 backdrop-blur-md rounded-2xl p-4 mb-3 border border-slate-200/80 dark:border-slate-700/80 shadow-sm flex flex-col gap-3 flex-shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight flex items-center gap-2">
-              <span>{t.title_list}</span>
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400">
-                {filteredGroups.length}
-              </span>
-            </h2>
+  const handleBatchMove = async (targetCat: string) => {
+    if (!onBatchUpdateTermsCategory || selectedTerms.size === 0) return;
+    const terms = Array.from(selectedTerms);
+    const prevSnapshot = terms.map((term) => {
+      const g = groups.find((x) => x.term === term);
+      return { term, cat: g?.category || '未分類' };
+    });
+    await Promise.resolve(onBatchUpdateTermsCategory(terms, targetCat));
+    setSelectedTerms(new Set());
+    setIsBatchMode(false);
+    setUndoMove({ prevCategories: prevSnapshot, target: targetCat });
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => setUndoMove(null), 5000);
+  };
 
-            {/* Grid / List Mode */}
-            <div className="flex bg-slate-100 dark:bg-slate-700/60 p-1 rounded-xl">
-              <button
-                onClick={() => onUpdateSettings({ listViewMode: 'grid' })}
-                className={`p-1.5 rounded-lg transition ${
-                  settings.listViewMode === 'grid'
-                    ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-300 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
-                }`}
-                title="網格視圖"
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => onUpdateSettings({ listViewMode: 'list' })}
-                className={`p-1.5 rounded-lg transition ${
-                  settings.listViewMode === 'list'
-                    ? 'bg-white dark:bg-slate-600 text-indigo-600 dark:text-indigo-300 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
-                }`}
-                title="列表視圖"
-              >
-                <ListIcon className="w-4 h-4" />
-              </button>
-            </div>
+  const handleUndoMove = async () => {
+    if (!undoMove || !onBatchUpdateTermsCategory) return;
+    const byCat = new Map<string, string[]>();
+    undoMove.prevCategories.forEach(({ term, cat }) => {
+      const arr = byCat.get(cat) || [];
+      arr.push(term);
+      byCat.set(cat, arr);
+    });
+    for (const [cat, terms] of byCat.entries()) {
+      await Promise.resolve(onBatchUpdateTermsCategory(terms, cat));
+    }
+    setUndoMove(null);
+  };
 
-            {/* Multi-Select Toggle Button */}
-            <button
-              onClick={() => {
-                setIsMultiSelectMode((prev) => !prev);
-                setSelectedTerms(new Set());
-              }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
-                isMultiSelectMode
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5" />
-              <span>{isMultiSelectMode ? '取消選取' : '批次選取'}</span>
-            </button>
-          </div>
+  const handleMergeCategory = async (source: string, target: string) => {
+    if (!onBatchUpdateTermsCategory || !onDeleteCategory) return;
+    const { movedTerms } = await executeSafeCategoryMerge({
+      sourceCategory: source,
+      targetCategory: target,
+      words,
+      onBatchUpdateTermsCategory,
+      onDeleteCategory
+    });
+    if (selectedCat === source) setSelectedCat(target);
+    onShowToast?.(t('toast.category_merged', { from: source, to: target, count: movedTerms.length }));
+  };
 
-          {/* Filter Controls & Search */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Search box */}
-            <div className="relative flex-1 sm:w-52">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder={t.ph_search}
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-medium border-none outline-none focus:ring-2 focus:ring-indigo-500/20 text-slate-800 dark:text-slate-100"
-              />
-            </div>
+  const levelTone = (lvl: number): 'neutral' | 'warn' | 'accent' | 'success' => {
+    if (lvl >= 3) return 'success';
+    if (lvl === 2) return 'accent';
+    if (lvl === 1) return 'warn';
+    return 'neutral';
+  };
 
-            {/* POS Filter */}
-            <select
-              value={posFilter}
-              onChange={(e) => {
-                setPosFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none focus:ring-2 focus:ring-indigo-500/40 outline-none cursor-pointer text-slate-700 dark:text-slate-200"
-            >
-              <option value="ALL">全部詞性</option>
-              <option value="n.">名詞 (n.)</option>
-              <option value="v.">動詞 (v.)</option>
-              <option value="adj.">形容詞 (adj.)</option>
-              <option value="adv.">副詞 (adv.)</option>
-              <option value="phr.">片語 (phr.)</option>
-            </select>
-
-            {/* Level Filter */}
-            <select
-              value={levelFilter}
-              onChange={(e) => {
-                setLevelFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none focus:ring-2 focus:ring-indigo-500/40 outline-none cursor-pointer text-slate-700 dark:text-slate-200"
-            >
-              <option value="ALL">全部熟練度</option>
-              <option value="3">精通 (Lvl 3)</option>
-              <option value="2">熟悉 (Lvl 2)</option>
-              <option value="1">學習中 (Lvl 1)</option>
-              <option value="0">陌生 (Lvl 0)</option>
-            </select>
-
-            {/* Sort By */}
-            <select
-              value={sortBy}
-              onChange={(e) => {
-                const val = e.target.value as any;
-                setSortBy(val);
-                try {
-                  localStorage.setItem(sortStorageKey, val);
-                } catch {}
-                setCurrentPage(1);
-              }}
-              className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-xs font-bold border-none focus:ring-2 focus:ring-indigo-500/40 outline-none cursor-pointer text-slate-700 dark:text-slate-200"
-            >
-              <option value="time">最新加入</option>
-              <option value="alpha">字母 A-Z</option>
-              <option value="category">依分類排序 (A-Z)</option>
-              <option value="category-desc">依分類排序 (Z-A)</option>
-              <option value="category-uncat">依分類排序 (未分類優先)</option>
-              <option value="level">熟練度高至低</option>
-              <option value="level-asc">熟練度低至高</option>
-              <option value="due">到期複習優先</option>
-            </select>
-
-            {/* Add Word Button */}
-            <button
-              onClick={() => onOpenAdd()}
-              className="vm-btn-primary px-3.5 py-2 text-xs min-h-[38px]"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="hidden sm:inline">{t.btn_input}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Category Pill Filter Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pt-2 border-t border-slate-100 dark:border-slate-700/50">
-          <button
-            type="button"
-            onClick={() => {
-              setCategoryFilter('ALL');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
-              categoryFilter === 'ALL'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
-            }`}
-          >
-            <span>全部單字</span>
-            <span className="text-[10px] opacity-80 font-mono tabular-nums">({categoryCounts.total})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCategoryFilter('STARRED');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
-              categoryFilter === 'STARRED'
-                ? 'bg-amber-500 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-            }`}
-          >
-            <Star className={`w-3.5 h-3.5 ${categoryFilter === 'STARRED' ? 'fill-current' : 'text-amber-500'}`} />
-            <span>收藏</span>
-            <span className="text-[10px] opacity-80 font-mono tabular-nums">({categoryCounts.starred})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCategoryFilter('UNCATEGORIZED');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
-              categoryFilter === 'UNCATEGORIZED'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
-            }`}
-          >
-            <span>未分類</span>
-            <span className="text-[10px] opacity-80 font-mono tabular-nums">({categoryCounts.uncategorized})</span>
-          </button>
-
-          {categoriesList.map((cat) => {
-            const count = categoryCounts.counts[cat] || 0;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => {
-                  setCategoryFilter(cat);
-                  setCurrentPage(1);
-                }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 cursor-pointer ${
-                  categoryFilter === cat
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
-                }`}
-              >
-                <Tag className="w-3 h-3" />
-                <span>{cat}</span>
-                <span className="text-[10px] opacity-80 font-mono tabular-nums">({count})</span>
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            onClick={() => setIsCategoryManagerOpen(true)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition flex items-center gap-1 border border-indigo-200/60 dark:border-indigo-800/40 ml-1 cursor-pointer shrink-0"
-            title="管理單字自訂類別"
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-            <span>自訂分類</span>
-          </button>
-        </div>
+  const renderCategoryList = (onPick?: () => void) => (
+    <div className="space-y-4">
+      {/* System views */}
+      <div className="space-y-0.5">
+        <SidebarItem
+          active={selectedCat === 'all'}
+          icon={<Layers className="w-3.5 h-3.5" />}
+          label={t('cat.all')}
+          count={totalUnique}
+          onClick={() => {
+            setSelectedCat('all');
+            onPick?.();
+          }}
+        />
+        <SidebarItem
+          active={selectedCat === STARRED_KEY}
+          icon={<Star className="w-3.5 h-3.5" />}
+          label={t('cat.starred')}
+          count={starredCount}
+          onClick={() => {
+            setSelectedCat(STARRED_KEY);
+            onPick?.();
+          }}
+        />
+        <SidebarItem
+          active={selectedCat === UNCAT_KEY}
+          icon={<Inbox className="w-3.5 h-3.5" />}
+          label={t('cat.uncategorized')}
+          count={uncategorizedCount}
+          onClick={() => {
+            setSelectedCat(UNCAT_KEY);
+            onPick?.();
+          }}
+        />
       </div>
 
-      {/* Main Container */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar pb-16">
-        {!words.length ? (
-          <div className="flex flex-col items-center justify-center py-24 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-4 shadow-inner">
-              <Plus className="w-8 h-8" />
-            </div>
-            <img
-              src="/assets/ui/empty-words.jpg"
-              alt="單字庫空白插圖"
-              width={128}
-              height={128}
-              loading="lazy"
-              decoding="async"
-              className="w-32 h-32 rounded-3xl object-cover shadow-sm ring-1 ring-black/5 dark:ring-white/10 mb-4"
-            />
-            <h4 className="text-base font-extrabold text-slate-800 dark:text-slate-100 mb-1.5">
-              單字庫是完全乾淨的
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mb-5 leading-relaxed">
-              目前尚未加入任何單字。您可以隨時點擊手動新增，打造您的專屬個人單字庫。
-            </p>
-            <button
-              onClick={() => onOpenAdd()}
-              className="vm-btn-primary px-5 py-2.5 min-h-[44px] text-xs"
-            >
-              + 新增第一筆單字
-            </button>
+      {/* User categories with '/' virtual hierarchy */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between px-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            {t('cat.my_categories')}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              onPick?.();
+              setIsCatManagerOpen(true);
+            }}
+            aria-label={t('cat.manage')}
+            title={t('cat.manage')}
+            className="vm-btn-ghost min-w-[28px] min-h-[28px]"
+          >
+            <FolderCog className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {metas.length === 0 ? (
+          <div className="px-2 py-2 space-y-2">
+            <p className="text-xs text-ink-muted leading-relaxed">{t('cat.no_categories')}</p>
+            {onAddCategory && (
+              <div className="space-y-1">
+                <span className="text-[11px] text-ink-muted">{t('cat.apply_templates')}</span>
+                <div className="flex flex-wrap gap-1">
+                  {(lang === 'en'
+                    ? ['TV Shows', 'Daily Slang', 'Work']
+                    : ['美劇 / 影集', '日常口語', '商務職場']
+                  ).map((tpl) => (
+                    <button
+                      key={tpl}
+                      type="button"
+                      onClick={() => onAddCategory(tpl)}
+                      className="vm-chip px-2 py-1 text-[11px] cursor-pointer"
+                    >
+                      + {tpl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-        ) : !paginatedGroups.length ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mb-3">
-              <Search className="w-8 h-8" />
-            </div>
-            <h4 className="text-base font-bold text-slate-600 dark:text-slate-300 mb-1">
-              沒有找到符合的單字
-            </h4>
-            <p className="text-xs text-slate-400 mb-4">請嘗試更改搜尋關鍵字或調整篩選條件。</p>
-            {searchTerm.trim() && (
+        ) : (
+          <div className="space-y-0.5">
+            {visibleGroupsByRoot.map(([root, items]) => {
+              const color = getCategoryColor(root);
+              const isNested = items.length > 1 || items[0].name.includes('/');
+              if (!isNested) {
+                const m = items[0];
+                return (
+                  <SidebarItem
+                    key={m.name}
+                    active={selectedCat === m.name}
+                    dotColor={color.dot}
+                    label={m.name}
+                    count={m.count}
+                    onClick={() => {
+                      setSelectedCat(m.name);
+                      onPick?.();
+                    }}
+                  />
+                );
+              }
+              return (
+                <div key={root} className="space-y-0.5 pt-1">
+                  <div className="flex items-center gap-2 px-2 py-1 text-xs font-medium text-ink-muted">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color.dot }} />
+                    <span className="truncate">{root}</span>
+                  </div>
+                  <div className="pl-3 space-y-0.5 border-l border-border-subtle ml-3">
+                    {items.map((m) => (
+                      <SidebarItem
+                        key={m.name}
+                        active={selectedCat === m.name}
+                        label={m.label}
+                        count={m.count}
+                        onClick={() => {
+                          setSelectedCat(m.name);
+                          onPick?.();
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+
+            {(hiddenEmptyCount > 0 || !hideEmptyCats) && metas.some((m) => m.count === 0) && (
               <button
-                onClick={() => onOpenAdd(searchTerm.trim())}
-                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-xs font-bold transition shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
+                type="button"
+                onClick={() => setHideEmptyCats((v) => !v)}
+                className="w-full text-left px-2 py-1.5 text-xs text-ink-muted hover:text-ink transition cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
-                <span>立即查詢並收錄「{searchTerm.trim()}」至單字庫</span>
+                {hideEmptyCats
+                  ? `${t('list.show_empty_cats')} (${hiddenEmptyCount})`
+                  : t('list.hide_empty_cats')}
               </button>
             )}
           </div>
-        ) : settings.listViewMode === 'grid' ? (
-          /* GRID VIEW */
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-            {paginatedGroups.map((group, index) => {
-              const now = Date.now();
-              const isDue = group.nextReview <= now;
-              const isSelected = selectedTerms.has(group.term);
+        )}
+      </div>
+    </div>
+  );
 
-              const isCategorySorting = sortBy.startsWith('category') && categoryFilter === 'ALL';
-              const currentCat = group.category && group.category.trim() && group.category.trim() !== '未分類'
-                ? group.category.trim()
-                : '未分類';
-              const prevGroup = index > 0 ? paginatedGroups[index - 1] : null;
-              const prevCat = prevGroup
-                ? (prevGroup.category && prevGroup.category.trim() && prevGroup.category.trim() !== '未分類'
-                    ? prevGroup.category.trim()
-                    : '未分類')
-                : null;
-              const showCategoryHeader = isCategorySorting && (index === 0 || currentCat !== prevCat);
-              const countForThisCat = currentCat === '未分類'
-                ? categoryCounts.uncategorized
-                : (categoryCounts.counts[currentCat] || 0);
-
-              return (
-                <React.Fragment key={group.term}>
-                  {showCategoryHeader && (
-                    <div className="col-span-full pt-4 pb-2 first:pt-1 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-700/80 mb-1">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs ${
-                            currentCat === '未分類'
-                              ? 'bg-slate-100 dark:bg-slate-700/80 text-slate-500 dark:text-slate-400'
-                              : 'bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-200/50 dark:border-indigo-800/50'
-                          }`}
-                        >
-                          <Tag className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                          {currentCat}
-                        </span>
-                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700/60 text-slate-500 dark:text-slate-400 tabular-nums">
-                          {countForThisCat} 個單字
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div
-                    onClick={() => {
-                      if (isMultiSelectMode) {
-                        toggleTermSelect(group.term);
-                      } else {
-                        setSelectedGroup(group);
-                      }
-                    }}
-                    className={`group relative bg-white dark:bg-slate-800 rounded-2xl p-4 border transition-all duration-150 flex flex-col justify-between cursor-pointer select-none text-left min-h-[110px] ${
-                      isSelected
-                        ? 'border-indigo-600 ring-2 ring-indigo-500/30 bg-indigo-50/20 dark:bg-indigo-950/20'
-                        : 'border-slate-200/80 dark:border-slate-700/80 hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-600/60 shadow-xs'
-                    }`}
-                  >
-                    {/* Top row: Word level indicator, Category badge & Audio speaker */}
-                    <div className="flex items-center justify-between gap-1 mb-1.5">
-                      <div className="flex items-center gap-1.5">
-                        {isMultiSelectMode ? (
-                          <span className="text-indigo-600 dark:text-indigo-400">
-                            {isSelected ? (
-                              <CheckSquare className="w-4 h-4" />
-                            ) : (
-                              <Square className="w-4 h-4 text-slate-300 dark:text-slate-600" />
-                            )}
-                          </span>
-                        ) : (
-                          <span
-                            className={`w-2 h-2 rounded-full ${getLevelDot(group.minLevel)}`}
-                            title={`熟練度 Lvl ${group.minLevel}`}
-                          />
-                        )}
-
-                        {group.entries.length > 1 && (
-                          <span className="text-[10px] font-bold font-mono px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-700/80 text-slate-500 dark:text-slate-400">
-                            {group.entries.length} 義
-                          </span>
-                        )}
-                        {isDue && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"
-                            title="待複習"
-                          />
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-0.5">
-                        {onToggleStarTerm && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleStarTerm(group.term);
-                            }}
-                            className={`p-1 rounded-lg transition cursor-pointer ${
-                              group.isStarred
-                                ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/50'
-                                : 'text-slate-300 hover:text-amber-500 dark:text-slate-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50'
-                            }`}
-                            title={group.isStarred ? '取消收藏' : '加入收藏'}
-                          >
-                            <Star className={`w-3.5 h-3.5 ${group.isStarred ? 'fill-current' : ''}`} />
-                          </button>
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            tts.speak(group.term);
-                          }}
-                          className="p-1 text-slate-300 hover:text-indigo-600 dark:text-slate-500 dark:hover:text-indigo-400 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition"
-                          title="發音朗讀"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Main: English Word & Category pill */}
-                    <div className="my-auto py-1">
-                      <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">
-                        {group.term}
-                      </h3>
-                      {group.phonetic && (
-                        <div className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate">
-                          {group.phonetic}
-                        </div>
-                      )}
-
-                      {/* Category pill if assigned or if sorting by category */}
-                      {group.category ? (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/40 inline-flex items-center gap-1 w-fit max-w-[120px] truncate mt-0.5">
-                          <Tag className="w-2.5 h-2.5 shrink-0" />
-                          <span className="truncate">{group.category}</span>
-                        </span>
-                      ) : isCategorySorting ? (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/60 text-slate-400 dark:text-slate-500 border border-slate-200/60 dark:border-slate-700/60 inline-flex items-center gap-1 w-fit max-w-[120px] truncate mt-0.5">
-                          <Tag className="w-2.5 h-2.5 shrink-0 opacity-60" />
-                          <span>未分類</span>
-                        </span>
-                      ) : null}
-
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-1">
-                        <span className="font-semibold text-slate-400 dark:text-slate-500 text-[10px] mr-1">
-                          [{group.entries[0]?.pos}]
-                        </span>
-                        {group.entries[0]?.def}
-                      </p>
-                    </div>
-
-                    {/* Bottom hint */}
-                    <div className="pt-2 border-t border-slate-100/80 dark:border-slate-700/50 flex items-center justify-between text-[11px] text-slate-400 group-hover:text-indigo-500 dark:group-hover:text-indigo-400 transition-colors">
-                      <span className="text-[10px] font-medium tracking-wide">
-                        {isMultiSelectMode ? (isSelected ? '已選取' : '點擊選取') : '點擊查看詳情'}
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
-                    </div>
-                  </div>
-                </React.Fragment>
-              );
-            })}
-          </div>
+  return (
+    <div className="w-full max-w-6xl mx-auto flex gap-6 items-start">
+      {/* Desktop Collapsible Notion Sidebar */}
+      <aside
+        className={`hidden lg:block shrink-0 sticky top-20 transition-all ${
+          sidebarCollapsed ? 'w-10' : 'w-56'
+        }`}
+      >
+        {sidebarCollapsed ? (
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(false)}
+            aria-label={t('list.expand_sidebar')}
+            title={t('list.expand_sidebar')}
+            className="vm-btn-ghost w-9 h-9"
+          >
+            <PanelLeftOpen className="w-4 h-4" />
+          </button>
         ) : (
-          /* LIST VIEW */
-          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 overflow-hidden shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
-            {paginatedGroups.map((group, index) => {
-              const now = Date.now();
-              const isDue = group.nextReview <= now;
-              const isSelected = selectedTerms.has(group.term);
+          <div className="space-y-3 pr-1">
+            <div className="flex items-center justify-between px-2">
+              <span className="text-sm font-semibold text-ink">{t('list.title')}</span>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                aria-label={t('list.collapse_sidebar')}
+                title={t('list.collapse_sidebar')}
+                className="vm-btn-ghost min-w-[28px] min-h-[28px]"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            </div>
+            {renderCategoryList()}
+          </div>
+        )}
+      </aside>
 
-              const isCategorySorting = sortBy.startsWith('category') && categoryFilter === 'ALL';
-              const currentCat = group.category && group.category.trim() && group.category.trim() !== '未分類'
-                ? group.category.trim()
-                : '未分類';
-              const prevGroup = index > 0 ? paginatedGroups[index - 1] : null;
-              const prevCat = prevGroup
-                ? (prevGroup.category && prevGroup.category.trim() && prevGroup.category.trim() !== '未分類'
-                    ? prevGroup.category.trim()
-                    : '未分類')
-                : null;
-              const showCategoryHeader = isCategorySorting && (index === 0 || currentCat !== prevCat);
-              const countForThisCat = currentCat === '未分類'
-                ? categoryCounts.uncategorized
-                : (categoryCounts.counts[currentCat] || 0);
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 space-y-4">
+        {/* Category Header + Study CTA */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            {/* Mobile Single 48px Category Trigger (opens Bottom Sheet) */}
+            <button
+              type="button"
+              onClick={() => setMobileCatSheetOpen(true)}
+              className="lg:hidden vm-btn-secondary min-h-[48px] px-3.5 text-sm max-w-[65vw]"
+            >
+              <span className="truncate">{activeCategoryLabel}</span>
+              <span className="text-xs text-ink-muted tabular-nums">{filteredGroups.length}</span>
+              <ChevronDown className="w-4 h-4 shrink-0 text-ink-muted" />
+            </button>
 
-              return (
-                <React.Fragment key={group.term}>
-                  {showCategoryHeader && (
-                    <div className="px-4 py-2.5 bg-slate-50/90 dark:bg-slate-800/90 flex items-center justify-between border-y border-slate-100 dark:border-slate-700/80 text-slate-700 dark:text-slate-200">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className={`w-5 h-5 rounded-md flex items-center justify-center text-xs ${
-                            currentCat === '未分類'
-                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400'
-                              : 'bg-indigo-100 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400'
-                          }`}
-                        >
-                          <Tag className="w-3 h-3" />
-                        </div>
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                          {currentCat}
-                        </span>
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200/60 dark:bg-slate-700/60 text-slate-500 dark:text-slate-400 tabular-nums">
-                          {countForThisCat} 個單字
-                        </span>
-                      </div>
-                    </div>
-                  )}
+            <h1 className="hidden lg:flex items-center gap-2 text-xl font-bold tracking-tight text-ink truncate">
+              <span className="truncate">{activeCategoryLabel}</span>
+              <span className="text-sm font-normal text-ink-muted tabular-nums">{filteredGroups.length}</span>
+            </h1>
+          </div>
 
-                  <div
-                    onClick={() => {
-                      if (isMultiSelectMode) {
-                        toggleTermSelect(group.term);
-                      } else {
-                        setSelectedGroup(group);
-                      }
-                    }}
-                    className={`group px-4 py-3 sm:py-3.5 flex items-center justify-between gap-3 transition cursor-pointer select-none ${
-                      isSelected
-                        ? 'bg-indigo-50/40 dark:bg-indigo-950/40'
-                        : 'hover:bg-slate-50/80 dark:hover:bg-slate-700/40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {isMultiSelectMode ? (
-                        <span className="text-indigo-600 dark:text-indigo-400 shrink-0">
-                          {isSelected ? (
-                            <CheckSquare className="w-4 h-4" />
-                          ) : (
-                            <Square className="w-4 h-4 text-slate-300 dark:text-slate-600" />
-                          )}
-                        </span>
-                      ) : (
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${getLevelDot(group.minLevel)}`}
-                          title={`熟練度 Lvl ${group.minLevel}`}
-                        />
-                      )}
+          <div className="flex items-center gap-2 shrink-0">
+            {onStudyCategory && filteredGroups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onStudyCategory(selectedCat)}
+                className="vm-btn-secondary min-h-[44px] sm:min-h-[34px] px-3 text-xs"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>{t('cat.study_this')}</span>
+                {activeCategoryDue > 0 && (
+                  <span className="text-accent-text tabular-nums">({activeCategoryDue})</span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAdd(
+                  undefined,
+                  selectedCat !== 'all' && selectedCat !== STARRED_KEY ? selectedCat : undefined
+                )
+              }
+              className="hidden lg:inline-flex vm-btn-primary min-h-[34px] px-3 text-xs"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{t('nav.add_word')}</span>
+            </button>
+          </div>
+        </div>
 
-                      <span className="text-base font-bold text-slate-800 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate">
-                        {group.term}
-                      </span>
-                      {group.phonetic && (
-                        <span className="hidden md:inline text-[11px] font-mono text-slate-400 dark:text-slate-500 shrink-0">
-                          {group.phonetic}
-                        </span>
-                      )}
-
-                      {onToggleStarTerm && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleStarTerm(group.term);
-                          }}
-                          className={`p-1 rounded-lg transition shrink-0 cursor-pointer ${
-                            group.isStarred
-                              ? 'text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/50'
-                              : 'text-slate-300 hover:text-amber-500 dark:text-slate-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50'
-                          }`}
-                          title={group.isStarred ? '取消收藏' : '加入收藏'}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${group.isStarred ? 'fill-current' : ''}`} />
-                        </button>
-                      )}
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          tts.speak(group.term);
-                        }}
-                        className="p-1 text-slate-300 hover:text-indigo-600 dark:text-slate-500 dark:hover:text-indigo-400 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition shrink-0"
-                        title="發音朗讀"
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
-
-                      {/* Category pill in List View */}
-                      {group.category ? (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-900/40 inline-flex items-center gap-1 shrink-0">
-                          <Tag className="w-2.5 h-2.5 shrink-0" />
-                          <span>{group.category}</span>
-                        </span>
-                      ) : isCategorySorting ? (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/60 text-slate-400 dark:text-slate-500 border border-slate-200/60 dark:border-slate-700/60 inline-flex items-center gap-1 shrink-0">
-                          <Tag className="w-2.5 h-2.5 shrink-0 opacity-60" />
-                          <span>未分類</span>
-                        </span>
-                      ) : null}
-
-                      {/* Definition preview in List View */}
-                      <div className="hidden sm:flex items-center gap-1.5 min-w-0 max-w-md truncate text-xs text-slate-500 dark:text-slate-400">
-                        {group.entries.slice(0, 2).map((e, idx) => (
-                          <span key={idx} className="truncate">
-                            <span className="font-bold text-slate-400 dark:text-slate-500 font-mono text-[10px] mr-1">
-                              [{e.pos}]
-                            </span>
-                            <span>{e.def}</span>
-                            {idx === 0 && group.entries.length > 1 && (
-                              <span className="mx-1.5 opacity-40">|</span>
-                            )}
-                          </span>
-                        ))}
-                        {group.entries.length > 2 && (
-                          <span className="text-[10px] text-slate-400 shrink-0 font-medium">
-                            +{group.entries.length - 2}
-                          </span>
-                        )}
-                      </div>
-
-                      {group.entries.length > 1 && (
-                        <span className="text-[10px] font-bold font-mono px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700/80 text-slate-500 dark:text-slate-400 shrink-0">
-                          {group.entries.length} 釋義
-                        </span>
-                      )}
-
-                      {isDue && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400 border border-rose-200/60 dark:border-rose-800/40 shrink-0">
-                          待複習
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs text-slate-400 group-hover:text-indigo-500 dark:group-hover:text-indigo-400 transition-colors shrink-0">
-                      <span className="text-[11px] font-medium hidden sm:inline">
-                        {isMultiSelectMode ? (isSelected ? '已選取' : '選取') : '查看詳情'}
-                      </span>
-                      <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                    </div>
-                  </div>
-                </React.Fragment>
-              );
-            })}
+        {/* Uncategorized inbox guidance */}
+        {selectedCat === UNCAT_KEY && filteredGroups.length > 0 && (
+          <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-ink-secondary">
+            {t('list.inbox_hint')}
           </div>
         )}
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-center gap-2 mt-6 pb-6 text-xs font-bold text-slate-500">
-            <button
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition"
-            >
-              上一頁
-            </button>
-            <span className="px-2">
-              第 {currentPage} 頁 / 共 {totalPages} 頁
+        {/* Undo banner after batch category move */}
+        {undoMove && (
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-surface-elevated border border-border-strong text-xs animate-enter">
+            <span className="text-ink">
+              {t('list.undo_move', {
+                count: undoMove.prevCategories.length,
+                name: undoMove.target === '未分類' ? t('cat.uncategorized_short') : undoMove.target
+              })}
             </span>
             <button
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 transition"
+              type="button"
+              onClick={handleUndoMove}
+              className="vm-btn-secondary min-h-[32px] px-3 text-xs"
             >
-              下一頁
+              {t('common.undo')}
             </button>
+          </div>
+        )}
+
+        {/* Search & Filters Row */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t('list.search_placeholder')}
+              className="vm-input w-full pl-9 pr-3 min-h-[44px] sm:min-h-[36px] text-sm"
+            />
+          </div>
+
+          <select
+            aria-label={t('list.pos_all')}
+            value={posFilter}
+            onChange={(e) => setPosFilter(e.target.value)}
+            className="vm-input px-2.5 text-xs cursor-pointer"
+          >
+            <option value="all">{t('list.pos_all')}</option>
+            {['n.', 'v.', 'adj.', 'adv.', 'phr.', 'other'].map((p) => (
+              <option key={p} value={p}>{p}</option>
+            ))}
+          </select>
+
+          <select
+            aria-label={t('list.level_all')}
+            value={levelFilter}
+            onChange={(e) => setLevelFilter(e.target.value)}
+            className="vm-input px-2.5 text-xs cursor-pointer"
+          >
+            <option value="all">{t('list.level_all')}</option>
+            <option value="0">{t('level.0')}</option>
+            <option value="1">{t('level.1')}</option>
+            <option value="2">{t('level.2')}</option>
+            <option value="3">{t('level.3')}</option>
+          </select>
+
+          <select
+            aria-label={t('list.sort_time')}
+            value={sortBy}
+            onChange={(e) => handleSortChange(e.target.value as SortKey)}
+            className="vm-input px-2.5 text-xs cursor-pointer"
+          >
+            <option value="time">{t('list.sort_time')}</option>
+            <option value="alpha">{t('list.sort_alpha')}</option>
+            <option value="levelAsc">{t('list.sort_level_asc')}</option>
+            <option value="levelDesc">{t('list.sort_level_desc')}</option>
+          </select>
+
+          <div className="hidden sm:inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ listViewMode: 'grid' })}
+              aria-label={t('list.view_grid')}
+              title={t('list.view_grid')}
+              className={`min-w-[30px] min-h-[30px] flex items-center justify-center rounded-[6px] transition cursor-pointer ${
+                settings.listViewMode === 'grid' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ listViewMode: 'list' })}
+              aria-label={t('list.view_list')}
+              title={t('list.view_list')}
+              className={`min-w-[30px] min-h-[30px] flex items-center justify-center rounded-[6px] transition cursor-pointer ${
+                settings.listViewMode === 'list' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <ListIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsBatchMode((v) => !v);
+              setSelectedTerms(new Set());
+              lastClickedIdxRef.current = null;
+            }}
+            className={`min-h-[44px] sm:min-h-[36px] px-3 text-xs ${
+              isBatchMode ? 'vm-btn-primary' : 'vm-btn-secondary'
+            }`}
+          >
+            {isBatchMode ? t('list.batch_exit') : t('list.batch_select')}
+          </button>
+        </div>
+
+        {/* Content */}
+        {words.length === 0 ? (
+          <EmptyState
+            icon={<Layers className="w-5 h-5" />}
+            title={t('list.empty_title')}
+            description={t('list.empty_desc')}
+            action={
+              <button
+                type="button"
+                onClick={() => onOpenAdd()}
+                className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-sm"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{t('home.empty_cta')}</span>
+              </button>
+            }
+          />
+        ) : filteredGroups.length === 0 ? (
+          <EmptyState
+            icon={<Search className="w-5 h-5" />}
+            title={t('list.empty_filter_title')}
+            description={t('list.empty_filter_desc')}
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setPosFilter('all');
+                  setLevelFilter('all');
+                  setSelectedCat('all');
+                }}
+                className="vm-btn-secondary min-h-[44px] sm:min-h-[36px] px-4 text-sm"
+              >
+                {t('list.empty_filter_reset')}
+              </button>
+            }
+          />
+        ) : settings.listViewMode === 'list' ? (
+          /* Notion Database Table View */
+          <div className="rounded-xl border border-border-subtle bg-surface overflow-x-auto vm-scrollbar">
+            <div className="hidden md:grid grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_minmax(110px,150px)_auto_auto] gap-3 px-4 py-2 border-b border-border-subtle text-[11px] font-semibold uppercase tracking-wider text-ink-muted bg-surface-subtle/60 rounded-t-xl">
+              <div className="flex items-center gap-2">
+                {isBatchMode && (
+                  <button
+                    type="button"
+                    aria-label={t('list.batch_select_all')}
+                    onClick={() => {
+                      if (selectedTerms.size === filteredGroups.length) setSelectedTerms(new Set());
+                      else setSelectedTerms(new Set(filteredGroups.map((g) => g.term)));
+                    }}
+                    className="cursor-pointer text-ink-muted hover:text-ink"
+                  >
+                    {selectedTerms.size === filteredGroups.length ? (
+                      <CheckSquare className="w-4 h-4 text-accent-text" />
+                    ) : (
+                      <Square className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
+                <span>{t('list.col_word')}</span>
+              </div>
+              <span>{t('list.col_meaning')}</span>
+              <span>{t('list.col_category')}</span>
+              <span className="w-16">{t('list.col_level')}</span>
+              <span className="w-16" />
+            </div>
+
+            <div className="divide-y divide-border-subtle">
+              {filteredGroups.map((g, idx) => {
+                const primary = getWordDisplayDef(g.entries[0], lang);
+                const selected = selectedTerms.has(g.term);
+                return (
+                  <div
+                    key={g.term}
+                    onClick={(e) => {
+                      if (isBatchMode) toggleSelectTerm(g.term, idx, e.shiftKey);
+                      else setDetailGroupTerm(g.term);
+                    }}
+                    className={`grid grid-cols-[1fr_auto] md:grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_minmax(110px,150px)_auto_auto] items-center gap-3 px-4 py-3 hover:bg-surface-subtle/80 transition cursor-pointer ${
+                      selected ? 'bg-accent-soft/40' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {isBatchMode && (
+                        <span className="shrink-0 text-ink-muted">
+                          {selected ? <CheckSquare className="w-4 h-4 text-accent-text" /> : <Square className="w-4 h-4" />}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-ink truncate">{g.term}</div>
+                        {g.phonetic && (
+                          <div className="text-xs font-mono text-ink-muted truncate">{g.phonetic}</div>
+                        )}
+                        <div className="md:hidden text-xs text-ink-secondary truncate mt-0.5">{primary}</div>
+                      </div>
+                    </div>
+
+                    <div className="hidden md:flex items-center gap-2 min-w-0">
+                      <Badge tone="neutral">{g.entries[0].pos}</Badge>
+                      <span className="text-sm text-ink-secondary truncate">{primary}</span>
+                    </div>
+
+                    {/* Desktop 1-step inline category switch */}
+                    <div className="hidden md:block">
+                      {onUpdateTermCategory ? (
+                        <CategoryCombobox
+                          compact
+                          value={g.category || '未分類'}
+                          onChange={(cat) => onUpdateTermCategory(g.term, cat)}
+                          categories={categories}
+                          metas={metas}
+                          onCreateCategory={onAddCategory}
+                          ariaLabel={t('cat.change_category')}
+                        />
+                      ) : (
+                        <Badge tone="neutral">
+                          {g.category || t('cat.uncategorized_short')}
+                        </Badge>
+                      )}
+                    </div>
+
+                    <div className="hidden md:block">
+                      <Badge tone={levelTone(g.minLevel)}>
+                        {t(`level.${Math.min(3, Math.max(0, g.minLevel))}` as any)}
+                      </Badge>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          speakWithSettings(g.term, settings);
+                        }}
+                        aria-label={t('list.speak')}
+                        className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px]"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                      {onToggleStarTerm && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleStarTerm(g.term);
+                          }}
+                          aria-label={t('list.toggle_star')}
+                          className={`hidden sm:inline-flex vm-btn-ghost min-w-[32px] min-h-[32px] ${
+                            g.isStarred ? 'text-warn' : ''
+                          }`}
+                        >
+                          <Star className={`w-4 h-4 ${g.isStarred ? 'fill-current' : ''}`} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          /* Clean Notion Card Grid */
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+            {filteredGroups.map((g, idx) => {
+              const primary = getWordDisplayDef(g.entries[0], lang);
+              const secondary = getWordSecondaryDef(g.entries[0], lang);
+              const selected = selectedTerms.has(g.term);
+              return (
+                <div
+                  key={g.term}
+                  onClick={(e) => {
+                    if (isBatchMode) toggleSelectTerm(g.term, idx, e.shiftKey);
+                    else setDetailGroupTerm(g.term);
+                  }}
+                  className={`vm-card vm-card-interactive p-4 flex flex-col gap-2.5 cursor-pointer ${
+                    selected ? 'border-accent bg-accent-soft/30' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      {isBatchMode && (
+                        <span className="mt-0.5 shrink-0 text-ink-muted">
+                          {selected ? <CheckSquare className="w-4 h-4 text-accent-text" /> : <Square className="w-4 h-4" />}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="text-base font-semibold text-ink break-words leading-snug">{g.term}</h3>
+                        {g.phonetic && (
+                          <p className="text-xs font-mono text-ink-muted mt-0.5 truncate">{g.phonetic}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0 -mr-1.5 -mt-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          speakWithSettings(g.term, settings);
+                        }}
+                        aria-label={t('list.speak')}
+                        className="vm-btn-ghost min-w-[40px] min-h-[40px] sm:min-w-[30px] sm:min-h-[30px]"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                      {onToggleStarTerm && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleStarTerm(g.term);
+                          }}
+                          aria-label={t('list.toggle_star')}
+                          className={`vm-btn-ghost min-w-[40px] min-h-[40px] sm:min-w-[30px] sm:min-h-[30px] ${
+                            g.isStarred ? 'text-warn' : ''
+                          }`}
+                        >
+                          <Star className={`w-4 h-4 ${g.isStarred ? 'fill-current' : ''}`} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="flex items-start gap-1.5">
+                      <Badge tone="neutral" className="shrink-0 mt-0.5">{g.entries[0].pos}</Badge>
+                      <p className="text-sm text-ink-secondary leading-relaxed line-clamp-2 break-words">
+                        {primary}
+                      </p>
+                    </div>
+                    {secondary && (
+                      <p className="text-xs text-ink-muted truncate">{secondary}</p>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-border-subtle flex items-center justify-between gap-2">
+                    <div className="hidden md:block min-w-0">
+                      {onUpdateTermCategory ? (
+                        <CategoryCombobox
+                          compact
+                          value={g.category || '未分類'}
+                          onChange={(cat) => onUpdateTermCategory(g.term, cat)}
+                          categories={categories}
+                          metas={metas}
+                          onCreateCategory={onAddCategory}
+                          ariaLabel={t('cat.change_category')}
+                        />
+                      ) : (
+                        <Badge tone="neutral">{g.category || t('cat.uncategorized_short')}</Badge>
+                      )}
+                    </div>
+                    <span className="md:hidden text-xs text-ink-muted truncate">
+                      {g.category || t('cat.uncategorized_short')}
+                    </span>
+                    <Badge tone={levelTone(g.minLevel)}>
+                      {t(`level.${Math.min(3, Math.max(0, g.minLevel))}` as any)}
+                    </Badge>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Floating Multi-Select Action Toolbar */}
-      {isMultiSelectMode && selectedTerms.size > 0 && (
-        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-[95vw] bg-slate-900/95 dark:bg-slate-800/95 backdrop-blur-md text-white px-4 sm:px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 animate-slideUp text-xs font-bold">
-          <span className="text-indigo-300">已選取 {selectedTerms.size} 個單字</span>
-
-          <button
-            onClick={() => {
-              if (selectedTerms.size === filteredGroups.length) {
-                setSelectedTerms(new Set());
-              } else {
-                setSelectedTerms(new Set(filteredGroups.map((g) => g.term)));
-              }
-            }}
-            className="text-slate-300 hover:text-white underline cursor-pointer"
-          >
-            {selectedTerms.size === filteredGroups.length ? '取消全選' : '全選篩選結果'}
-          </button>
-
-          {/* Batch Categorization Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-800 dark:bg-slate-700 p-1 rounded-xl">
-            <Tag className="w-3.5 h-3.5 text-indigo-400 ml-1.5" />
-            <select
-              onChange={(e) => {
-                const newCat = e.target.value;
-                if (!newCat) return;
-                if (onBatchUpdateTermsCategory) {
-                  onBatchUpdateTermsCategory(Array.from(selectedTerms), newCat);
-                }
-                setSelectedTerms(new Set());
-                setIsMultiSelectMode(false);
-              }}
-              defaultValue=""
-              className="bg-transparent text-white text-xs font-bold py-1 px-2 border-none focus:ring-2 focus:ring-white/60 rounded-lg outline-none cursor-pointer"
-            >
-              <option value="" disabled className="text-slate-800">
-                批次設定分類至 ▾
-              </option>
-              <option value="未分類" className="text-slate-800">
-                未分類 (清除分類)
-              </option>
-              {categoriesList.map((c) => (
-                <option key={c} value={c} className="text-slate-800">
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
+      {/* Floating Batch Action Bar (hides Floating AI automatically via onBatchBarChange!) */}
+      {isBatchMode && selectedTerms.size > 0 && (
+        <div
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[94vw] px-3.5 py-2.5 rounded-xl bg-surface-elevated border border-border-strong flex flex-wrap items-center gap-2.5 animate-enter"
+          style={{ boxShadow: 'var(--vm-shadow-lg)' }}
+        >
+          <span className="text-xs font-semibold text-ink tabular-nums px-1">
+            {t('list.batch_selected', { count: selectedTerms.size })}
+          </span>
+          {onBatchUpdateTermsCategory && (
+            <CategoryCombobox
+              value="未分類"
+              onChange={handleBatchMove}
+              categories={categories}
+              metas={metas}
+              onCreateCategory={onAddCategory}
+              placeholder={t('list.batch_move')}
+              ariaLabel={t('list.batch_move')}
+            />
+          )}
           {onBatchDeleteGroups && (
             <button
               type="button"
-              onClick={() => {
+              onClick={() =>
                 onBatchDeleteGroups(Array.from(selectedTerms), () => {
                   setSelectedTerms(new Set());
-                  setIsMultiSelectMode(false);
-                });
-              }}
-              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                  setIsBatchMode(false);
+                })
+              }
+              className="vm-btn-danger min-h-[40px] sm:min-h-[34px] px-3 text-xs"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>批次刪除 ({selectedTerms.size})</span>
+              <span>{t('common.delete')}</span>
             </button>
           )}
-
-          <button
-            onClick={() => {
-              setIsMultiSelectMode(false);
-              setSelectedTerms(new Set());
-            }}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-200 transition"
-            title="關閉批次操作"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
       )}
 
-      {/* Word Detail Modal */}
-      {currentSelectedGroup && (
-        <WordDetailModal
-          group={currentSelectedGroup}
-          isOpen={!!currentSelectedGroup}
-          onClose={() => setSelectedGroup(null)}
-          settings={settings}
-          onEditWord={onEditWord}
-          onDeleteGroup={onDeleteGroup}
-          onDeleteSingleWord={onDeleteSingleWord}
-          onAddWords={onAddWords}
-          onUpdateWordGroup={onUpdateWordGroup}
-          onToggleStarTerm={onToggleStarTerm}
-          onOpenCambridge={onOpenCambridge}
-          onPrevWord={() => {
-            if (selectedIndex > 0) {
-              setSelectedGroup(filteredGroups[selectedIndex - 1]);
-            }
-          }}
-          onNextWord={() => {
-            if (selectedIndex >= 0 && selectedIndex < filteredGroups.length - 1) {
-              setSelectedGroup(filteredGroups[selectedIndex + 1]);
-            }
-          }}
-          hasPrev={selectedIndex > 0}
-          hasNext={selectedIndex >= 0 && selectedIndex < filteredGroups.length - 1}
-          currentIndex={selectedIndex >= 0 ? selectedIndex : undefined}
-          totalCount={filteredGroups.length}
+      {/* Mobile Category Bottom Sheet (portaled above MobileNav & FloatingAI!) */}
+      {mobileCatSheetOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] lg:hidden flex items-end bg-black/55 animate-enter"
+            onClick={() => setMobileCatSheetOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-h-[80dvh] rounded-t-2xl bg-surface-elevated border-t border-border-strong flex flex-col pb-safe"
+              style={{ boxShadow: 'var(--vm-shadow-lg)' }}
+            >
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-subtle">
+                <span className="text-sm font-semibold text-ink">{t('cat.choose_category')}</span>
+                <button
+                  type="button"
+                  aria-label={t('common.close')}
+                  onClick={() => setMobileCatSheetOpen(false)}
+                  className="vm-btn-ghost min-w-[44px] min-h-[44px] -mr-2"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto vm-scrollbar px-4 py-3 pb-6">
+                {renderCategoryList(() => setMobileCatSheetOpen(false))}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Category Manager Modal */}
+      {onAddCategory && onRenameCategory && onDeleteCategory && (
+        <CategoryManagerModal
+          isOpen={isCatManagerOpen}
+          onClose={() => setIsCatManagerOpen(false)}
+          categories={categories}
+          words={words}
+          onAddCategory={onAddCategory}
+          onRenameCategory={onRenameCategory}
+          onDeleteCategory={onDeleteCategory}
+          onMergeCategory={onBatchUpdateTermsCategory ? handleMergeCategory : undefined}
         />
       )}
 
-      {/* Category Manager Modal */}
-      <CategoryManagerModal
-        isOpen={isCategoryManagerOpen}
-        onClose={() => setIsCategoryManagerOpen(false)}
-        categories={categoriesList}
-        words={words}
-        onAddCategory={(cat) => onAddCategory && onAddCategory(cat)}
-        onRenameCategory={(oldCat, newCat) => onRenameCategory && onRenameCategory(oldCat, newCat)}
-        onDeleteCategory={(cat) => onDeleteCategory && onDeleteCategory(cat)}
+      {/* Word Detail Modal (2-step mobile category switcher!) */}
+      <WordDetailModal
+        group={activeDetailGroup}
+        isOpen={Boolean(activeDetailGroup)}
+        onClose={() => setDetailGroupTerm(null)}
+        settings={settings}
+        allWords={words}
+        categories={categories}
+        onAddCategory={onAddCategory}
+        onUpdateTermCategory={onUpdateTermCategory}
+        onEditWord={(w) => {
+          setDetailGroupTerm(null);
+          onEditWord(w);
+        }}
+        onDeleteGroup={(term) => {
+          setDetailGroupTerm(null);
+          onDeleteGroup(term);
+        }}
+        onDeleteSingleWord={onDeleteSingleWord}
+        onAddWords={onAddWords}
+        onUpdateWordGroup={onUpdateWordGroup}
+        onToggleStarTerm={onToggleStarTerm}
+        onOpenCambridge={onOpenCambridge}
+        hasPrev={currentDetailIndex > 0}
+        hasNext={currentDetailIndex >= 0 && currentDetailIndex < filteredGroups.length - 1}
+        currentIndex={currentDetailIndex >= 0 ? currentDetailIndex : undefined}
+        totalCount={filteredGroups.length}
+        onPrevWord={() => {
+          if (currentDetailIndex > 0) setDetailGroupTerm(filteredGroups[currentDetailIndex - 1].term);
+        }}
+        onNextWord={() => {
+          if (currentDetailIndex >= 0 && currentDetailIndex < filteredGroups.length - 1) {
+            setDetailGroupTerm(filteredGroups[currentDetailIndex + 1].term);
+          }
+        }}
       />
     </div>
   );
 };
+
+const SidebarItem: React.FC<{
+  active: boolean;
+  label: string;
+  count: number;
+  icon?: React.ReactNode;
+  dotColor?: string;
+  onClick: () => void;
+}> = ({ active, label, count, icon, dotColor, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`w-full flex items-center justify-between gap-2 px-2.5 min-h-[40px] lg:min-h-[32px] rounded-lg text-xs font-medium text-left transition cursor-pointer ${
+      active
+        ? 'bg-surface-hover text-ink font-semibold'
+        : 'text-ink-secondary hover:bg-surface-hover/60 hover:text-ink'
+    }`}
+  >
+    <span className="inline-flex items-center gap-2 min-w-0">
+      {icon && <span className={active ? 'text-accent-text' : 'text-ink-muted'}>{icon}</span>}
+      {dotColor && (
+        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: dotColor }} />
+      )}
+      <span className="truncate">{label}</span>
+    </span>
+    <span className="text-[11px] text-ink-muted tabular-nums shrink-0">{count}</span>
+  </button>
+);

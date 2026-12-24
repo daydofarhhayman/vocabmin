@@ -72,6 +72,9 @@ interface ArticleReaderViewProps {
   articles?: Article[];
   onArticlesChange?: (updated: Article[]) => void;
   appSettings?: AppSettings;
+  externalReaderSettings?: ReaderSettings;
+  onUpdateAppSettings?: (settings: Partial<AppSettings>) => void;
+  onGlobalToast?: (msg: string) => void;
   categories?: string[];
   onAddCategory?: (categoryName: string) => void;
   onRequestConfirm?: (config: {
@@ -183,6 +186,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   articles: externalArticles,
   onArticlesChange,
   appSettings,
+  externalReaderSettings,
+  onUpdateAppSettings,
+  onGlobalToast,
   categories,
   onAddCategory,
   onRequestConfirm
@@ -221,6 +227,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   useEffect(() => {
     setReaderSettings(storage.getLocalReaderSettings(userUid));
   }, [userUid]);
+  useEffect(() => {
+    if (externalReaderSettings) {
+      readerSettingsRef.current = externalReaderSettings;
+      setReaderSettings(externalReaderSettings);
+    }
+  }, [externalReaderSettings]);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isTopBarCollapsed, setIsTopBarCollapsed] = useState(false);
 
@@ -353,6 +365,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   // In-app Notification Toast State
   const [readerToast, setReaderToast] = useState<string | null>(null);
   const showReaderToast = (msg: string) => {
+    if (onGlobalToast) {
+      onGlobalToast(msg);
+      return;
+    }
     setReaderToast(msg);
     setTimeout(() => setReaderToast((curr) => (curr === msg ? null : curr)), 3000);
   };
@@ -384,7 +400,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     return articles.find((a) => a.id === activeArticleId) || null;
   }, [articles, activeArticleId]);
 
-  // Save Settings Helper
+  // Save Settings Helper (syncs speechRate/voiceURI back to global AppSettings)
   const updateSettings = (newSettings: Partial<ReaderSettings>) => {
     setReaderSettings((prev) => {
       const updated = { ...prev, ...newSettings };
@@ -393,6 +409,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       storage.saveCloudReaderSettings(updated, userUid).catch(console.error);
       return updated;
     });
+    if (onUpdateAppSettings && (newSettings.speechRate !== undefined || newSettings.voiceURI !== undefined)) {
+      onUpdateAppSettings({
+        ...(newSettings.speechRate !== undefined ? { speechRate: newSettings.speechRate } : {}),
+        ...(newSettings.voiceURI !== undefined ? { voiceURI: newSettings.voiceURI } : {})
+      });
+    }
   };
 
   // Stop TTS on unmount or article change
@@ -624,7 +646,30 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       return;
     }
 
-    // 3. Brand-new word tapped by user: show loading and fetch immediately
+    // 3. Brand-new word tapped by user: respect autoAILookup setting!
+    if (!appSettings?.autoAILookup) {
+      setInspectedWord({
+        term: cleanTerm,
+        pos: 'n.',
+        def: '',
+        defEn: '',
+        phonetic: '',
+        example: '',
+        exampleZh: '',
+        sentenceContext: sentenceContext.trim(),
+        existingWord: undefined,
+        isLoading: false,
+        hasAILookup: false,
+        needsAILookup: true
+      });
+      setCustomDefEdit('');
+      setIsEditingDef(false);
+      setCustomExEdit(sentenceContext.trim());
+      setIsEditingEx(false);
+      setShowOriginalContext(false);
+      return;
+    }
+
     setInspectedWord({
       term: cleanTerm,
       pos: 'n.',
@@ -654,6 +699,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveMwApiKey ? { 'x-mw-api-key': effectiveMwApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           word: cleanTerm,
           sentence: sentenceContext,
           forceRefresh,
@@ -736,6 +782,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveMwApiKey ? { 'x-mw-api-key': effectiveMwApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           word: cleanTerm,
           sentence: inspectedWord.sentenceContext,
           forceRefresh: true,
@@ -854,6 +901,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           article: {
             title: currentArticle.title,
             subtitle: currentArticle.subtitle,
@@ -1075,6 +1123,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           sentence: clean,
           forceRefresh,
           apiKey: effectiveApiKey
@@ -1287,6 +1336,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           text: currentArticle.content,
           apiKey: effectiveApiKey
         })
@@ -1326,6 +1376,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           content: currentArticle.content,
           apiKey: effectiveApiKey
         })
@@ -1362,6 +1413,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           title: currentArticle.title,
           content: currentArticle.content,
           apiKey: effectiveApiKey
@@ -1461,6 +1513,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           topic: genTopic.trim() || 'Modern Science and Curiosity',
           level: genLevel,
           category: genCategory,
@@ -1513,6 +1566,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
         },
         body: JSON.stringify({
+          uiLang: appSettings?.lang || 'zh',
           url: cleanUrl || undefined,
           text: cleanRaw || undefined,
           level: importLevel,
@@ -2167,7 +2221,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <Bookmark className="w-3.5 h-3.5 text-amber-500" />
                   <span>生詞庫</span>
                   {currentArticle.savedWordTerms.length > 0 && (
-                    <span className="px-1.5 py-0.2 bg-amber-500 text-white rounded-full text-[10px] font-black">
+                    <span className="px-1.5 py-0.5 bg-amber-500 text-white rounded-full text-[10px] font-black">
                       {currentArticle.savedWordTerms.length}
                     </span>
                   )}
@@ -3506,7 +3560,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                                       <span className="font-bold text-xs text-slate-900 dark:text-white">
                                         {sw.term}
                                       </span>
-                                      <span className="text-[10px] px-1.5 py-0.2 rounded font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-surface-subtle text-ink-secondary">
                                         {sw.pos}
                                       </span>
                                     </div>
@@ -4347,7 +4401,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         </div>
 
         {/* Categories Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {['All', 'Science', 'Tech', 'Story', 'News', 'Daily', 'Business', 'Custom'].map((cat) => (
             <button
               key={cat}
@@ -4844,9 +4898,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         </div>
       )}
 
-      {/* Reader In-app Toast */}
-      {readerToast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[70] bg-slate-900/95 dark:bg-white/95 text-white dark:text-slate-900 px-5 py-2.5 rounded-full shadow-2xl text-xs sm:text-sm font-bold flex items-center gap-2 animate-enter pointer-events-none backdrop-blur-md">
+      {/* Reader In-app Toast (fallback only when global toast not attached) */}
+      {!onGlobalToast && readerToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 lg:left-auto lg:right-6 -translate-x-1/2 lg:translate-x-0 z-[80] bg-surface-elevated border border-border-strong text-ink px-4 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-2 animate-enter pointer-events-none"
+          style={{ boxShadow: 'var(--vm-shadow-md)' }}
+        >
           <span>{readerToast}</span>
         </div>
       )}
