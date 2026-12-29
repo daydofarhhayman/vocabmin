@@ -24,7 +24,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   maxWidthClass = 'max-w-lg',
   children,
   footer,
-  zIndexClass = 'z-50',
+  zIndexClass = 'z-[60]',
   mobileSheet = false
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -70,7 +70,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         </div>
 
         {footer && (
-          <div className="px-5 py-3.5 border-t border-border-subtle shrink-0 bg-surface-subtle/50 rounded-b-xl">
+          <div className="px-5 py-3.5 border-t border-border-subtle shrink-0 bg-surface-subtle rounded-b-xl">
             {footer}
           </div>
         )}

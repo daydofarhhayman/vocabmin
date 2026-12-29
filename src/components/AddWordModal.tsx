@@ -28,7 +28,7 @@ import {
 } from '../utils/categoryHelpers';
 import { CategoryCombobox } from './CategoryCombobox';
 import { AILoadingStatus } from './AILoadingStatus';
-import { Badge, DictSourceBadge, DictSourceMeta } from './ui';
+import { Badge, DictSourceBadge, DictSourceMeta, AutoResizeTextarea } from './ui';
 
 interface AddWordModalProps {
   isOpen: boolean;
@@ -105,7 +105,31 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
   const [batchError, setBatchError] = useState<string | null>(null);
 
-  useDialogA11y(isOpen, onClose, dialogRef);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const isDirty = useMemo(() => {
+    if (tab === 'single') {
+      return Boolean(
+        term.trim() ||
+          quote.trim() ||
+          senses.some((s) => s.def.trim() || (s.defEn || '').trim() || s.ex.trim())
+      );
+    }
+    return batchItems !== null;
+  }, [tab, term, quote, senses, batchItems]);
+
+  const parsedDraftCount = useMemo(() => parseTvDraftLines(batchText).length, [batchText]);
+
+  const requestClose = () => {
+    if (isDirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    onClose();
+  };
+
+  useDialogA11y(isOpen, requestClose, dialogRef, { onEscape: requestClose });
 
   const { metas } = useMemo(
     () => buildCategoryMetas(categories, existingWords),
@@ -141,6 +165,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     setBatchError(null);
     setErrorMsg(null);
     setSavedBanner(null);
+    setConfirmDiscard(false);
 
     if (initialTerm) {
       setTerm(initialTerm);
@@ -196,6 +221,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
     setIsLookingUp(true);
     setErrorMsg(null);
     setSavedBanner(null);
+    setConfirmDiscard(false);
 
     try {
       const { apiKey, mwApiKey } = getApiHeaders();
@@ -451,8 +477,8 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
-      onClick={onClose}
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
+      onClick={requestClose}
     >
       <div
         ref={dialogRef}
@@ -491,13 +517,39 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={t('common.close')}
             className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Inline Dirty Close Confirmation Bar (#9) */}
+        {confirmDiscard && (
+          <div className="px-5 py-2.5 bg-warn-soft border-b border-[var(--vm-warn-border)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 animate-enter">
+            <span className="font-medium text-warn">{t('add.discard_prompt')}</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="vm-btn-secondary min-h-[34px] sm:min-h-[28px] px-3 text-xs"
+              >
+                {t('add.discard_keep')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+                className="vm-btn-danger min-h-[34px] sm:min-h-[28px] px-3 text-xs"
+              >
+                {t('add.discard_confirm')}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Sticky Category Bar (remembers last category per user!) */}
         <div className="px-5 py-2.5 bg-surface-subtle/60 border-b border-border-subtle flex items-center justify-between gap-2 shrink-0">
@@ -580,18 +632,17 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                     </button>
                   ) : (
                     <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                      <input
-                        type="text"
+                      <AutoResizeTextarea
                         value={quote}
                         onChange={(e) => setQuote(e.target.value)}
                         placeholder={t('add.quote_placeholder')}
-                        className="vm-input flex-1 px-3 min-h-[40px] sm:min-h-[34px] text-xs min-w-0"
+                        className="flex-1 px-3 py-2 min-h-[40px] sm:min-h-[34px] text-base sm:text-xs min-w-0"
                       />
                       <button
                         type="button"
                         disabled={isLookingUp || !term.trim() || !quote.trim()}
                         onClick={() => handleSingleLookup(true)}
-                        className="vm-btn-secondary min-h-[40px] sm:min-h-[34px] px-3 text-xs shrink-0"
+                        className="vm-btn-secondary min-h-[40px] sm:min-h-[34px] px-3 text-xs shrink-0 self-start sm:self-auto"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>{t('add.quote_lookup')}</span>
@@ -642,32 +693,44 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                             : 'bg-surface-subtle/50 border-border-subtle opacity-80'
                         }`}
                       >
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={s.checked}
-                            onChange={(e) =>
-                              setSenses((prev) =>
-                                prev.map((it, i) => (i === idx ? { ...it, checked: e.target.checked } : it))
-                              )
-                            }
-                            className="w-4 h-4 accent-[var(--vm-accent)] cursor-pointer shrink-0"
-                          />
-                          <select
-                            value={s.pos}
-                            onChange={(e) =>
-                              setSenses((prev) =>
-                                prev.map((it, i) => (i === idx ? { ...it, pos: e.target.value as POS } : it))
-                              )
-                            }
-                            className="vm-input px-2 min-h-[32px] sm:min-h-[28px] text-xs font-medium cursor-pointer"
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={s.checked}
+                              onChange={(e) =>
+                                setSenses((prev) =>
+                                  prev.map((it, i) => (i === idx ? { ...it, checked: e.target.checked } : it))
+                                )
+                              }
+                              className="w-4 h-4 accent-[var(--vm-accent)] cursor-pointer shrink-0"
+                            />
+                            <select
+                              value={s.pos}
+                              onChange={(e) =>
+                                setSenses((prev) =>
+                                  prev.map((it, i) => (i === idx ? { ...it, pos: e.target.value as POS } : it))
+                                )
+                              }
+                              className="vm-input px-2 min-h-[36px] sm:min-h-[28px] text-xs font-medium cursor-pointer"
+                            >
+                              {POS_OPTIONS.map((p) => (
+                                <option key={p} value={p}>{p}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSenses((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label={t('common.delete')}
+                            className="vm-btn-ghost hover:text-danger min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] shrink-0"
                           >
-                            {POS_OPTIONS.map((p) => (
-                              <option key={p} value={p}>{p}</option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-1.5 sm:pl-6">
+                          <AutoResizeTextarea
                             value={s.def}
                             onChange={(e) =>
                               setSenses((prev) =>
@@ -675,44 +738,33 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                               )
                             }
                             placeholder={t('add.def_zh_label')}
-                            className="vm-input flex-1 px-2.5 min-h-[34px] sm:min-h-[28px] text-xs min-w-0"
+                            className="w-full px-2.5 py-1.5 min-h-[38px] sm:min-h-[30px] text-base sm:text-xs"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setSenses((prev) => prev.filter((_, i) => i !== idx))}
-                            aria-label={t('common.delete')}
-                            className="vm-btn-ghost hover:text-danger min-w-[32px] min-h-[32px] sm:min-w-[28px] sm:min-h-[28px]"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {s.checked && (
+                            <>
+                              <AutoResizeTextarea
+                                value={s.defEn || ''}
+                                onChange={(e) =>
+                                  setSenses((prev) =>
+                                    prev.map((it, i) => (i === idx ? { ...it, defEn: e.target.value } : it))
+                                  )
+                                }
+                                placeholder={t('add.def_en_label')}
+                                className="w-full px-2.5 py-1.5 min-h-[38px] sm:min-h-[30px] text-base sm:text-xs"
+                              />
+                              <AutoResizeTextarea
+                                value={s.ex}
+                                onChange={(e) =>
+                                  setSenses((prev) =>
+                                    prev.map((it, i) => (i === idx ? { ...it, ex: e.target.value } : it))
+                                  )
+                                }
+                                placeholder={t('add.ex_label')}
+                                className="w-full px-2.5 py-1.5 min-h-[38px] sm:min-h-[30px] text-base sm:text-xs"
+                              />
+                            </>
+                          )}
                         </div>
-
-                        {s.checked && (
-                          <div className="pl-6 space-y-1.5">
-                            <input
-                              type="text"
-                              value={s.defEn || ''}
-                              onChange={(e) =>
-                                setSenses((prev) =>
-                                  prev.map((it, i) => (i === idx ? { ...it, defEn: e.target.value } : it))
-                                )
-                              }
-                              placeholder={t('add.def_en_label')}
-                              className="vm-input w-full px-2.5 min-h-[34px] sm:min-h-[28px] text-xs"
-                            />
-                            <input
-                              type="text"
-                              value={s.ex}
-                              onChange={(e) =>
-                                setSenses((prev) =>
-                                  prev.map((it, i) => (i === idx ? { ...it, ex: e.target.value } : it))
-                                )
-                              }
-                              placeholder={t('add.ex_label')}
-                              className="vm-input w-full px-2.5 min-h-[34px] sm:min-h-[28px] text-xs"
-                            />
-                          </div>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -759,16 +811,20 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                     className="vm-input w-full p-3.5 text-sm font-mono leading-relaxed resize-y"
                   />
 
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <span className="text-xs text-ink-muted inline-flex items-center gap-1">
-                      <BookOpen className="w-3.5 h-3.5" />
-                      {t('add.batch_draft_saved')}
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {parsedDraftCount === 0
+                          ? t('add.batch_parse_empty_hint')
+                          : t('add.batch_draft_saved')}
+                      </span>
                     </span>
                     <button
                       type="button"
-                      disabled={isBatchLoading || !batchText.trim()}
+                      disabled={isBatchLoading || parsedDraftCount === 0}
                       onClick={handleBatchLookup}
-                      className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-xs"
+                      className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-xs shrink-0"
                     >
                       {isBatchLoading ? (
                         <>
@@ -778,7 +834,11 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                       ) : (
                         <>
                           <Search className="w-3.5 h-3.5" />
-                          <span>{t('add.batch_parse')}</span>
+                          <span>
+                            {parsedDraftCount > 0
+                              ? t('add.batch_parse_count', { count: parsedDraftCount })
+                              : t('add.batch_parse')}
+                          </span>
                         </>
                       )}
                     </button>
@@ -868,7 +928,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                           )}
                         </div>
 
-                        <div className="flex gap-2 pl-6">
+                        <div className="flex flex-col sm:flex-row gap-2 sm:pl-6">
                           <select
                             value={it.customPos}
                             onChange={(e) =>
@@ -876,14 +936,13 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                                 prev ? prev.map((x, i) => (i === idx ? { ...x, customPos: e.target.value as POS } : x)) : prev
                               )
                             }
-                            className="vm-input px-2 min-h-[36px] sm:min-h-[30px] text-xs cursor-pointer"
+                            className="vm-input px-2 min-h-[36px] sm:min-h-[30px] text-xs cursor-pointer self-start"
                           >
                             {POS_OPTIONS.map((p) => (
                               <option key={p} value={p}>{p}</option>
                             ))}
                           </select>
-                          <input
-                            type="text"
+                          <AutoResizeTextarea
                             value={it.customDef}
                             onChange={(e) =>
                               setBatchItems((prev) =>
@@ -895,7 +954,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                               )
                             }
                             placeholder={it.notFound ? t('add.batch_not_found') : t('add.def_zh_label')}
-                            className="vm-input flex-1 px-2.5 min-h-[36px] sm:min-h-[30px] text-xs min-w-0"
+                            className="flex-1 px-2.5 py-1.5 min-h-[38px] sm:min-h-[30px] text-base sm:text-xs min-w-0"
                           />
                         </div>
                       </div>
@@ -907,8 +966,8 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-border-subtle bg-surface-subtle/50 rounded-b-xl flex flex-wrap items-center justify-end gap-2 shrink-0">
+        {/* Footer — 100% opaque surface so MobileNav never bleeds through (新C) */}
+        <div className="px-5 py-3.5 border-t border-border-subtle bg-surface-subtle sm:rounded-b-xl flex flex-wrap items-center justify-end gap-2 shrink-0">
           {tab === 'single' ? (
             <>
               <button
@@ -938,7 +997,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
           ) : (
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               className="vm-btn-secondary min-h-[44px] sm:min-h-[36px] px-4 text-sm"
             >
               {t('common.close')}

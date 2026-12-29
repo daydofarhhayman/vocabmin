@@ -28,7 +28,7 @@ import { AppSettings } from '../types';
 import { useDialogA11y } from '../utils/useDialogA11y';
 import { useI18n } from '../i18n';
 import { CHANGELOG, APP_VERSION } from '../data/changelog';
-import { NOTION_ACCENTS, resolveNotionAccent } from '../utils/accent';
+import { WARM_ACCENTS, resolveWarmAccent } from '../utils/accent';
 import { tts, speakWithSettings, FormattedVoiceOption } from '../services/tts';
 import { Switch, Badge } from './ui';
 import { ConfirmModal } from './ConfirmModal';
@@ -113,7 +113,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const activeAccent = resolveNotionAccent(settings.accentColor);
+  const activeAccent = resolveWarmAccent(settings.accentColor);
 
   const handleNicknameChange = (val: string) => {
     setDraftNickname(val);
@@ -129,11 +129,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return `${val.slice(0, 6)}${'•'.repeat(Math.min(14, val.length - 10))}${val.slice(-4)}`;
   };
 
-  const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'general', label: t('settings.tab_general'), icon: <Palette className="w-4 h-4 shrink-0" /> },
-    { id: 'learning', label: t('settings.tab_learning'), icon: <Sliders className="w-4 h-4 shrink-0" /> },
-    { id: 'sync', label: t('settings.tab_sync'), icon: <CloudCheck className="w-4 h-4 shrink-0" /> },
-    { id: 'keys', label: t('settings.tab_keys'), icon: <KeyRound className="w-4 h-4 shrink-0" /> }
+  const tabs: { id: SettingsTab; label: string; shortLabel: string; icon: React.ReactNode }[] = [
+    { id: 'general', label: t('settings.tab_general'), shortLabel: t('settings.tab_general_short'), icon: <Palette className="w-4 h-4 shrink-0" /> },
+    { id: 'learning', label: t('settings.tab_learning'), shortLabel: t('settings.tab_learning_short'), icon: <Sliders className="w-4 h-4 shrink-0" /> },
+    { id: 'sync', label: t('settings.tab_sync'), shortLabel: t('settings.tab_sync_short'), icon: <CloudCheck className="w-4 h-4 shrink-0" /> },
+    { id: 'keys', label: t('settings.tab_keys'), shortLabel: t('settings.tab_keys_short'), icon: <KeyRound className="w-4 h-4 shrink-0" /> }
   ];
 
   const TYPE_BADGE_TONE: Record<string, 'accent' | 'danger' | 'success' | 'warn'> = {
@@ -153,7 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
+        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
         onClick={onClose}
       >
         <div
@@ -178,25 +178,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <nav className="flex sm:flex-col gap-1 px-3 pb-3 sm:px-2.5 overflow-x-auto no-scrollbar">
+            <nav className="grid grid-cols-4 sm:flex sm:flex-col sm:gap-1 px-1 sm:px-2.5 sm:pb-3">
               {tabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={(e) => {
-                      setActiveTab(tab.id);
-                      e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-                    }}
-                    className={`flex items-center gap-2.5 px-3 min-h-[44px] sm:min-h-[36px] rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2.5 px-1 sm:px-3 min-h-[54px] sm:min-h-[36px] border-b-2 sm:border-b-0 sm:rounded-lg text-[11px] sm:text-sm font-medium whitespace-nowrap transition cursor-pointer ${
                       isActive
-                        ? 'bg-surface-hover text-ink'
-                        : 'text-ink-secondary hover:bg-surface-hover/60 hover:text-ink'
+                        ? 'border-accent text-accent-text sm:bg-surface-hover sm:text-ink'
+                        : 'border-transparent text-ink-secondary hover:text-ink sm:hover:bg-surface-hover/60'
                     }`}
                   >
                     <span className={isActive ? 'text-accent-text' : 'text-ink-muted'}>{tab.icon}</span>
-                    <span>{tab.label}</span>
+                    <span className="sm:hidden">{tab.shortLabel}</span>
+                    <span className="hidden sm:inline">{tab.label}</span>
                   </button>
                 );
               })}
@@ -223,6 +221,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* ── TAB 1: General & Appearance ── */}
               {activeTab === 'general' && (
                 <div className="space-y-6">
+                  {/* Single-line Account / Sign-out bar (accessible right on Tab 1 for mobile) */}
+                  <div className="flex items-center justify-between gap-3 px-3.5 min-h-[44px] py-2 rounded-xl bg-surface-subtle border border-border-subtle">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          user ? (user.isAnonymous ? 'bg-warn' : 'bg-success-solid') : 'bg-border-strong'
+                        }`}
+                      />
+                      <span className="text-xs sm:text-sm font-medium text-ink truncate">
+                        {user
+                          ? user.isAnonymous
+                            ? t('nav.guest_badge')
+                            : (user.displayName || user.email || 'User')
+                          : t('common.guest')}
+                      </span>
+                    </div>
+                    {user ? (
+                      <button
+                        type="button"
+                        onClick={onLogout}
+                        className="vm-btn-secondary min-h-[34px] sm:min-h-[30px] px-2.5 text-xs shrink-0"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>{t('nav.logout')}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onLogin}
+                        className="vm-btn-primary min-h-[34px] sm:min-h-[30px] px-2.5 text-xs shrink-0"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>{t('nav.login')}</span>
+                      </button>
+                    )}
+                  </div>
+
                   {/* Dark Mode */}
                   <SettingRow
                     title={t('settings.dark_mode')}
@@ -257,7 +292,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="text-xs text-ink-muted mt-0.5">{t('settings.accent_desc')}</div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {NOTION_ACCENTS.map((item) => {
+                      {WARM_ACCENTS.map((item) => {
                         const selected = activeAccent === item.key;
                         return (
                           <button
@@ -279,7 +314,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               {selected && (
                                 <Check
                                   className="w-2.5 h-2.5"
-                                  style={{ color: settings.darkMode && item.key === 'mocha' ? '#191919' : '#ffffff' }}
+                                  style={{ color: settings.darkMode ? item.contrastDark : item.contrastLight }}
                                 />
                               )}
                             </span>
@@ -417,7 +452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingRow>
 
                     <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-ink-muted leading-relaxed">
-                      <span className="font-medium text-ink-secondary">{t('settings.srs_note_title')}：</span>
+                      <span className="font-medium text-ink-secondary">{t('settings.srs_note_title')}{lang === 'en' ? ': ' : '：'}</span>
                       {t('settings.srs_note_desc')}
                     </div>
                   </section>

@@ -16,8 +16,10 @@ import {
   type SyncAdapter
 } from './utils/syncOrchestrator';
 import { Header } from './components/Header';
+import { DesktopSidebar } from './components/DesktopSidebar';
 import { MobileNav } from './components/MobileNav';
 import { HomeView } from './components/HomeView';
+import { AITutorPanel } from './components/AITutorPanel';
 import { FloatingAIAssistant } from './components/FloatingAIAssistant';
 import { ConfirmModal } from './components/ConfirmModal';
 
@@ -239,6 +241,9 @@ export default function App() {
   const [addModalInitialTerm, setAddModalInitialTerm] = useState<string>('');
   const [addModalInitialCategory, setAddModalInitialCategory] = useState<string | undefined>(undefined);
   const [initialStudyCategory, setInitialStudyCategory] = useState<string | undefined>(undefined);
+  const [initialListCategory, setInitialListCategory] = useState<string | undefined>(undefined);
+  const [showHomeProgress, setShowHomeProgress] = useState<boolean>(false);
+  const [dockedAIPrompt, setDockedAIPrompt] = useState<{ id: string; text: string } | null>(null);
   const [isWordListBatchActive, setIsWordListBatchActive] = useState(false);
   const [editModalWord, setEditModalWord] = useState<Word | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -344,7 +349,7 @@ export default function App() {
     }
     setActiveReaderArticleId(article.id);
     setCurrentTab('reader');
-    showToast(`📖 已在閱讀器開啟文章《${article.title}》`);
+    showToast(translate(settingsRef.current.lang, 'toast.article_opened', { title: article.title }));
   }, [user, showToast]);
 
   const handleSaveArticle = useCallback((article: Article) => {
@@ -353,7 +358,7 @@ export default function App() {
     if (user) {
       storage.saveCloudArticles(updated, user.uid).catch(console.error);
     }
-    showToast(`📚 已成功收錄文章《${article.title}》至文章閱讀庫！`);
+    showToast(translate(settingsRef.current.lang, 'toast.article_saved', { title: article.title }));
   }, [user, showToast]);
 
   const handleClearAllArticles = useCallback(() => {
@@ -362,7 +367,7 @@ export default function App() {
     if (user) {
       storage.clearCloudArticles(user.uid).catch(console.error);
     }
-    showToast('已清空文章閱讀庫中的所有文章');
+    showToast(translate(settingsRef.current.lang, 'toast.articles_cleared'));
   }, [user, showToast]);
 
   const handleDeleteArticle = useCallback((idOrTitle: string) => {
@@ -378,7 +383,7 @@ export default function App() {
     if (user) {
       storage.deleteCloudArticle(targetId, user.uid).catch(console.error);
     }
-    showToast(`已從文章閱讀庫刪除文章「${targetTitle}」`);
+    showToast(translate(settingsRef.current.lang, 'toast.article_deleted', { title: targetTitle }));
   }, [articles, user, showToast]);
 
   // 1. Initial Load: Listen to Firebase Auth state & load user-scoped data
@@ -635,7 +640,13 @@ export default function App() {
       setWords(updated);
       storage.updateWordMeta(term, { isStarred: nextStarred }, user?.uid);
       storage.saveLocalWords(updated, user?.uid);
-      showToast(nextStarred ? `⭐ 已收藏「${term}」` : `已取消收藏「${term}」`);
+      showToast(
+        translate(
+          settingsRef.current.lang,
+          nextStarred ? 'toast.word_starred' : 'toast.word_unstarred',
+          { term }
+        )
+      );
     },
     [user, showToast]
   );
@@ -656,11 +667,11 @@ export default function App() {
       if (event.data.action === 'VOCABMIN_NEW_WORD_ADDED') {
         const sanitized = sanitizeExtensionWordPayload(event.data.payload);
         if (!sanitized) {
-          showToast('⚠️ 擴充功能傳入的單字格式不符規範，已略過。');
+          showToast(translate(settingsRef.current.lang, 'toast.ext_invalid_one'));
           return;
         }
         handleAddWords([sanitized]);
-        showToast(`已從擴充功能收錄單字：${sanitized.term}`);
+        showToast(translate(settingsRef.current.lang, 'toast.ext_added_one', { term: sanitized.term || '' }));
       } else if (
         event.data.action === 'VOCABMIN_SYNC_WORDS_BULK' &&
         Array.isArray(event.data.payload)
@@ -677,11 +688,16 @@ export default function App() {
           handleAddWords(safePayload);
           showToast(
             skippedInvalid > 0
-              ? `已同步 ${safePayload.length} 個擴充功能單字（略過 ${skippedInvalid} 筆格式異常項目）`
-              : `已成功同步 ${safePayload.length} 個擴充功能收錄的單字！`
+              ? translate(settingsRef.current.lang, 'toast.ext_synced_skipped', {
+                  count: safePayload.length,
+                  skipped: skippedInvalid
+                })
+              : translate(settingsRef.current.lang, 'toast.ext_synced', {
+                  count: safePayload.length
+                })
           );
         } else if (skippedInvalid > 0) {
-          showToast(`⚠️ 擴充功能傳入的 ${skippedInvalid} 筆單字格式不符規範，未匯入。`);
+          showToast(translate(settingsRef.current.lang, 'toast.ext_invalid_bulk', { skipped: skippedInvalid }));
         }
       }
     };
@@ -908,8 +924,8 @@ export default function App() {
 
       showToast(
         skippedDuplicates > 0
-          ? `單字修改成功！（已自動合併移除 ${skippedDuplicates} 筆重複釋義）`
-          : '單字修改成功！'
+          ? translate(settingsRef.current.lang, 'toast.word_updated_deduped', { count: skippedDuplicates })
+          : translate(settingsRef.current.lang, 'toast.word_updated')
       );
     },
     [user, showToast]
@@ -935,7 +951,13 @@ export default function App() {
         cloudOk = await storage.saveCloudSettings(nextSettings, user.uid);
         if (cloudOk) storage.clearSettingsDirty(user.uid, settingsTs);
       }
-      showToast(cloudOk ? translate(settingsRef.current.lang, 'toast.category_added', { name: clean }) : `已在本機建立分類「${clean}」（雲端同步失敗，將於連線後重試）`);
+      showToast(
+        translate(
+          settingsRef.current.lang,
+          cloudOk ? 'toast.category_added' : 'toast.category_added_offline',
+          { name: clean }
+        )
+      );
     },
     [settings, user, showToast]
   );
@@ -989,8 +1011,8 @@ export default function App() {
 
       showToast(
         cloudOk
-          ? `已將分類「${cleanOld}」更名為「${cleanNew}」`
-          : `已在本機將分類更名為「${cleanNew}」（雲端同步失敗，將於連線後重試）`
+          ? translate(settingsRef.current.lang, 'toast.category_renamed', { oldName: cleanOld, newName: cleanNew })
+          : translate(settingsRef.current.lang, 'toast.category_renamed_offline', { newName: cleanNew })
       );
     },
     [settings, user, showToast, syncAdapter]
@@ -1044,7 +1066,7 @@ export default function App() {
         showToast(
           cloudOk
             ? translate(settingsRef.current.lang, 'toast.category_deleted', { name: clean })
-            : `已在本機刪除分類「${clean}」（雲端同步失敗，將於連線後重試）`
+            : translate(settingsRef.current.lang, 'toast.category_deleted_offline', { name: clean })
         );
       }
     },
@@ -1110,8 +1132,16 @@ export default function App() {
       const cloudOk = wordsOk && settingsOk;
       showToast(
         finalCat
-          ? (cloudOk ? `已將「${term}」歸類至「${finalCat}」` : `已在本機將「${term}」歸類至「${finalCat}」（雲端同步失敗）`)
-          : (cloudOk ? `已取消「${term}」的分類` : `已在本機取消「${term}」的分類（雲端同步失敗）`)
+          ? translate(
+              settingsRef.current.lang,
+              cloudOk ? 'toast.term_categorized' : 'toast.term_categorized_offline',
+              { term, cat: finalCat }
+            )
+          : translate(
+              settingsRef.current.lang,
+              cloudOk ? 'toast.term_uncategorized' : 'toast.term_uncategorized_offline',
+              { term }
+            )
       );
     },
     [settings, user, showToast, syncAdapter]
@@ -1181,8 +1211,16 @@ export default function App() {
       const cloudOk = wordsOk && settingsOk;
       showToast(
         finalCat
-          ? (cloudOk ? `已將 ${uniqueAffected} 個單字批次歸類至「${finalCat}」` : `已在本機批次歸類 ${uniqueAffected} 個單字（雲端同步失敗）`)
-          : (cloudOk ? `已將 ${uniqueAffected} 個單字設為未分類` : `已在本機設為未分類（雲端同步失敗）`)
+          ? translate(
+              settingsRef.current.lang,
+              cloudOk ? 'toast.batch_categorized' : 'toast.batch_categorized_offline',
+              { count: uniqueAffected, cat: finalCat }
+            )
+          : translate(
+              settingsRef.current.lang,
+              cloudOk ? 'toast.batch_uncategorized' : 'toast.batch_uncategorized_offline',
+              { count: uniqueAffected }
+            )
       );
       return { affectedCount: uniqueAffected, category: finalCat };
     },
@@ -1292,8 +1330,8 @@ export default function App() {
     const removedCount = originalCount - cleanCount;
     showToast(
       removedCount > 0
-        ? `✅ 已合併移除 ${removedCount} 筆重複釋義！`
-        : '✨ 單字庫目前沒有重複項目！'
+        ? translate(settingsRef.current.lang, 'toast.dedupe_removed', { count: removedCount })
+        : translate(settingsRef.current.lang, 'toast.dedupe_clean')
     );
     return {
       originalCount,
@@ -1348,7 +1386,7 @@ export default function App() {
         .catch((err) => console.error('Cloud clear error:', err));
     }
     pruneArticlesSavedTerms(null);
-    showToast(`已成功清空單字庫（共清除 ${count} 個單字）`);
+    showToast(translate(settingsRef.current.lang, 'toast.library_cleared', { count }));
     return count;
   }, [user, showToast, pruneArticlesSavedTerms]);
 
@@ -1376,7 +1414,7 @@ export default function App() {
         })
         .catch((err) => console.error('Cloud reset error:', err));
     }
-    showToast(`已成功將全庫 ${count} 個單字熟練度重置為完全不熟練 (Level 0)！`);
+    showToast(translate(settingsRef.current.lang, 'toast.mastery_reset', { count }));
     return count;
   }, [user, showToast]);
 
@@ -1505,7 +1543,7 @@ export default function App() {
             pruneArticlesSavedTerms(new Set([cleanTerm]));
           }
           setConfirmConfig((c) => ({ ...c, isOpen: false }));
-          showToast(`已刪除「${term}」的該項釋義`);
+          showToast(translate(settingsRef.current.lang, 'toast.sense_deleted', { term }));
         }
       });
     },
@@ -1576,7 +1614,7 @@ export default function App() {
             .catch(console.error);
         }
       }
-      showToast('成功完成單字庫標準化更新！');
+      showToast(translate(settingsRef.current.lang, 'toast.standardized'));
     },
     [user, showToast]
   );
@@ -1598,7 +1636,7 @@ export default function App() {
       try {
         const data = JSON.parse(e.target?.result as string);
         if (!data || (typeof data !== 'object' && !Array.isArray(data))) {
-          showToast('JSON 內容無效，無法匯入');
+          showToast(translate(settingsRef.current.lang, 'toast.json_invalid'));
           return;
         }
 
@@ -1634,11 +1672,15 @@ export default function App() {
             cloudOk = await storage.upsertCloudWords(touchedWords, user.uid);
             if (cloudOk) storage.clearDirtyWords(touchedIds, user.uid, wordsTs);
           }
-          const summary = `新增 ${importedCount} 筆` + (updatedCount > 0 ? `、更新 ${updatedCount} 筆` : '');
+          const uiLang = settingsRef.current.lang;
+          const summary =
+            updatedCount > 0
+              ? translate(uiLang, 'toast.import_summary_updated', { added: importedCount, updated: updatedCount })
+              : translate(uiLang, 'toast.import_summary', { added: importedCount });
           showToast(
             user
-              ? (cloudOk ? `成功匯入（${summary}），已同步至雲端！` : `已在本機匯入（${summary}），但雲端同步失敗，將於下次連線重試。`)
-              : `成功匯入（${summary}）！`
+              ? translate(uiLang, cloudOk ? 'toast.import_summary_cloud' : 'toast.import_summary_offline', { summary })
+              : summary
           );
           return;
         }
@@ -1765,14 +1807,18 @@ export default function App() {
           cloudOk = results.every(Boolean);
         }
 
-        const summary = `新增 ${count} 筆` + (updatedCount > 0 ? `、更新 ${updatedCount} 筆` : '');
+        const uiLang = settingsRef.current.lang;
+        const summary =
+          updatedCount > 0
+            ? translate(uiLang, 'toast.import_summary_updated', { added: count, updated: updatedCount })
+            : translate(uiLang, 'toast.import_summary', { added: count });
         showToast(
           user
-            ? (cloudOk ? `成功匯入（${summary}），已同步至雲端資料庫！` : `已在本機匯入（${summary}），但部分雲端同步失敗，將於下次連線重試。`)
-            : `成功匯入（${summary}）！`
+            ? translate(uiLang, cloudOk ? 'toast.import_summary_cloud' : 'toast.import_summary_offline', { summary })
+            : summary
         );
       } catch (err) {
-        showToast('JSON 格式錯誤，請檢查檔案');
+        showToast(translate(settingsRef.current.lang, 'toast.json_parse_error'));
       }
     };
     reader.readAsText(file);
@@ -1784,22 +1830,27 @@ export default function App() {
     setLoginError(null);
     try {
       await storage.signInWithGoogle();
-      showToast('Google 帳號登入成功！');
+      showToast(translate(settingsRef.current?.lang || loadDeviceUiPrefs().lang, 'toast.google_login_ok'));
     } catch (e: any) {
       console.error('Google login error details:', e);
       const code = e?.code || '';
       const domain = window.location.hostname;
+      const uiLang = settingsRef.current?.lang || loadDeviceUiPrefs().lang;
 
       if (code === 'auth/unauthorized-domain' || (e?.message && e.message.includes('unauthorized-domain'))) {
-        setLoginError(`網域未授權：當前網域「${domain}」尚未加入 Firebase 授權名單。\n請至 Firebase 控制台 (Authentication > Settings > Authorized domains) 新增此網域。`);
+        setLoginError(translate(uiLang, 'auth.err_unauthorized_domain', { domain }));
       } else if (code === 'auth/popup-blocked') {
-        setLoginError('瀏覽器封鎖了登入彈跳視窗，請允許開啟彈跳視窗後重試。');
+        setLoginError(translate(uiLang, 'auth.err_popup_blocked'));
       } else if (code === 'auth/operation-not-allowed') {
-        setLoginError('Firebase 控制台尚未啟用 Google 登入提供者。\n請至 Firebase 控制台 > Authentication > Sign-in method 啟用「Google」。');
+        setLoginError(translate(uiLang, 'auth.err_google_disabled'));
       } else if (code === 'auth/popup-closed-by-user') {
         // User closed the popup, cancel without heavy error
       } else {
-        setLoginError(`登入失敗：${e?.message || '發生未知錯誤，請稍後重試'}`);
+        setLoginError(
+          translate(uiLang, 'auth.err_login_generic', {
+            msg: e?.message || translate(uiLang, 'error.unknown')
+          })
+        );
       }
     } finally {
       setIsLoggingIn(false);
@@ -1811,14 +1862,19 @@ export default function App() {
     setLoginError(null);
     try {
       await storage.signInAnonymously();
-      showToast('已進入訪客體驗模式！');
+      showToast(translate(settingsRef.current?.lang || loadDeviceUiPrefs().lang, 'toast.guest_login_ok'));
     } catch (e: any) {
       console.error('Anonymous login error details:', e);
       const code = e?.code || '';
+      const uiLang = settingsRef.current?.lang || loadDeviceUiPrefs().lang;
       if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
-        setLoginError('Firebase 控制台尚未啟用「匿名登入 (Anonymous)」提供者。\n\n請前往 Firebase 控制台 (console.firebase.google.com) > Authentication > Sign-in method，將「匿名 (Anonymous)」切換為啟用即可！');
+        setLoginError(translate(uiLang, 'auth.err_anon_disabled'));
       } else {
-        setLoginError(`訪客登入失敗：${e?.message || '請確認網路連線後重試'}`);
+        setLoginError(
+          translate(uiLang, 'auth.err_guest_generic', {
+            msg: e?.message || translate(uiLang, 'auth.err_check_network')
+          })
+        );
       }
     } finally {
       setIsLoggingIn(false);
@@ -1826,15 +1882,20 @@ export default function App() {
   };
 
   const handleLinkGoogle = async () => {
+    const uiLang = settingsRef.current?.lang || loadDeviceUiPrefs().lang;
     try {
       await storage.linkWithGoogle();
-      showToast('已成功將匿名帳號綁定至 Google！');
+      showToast(translate(uiLang, 'auth.link_success'));
     } catch (e: any) {
       console.error('Link Google error details:', e);
       if (e?.code === 'auth/credential-already-in-use') {
-        showToast('此 Google 帳號已被其他帳號使用，無法重複連結');
+        showToast(translate(uiLang, 'toast.link_in_use'));
       } else {
-        showToast(`帳號綁定失敗：${e?.message || '請稍後重試'}`);
+        showToast(
+          translate(uiLang, 'auth.link_failed', {
+            msg: e?.message || translate(uiLang, 'auth.err_check_network')
+          })
+        );
       }
     }
   };
@@ -1910,15 +1971,21 @@ export default function App() {
         articles: articlesRef.current,
         homeConfig: homeConfigRef.current || homeConfig
       });
+      const uiLang = settingsRef.current.lang;
       if (res.success) {
-        showToast(`✅ 雲端同步成功！已成功推播 ${res.wordCount} 個單字至雲端`);
+        showToast(translate(uiLang, 'toast.sync_success', { count: res.wordCount }));
       } else if (res.conflict) {
-        showToast(`⚠️ ${res.error || '雲端已有較新資料，請先拉取合併後再推送。'}`);
+        showToast(translate(uiLang, 'toast.sync_conflict'));
       } else {
-        showToast(`❌ 同步失敗：${res.error || '請檢查網路連線或 Firebase 權限'}`);
+        const msg =
+          res.error && !/[\u4e00-\u9fa5]/.test(res.error)
+            ? res.error
+            : translate(uiLang, 'auth.err_check_network');
+        showToast(translate(uiLang, 'toast.sync_failed', { msg }));
       }
     } catch (err: any) {
-      showToast(`❌ 同步異常：${err?.message || '發生未知錯誤'}`);
+      const uiLang = settingsRef.current.lang;
+      showToast(translate(uiLang, 'toast.sync_error', { msg: err?.message || translate(uiLang, 'error.unknown') }));
     } finally {
       setIsSyncing(false);
     }
@@ -1953,17 +2020,21 @@ export default function App() {
           }
         }
       });
+      const uiLang = settingsRef.current.lang;
       if (result.ok) {
         showToast(
-          result.cloudError
-            ? `⚠️ 已在本機合併最新資料（共 ${result.mergedWords.length} 個單字），部分變更將於下次連線補推。`
-            : `✅ 已從雲端安全合併最新資料（共 ${result.mergedWords.length} 個單字）！`
+          translate(
+            uiLang,
+            result.cloudError ? 'toast.sync_pull_offline' : 'toast.sync_pull_success',
+            { count: result.mergedWords.length }
+          )
         );
       } else {
-        showToast('⚠️ 無法連線至雲端資料庫，請檢查網路連線');
+        showToast(translate(uiLang, 'toast.sync_pull_unreachable'));
       }
     } catch (err: any) {
-      showToast(`❌ 下載失敗：${err?.message || '發生未知錯誤'}`);
+      const uiLang = settingsRef.current.lang;
+      showToast(translate(uiLang, 'toast.sync_pull_error', { msg: err?.message || translate(uiLang, 'error.unknown') }));
     } finally {
       setIsSyncing(false);
     }
@@ -2023,34 +2094,81 @@ export default function App() {
   return (
     <I18nProvider lang={settings.lang}>
       <SettingsProvider value={settingsContextValue}>
-        <div className="min-h-screen flex flex-col bg-canvas text-ink transition-colors duration-150">
+        <div className="min-h-screen flex flex-col lg:flex-row bg-canvas text-ink transition-colors duration-150">
 
-      {/* Header */}
-      <Header
+      {/* Mobile / Tablet Header (< lg) */}
+      <div className="lg:hidden sticky top-0 z-40">
+        <Header
+          currentTab={currentTab}
+          setTab={setCurrentTab}
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenAdd={() => {
+            setAddModalInitialTerm('');
+            setAddModalInitialCategory(undefined);
+            setIsAddModalOpen(true);
+          }}
+          user={user}
+          onLogin={handleGoogleLogin}
+          onLogout={handleLogout}
+          dueCount={dueWordsCount}
+        />
+      </div>
+
+      {/* Desktop Persistent Left Sidebar (lg+) */}
+      <DesktopSidebar
         currentTab={currentTab}
         setTab={setCurrentTab}
+        words={words}
+        articles={articles}
+        dailyStats={dailyStats}
+        dailyGoalTarget={homeConfig.dailyGoalTarget ?? 15}
         settings={settings}
         onUpdateSettings={handleUpdateSettings}
         onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenAdd={() => {
-          setAddModalInitialTerm('');
-          setAddModalInitialCategory(undefined);
+        onOpenAdd={(term?: string, category?: string) => {
+          setAddModalInitialTerm(typeof term === 'string' ? term : '');
+          setAddModalInitialCategory(category);
           setIsAddModalOpen(true);
         }}
+        onNavigateToListCategory={(cat) => {
+          setInitialListCategory(cat);
+          setCurrentTab('list');
+        }}
+        onStudyCategory={(cat) => {
+          setInitialStudyCategory(cat);
+          setCurrentTab('review');
+        }}
+        onToggleHomeProgress={() => {
+          if (currentTab !== 'home') {
+            setCurrentTab('home');
+            setShowHomeProgress(true);
+          } else {
+            setShowHomeProgress((v) => !v);
+          }
+        }}
+        homeProgressOpen={showHomeProgress}
         user={user}
         onLogin={handleGoogleLogin}
         onLogout={handleLogout}
-        dueCount={dueWordsCount}
       />
 
       {/* Main View Router */}
       <main
-        className={`flex-1 w-full max-w-7xl mx-auto overflow-y-auto ${
-          currentTab === 'reader'
+        className={`flex-1 min-w-0 w-full overflow-y-auto ${
+          currentTab === 'home'
+            ? 'px-3.5 sm:px-6 lg:px-8 xl:px-7 py-4 sm:py-5 pb-28 lg:pb-8'
+            : currentTab === 'reader'
             ? 'px-2.5 sm:px-6 pt-0 pb-32 lg:pb-6'
             : 'p-2.5 sm:p-6 pb-32 lg:pb-6'
         }`}
       >
+        <div
+          className={`mx-auto w-full ${
+            currentTab === 'home' ? 'max-w-[920px]' : 'max-w-7xl'
+          }`}
+        >
         <Suspense
           fallback={
             <div className="flex flex-col items-center justify-center min-h-[50vh] py-16 gap-3">
@@ -2087,7 +2205,20 @@ export default function App() {
               }
               setCurrentTab('ai');
             }}
+            onSendToDockedAI={(prompt) => {
+              const clean = prompt.trim();
+              if (clean) {
+                setDockedAIPrompt({
+                  id: `dock-${Date.now()}`,
+                  text: clean
+                });
+              }
+            }}
+            onToggleStarTerm={handleToggleStarTerm}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onUpdateSettings={handleUpdateSettings}
             onAddWords={handleAddWords}
+            onAddCategory={handleAddCategory}
             homeConfig={homeConfig}
             onUpdateHomeConfig={handleUpdateHomeConfig}
             onStudyCategory={(cat) => {
@@ -2096,6 +2227,8 @@ export default function App() {
             }}
             onActiveStudyQuestionChange={setActiveStudyQuestion}
             onRecordQuizActivity={() => recordActivity('quizzes', 1)}
+            showProgress={showHomeProgress}
+            onToggleProgress={() => setShowHomeProgress((v) => !v)}
           />
         )}
 
@@ -2154,6 +2287,8 @@ export default function App() {
             }}
             onBatchBarChange={setIsWordListBatchActive}
             onShowToast={showToast}
+            initialCategory={initialListCategory}
+            onClearInitialCategory={() => setInitialListCategory(undefined)}
           />
         )}
 
@@ -2235,7 +2370,39 @@ export default function App() {
           />
         )}
         </Suspense>
+        </div>
       </main>
+
+      {/* Desktop Home Persistent Right AI Tutor Panel (xl+) */}
+      {currentTab === 'home' && (
+        <aside
+          aria-label={translate(settings.lang, 'ai.title')}
+          className="hidden xl:flex flex-col w-[328px] 2xl:w-[356px] shrink-0 h-screen sticky top-0"
+        >
+          <AITutorPanel
+            mode="docked"
+            userUid={user?.uid}
+            currentTab={currentTab}
+            words={words}
+            articles={articles}
+            dueWordsCount={dueWordsCount}
+            dailyStats={dailyStats}
+            activeReaderArticleId={activeReaderArticleId}
+            activeStudyQuestion={activeStudyQuestion}
+            activeInspectedWord={null}
+            onAddWords={handleAddWords}
+            onNavigateToTab={(tab) => setCurrentTab(tab)}
+            onOpenAdd={() => {
+              setAddModalInitialTerm('');
+              setAddModalInitialCategory(undefined);
+              setIsAddModalOpen(true);
+            }}
+            externalPrompt={dockedAIPrompt}
+            onClearExternalPrompt={() => setDockedAIPrompt(null)}
+            settings={settings}
+          />
+        </aside>
+      )}
 
       {/* Floating Contextual AI Assistant Orb & Drawer */}
       {!(isAddModalOpen || isSettingsOpen || editModalWord || currentDetailWordGroup || cambridgeWord || confirmConfig.isOpen || isWordListBatchActive) && (
@@ -2251,6 +2418,12 @@ export default function App() {
           activeInspectedWord={null}
           onAddWords={handleAddWords}
           onNavigateToTab={(tab) => setCurrentTab(tab)}
+          onOpenAdd={() => {
+            setAddModalInitialTerm('');
+            setAddModalInitialCategory(undefined);
+            setIsAddModalOpen(true);
+          }}
+          hideDesktopDockedTrigger={currentTab === 'home'}
           settings={settings}
         />
       )}

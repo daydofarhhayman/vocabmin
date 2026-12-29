@@ -1724,3 +1724,88 @@ test('Phase 5 regression: getWordSecondaryDef does not duplicate ZH when defEn i
   assert.equal(getWordDisplayDef(bilingual, 'zh'), '正宗的');
   assert.equal(getWordSecondaryDef(bilingual, 'zh'), 'genuine and reliable');
 });
+
+test('Warm Paper guard: zero legacy cool/violet styles, dark-contrast traps, or inline CJK toasts', async () => {
+  const { resolveWarmAccent, WARM_ACCENTS } = await import('../src/utils/accent');
+  const { ALLOWED_ACCENT_COLORS } = await import('../src/contexts/SettingsContext');
+
+  // Guard C: WARM_ACCENTS keys remain strictly inside firestore.rules whitelist
+  for (const accent of WARM_ACCENTS) {
+    assert.ok(ALLOWED_ACCENT_COLORS.has(accent.key), `Warm accent "${accent.key}" must be in firestore whitelist`);
+  }
+  assert.equal(resolveWarmAccent('indigo'), 'indigo');
+  assert.equal(resolveWarmAccent('emerald'), 'emerald');
+  assert.equal(resolveWarmAccent('mocha'), 'mocha');
+  assert.equal(resolveWarmAccent('ocean'), 'indigo');
+  assert.equal(resolveWarmAccent('sunset'), 'indigo');
+  assert.equal(resolveWarmAccent('cyber'), 'indigo');
+  assert.equal(resolveWarmAccent('rose'), 'indigo');
+
+  // Guard A & B: Scan src/**/*.{ts,tsx,css} excluding deferred homeConfig.ts
+  const srcDir = path.resolve(process.cwd(), 'src');
+  const walkAll = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkAll(full));
+      else if (/\.(ts|tsx|css)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+
+  const FORBIDDEN_SUBSTRINGS = [
+    'indigo-',
+    'violet-',
+    'purple-',
+    'bg-slate-',
+    'dark:bg-slate-',
+    'rounded-3xl',
+    'backdrop-blur',
+    '#2383e2',
+    '#191919',
+    '#529cca'
+  ];
+
+  const CONTRAST_TRAP_PATTERNS = [
+    /bg-accent\b[^"'`\n]*\btext-white\b/,
+    /bg-danger\b[^"'`\n]*\btext-white\b/,
+    /bg-success(?:-solid)?\b[^"'`\n]*\btext-white\b/
+  ];
+
+  for (const file of walkAll(srcDir)) {
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    if (rel === 'src/utils/homeConfig.ts') continue;
+    const content = fs.readFileSync(file, 'utf8');
+    const lower = content.toLowerCase();
+    for (const pat of FORBIDDEN_SUBSTRINGS) {
+      assert.equal(lower.includes(pat.toLowerCase()), false, `Found forbidden legacy style "${pat}" in ${rel}`);
+    }
+    for (const re of CONTRAST_TRAP_PATTERNS) {
+      assert.equal(re.test(content), false, `Found dark-mode contrast trap ${re} in ${rel}`);
+    }
+  }
+
+  // Guard B (CSS): danger hover must use --vm-danger-contrast and disabled primary must stay opaque neutral
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  const dangerHoverMatch = css.match(/\.vm-btn-danger:hover:not\(:disabled\)\s*\{([^}]*)\}/);
+  assert.ok(dangerHoverMatch, 'Missing .vm-btn-danger:hover:not(:disabled) rule');
+  assert.ok(dangerHoverMatch[1].includes('var(--vm-danger-contrast)'));
+  assert.equal(dangerHoverMatch[1].includes('#ffffff'), false);
+
+  const disabledPrimaryMatch = css.match(/\.vm-btn-primary:disabled\s*\{([^}]*)\}/);
+  assert.ok(disabledPrimaryMatch, 'Missing .vm-btn-primary:disabled rule');
+  assert.ok(disabledPrimaryMatch[1].includes('opacity: 1'));
+  assert.equal(disabledPrimaryMatch[1].includes('opacity: 0.48'), false);
+
+  // Guard D: App.tsx showToast( / setLoginError( lines must have zero inline CJK characters
+  const appLines = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8').split(/\r?\n/);
+  appLines.forEach((line, idx) => {
+    if (line.includes('showToast(') || line.includes('setLoginError(')) {
+      assert.equal(
+        /[\u4e00-\u9fa5]/.test(line),
+        false,
+        `Found inline CJK in showToast/setLoginError at src/App.tsx:${idx + 1}: ${line.trim()}`
+      );
+    }
+  });
+});

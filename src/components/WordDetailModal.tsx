@@ -192,7 +192,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
       onClick={onClose}
     >
       <div
@@ -252,7 +252,7 @@ export const WordDetailModal: React.FC<WordDetailModalProps> = ({
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink break-words">
+                <h2 className="font-serif text-2xl sm:text-3xl font-semibold tracking-[-0.015em] text-ink break-words">
                   {group.term}
                 </h2>
                 {group.phonetic && (

@@ -355,10 +355,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
             return (
               <div
                 key={idx}
-                className="my-2 rounded-xl overflow-hidden bg-slate-900 text-slate-200 border border-slate-800 text-xs shadow-xs"
+                className="my-2 rounded-xl overflow-hidden bg-surface-subtle text-ink border border-border-strong text-xs"
               >
                 {block.language && (
-                  <div className="px-3 py-1 bg-slate-800/80 text-[10px] uppercase font-mono text-slate-400 border-b border-slate-700/50 flex justify-between items-center">
+                  <div className="px-3 py-1 bg-surface-hover text-[10px] uppercase font-mono text-ink-muted border-b border-border-subtle flex justify-between items-center">
                     <span>{block.language}</span>
                   </div>
                 )}

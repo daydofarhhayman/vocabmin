@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import { normalizePos } from '../utils/pos';
 import { storage } from '../services/storage';
 import { buildCategoryMetas } from '../utils/categoryHelpers';
-import { ModalShell } from './ui';
+import { ModalShell, AutoResizeTextarea } from './ui';
 import { CategoryCombobox } from './CategoryCombobox';
 
 interface EditWordModalProps {
@@ -282,8 +282,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                 </div>
               </div>
 
-              <input
-                type="text"
+              <AutoResizeTextarea
                 value={row.def}
                 onChange={(e) =>
                   setDefinitions((prev) =>
@@ -291,11 +290,10 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                   )
                 }
                 placeholder={t('add.def_zh_label')}
-                className="vm-input w-full px-3 min-h-[40px] sm:min-h-[34px] text-sm"
+                className="w-full px-3 py-2 min-h-[40px] sm:min-h-[34px] text-base sm:text-sm"
               />
 
-              <input
-                type="text"
+              <AutoResizeTextarea
                 value={row.defEn || ''}
                 onChange={(e) =>
                   setDefinitions((prev) =>
@@ -303,11 +301,12 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                   )
                 }
                 placeholder={t('add.def_en_label')}
-                className="vm-input w-full px-3 min-h-[40px] sm:min-h-[34px] text-xs"
+                className="w-full px-3 py-2 min-h-[40px] sm:min-h-[34px] text-base sm:text-xs"
               />
 
-              <textarea
-                rows={2}
+              <AutoResizeTextarea
+                minRows={2}
+                maxHeight={140}
                 value={row.ex}
                 onChange={(e) =>
                   setDefinitions((prev) =>
@@ -315,7 +314,7 @@ export const EditWordModal: React.FC<EditWordModalProps> = ({
                   )
                 }
                 placeholder={t('add.ex_label')}
-                className="vm-input w-full px-3 py-2 text-xs leading-relaxed resize-none"
+                className="w-full px-3 py-2 text-base sm:text-xs"
               />
             </div>
           ))}

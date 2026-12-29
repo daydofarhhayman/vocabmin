@@ -61,16 +61,16 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
   const confirmBtnClass =
     type === 'danger'
-      ? 'bg-danger hover:bg-danger-hover text-white font-semibold rounded-lg min-h-[44px] sm:min-h-[36px] px-4 text-sm transition cursor-pointer'
+      ? 'bg-danger hover:bg-danger-hover text-danger-contrast font-semibold rounded-[10px] min-h-[44px] sm:min-h-[36px] px-4 text-sm transition cursor-pointer'
       : type === 'warning'
-      ? 'bg-warn hover:opacity-90 text-white font-semibold rounded-lg min-h-[44px] sm:min-h-[36px] px-4 text-sm transition cursor-pointer'
+      ? 'bg-warn hover:opacity-90 text-warn-contrast font-semibold rounded-[10px] min-h-[44px] sm:min-h-[36px] px-4 text-sm transition cursor-pointer'
       : type === 'success'
-      ? 'bg-success hover:opacity-90 text-white font-semibold rounded-lg min-h-[44px] sm:min-h-[36px] px-4 text-sm transition cursor-pointer'
+      ? 'bg-success-solid hover:opacity-90 text-success-contrast font-semibold rounded-[10px] min-h-[44px] sm:min-h-[36px] px-4 text-sm transition cursor-pointer'
       : 'vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-sm';
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/45 animate-enter"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/45 animate-enter"
       onClick={onCancel}
     >
       <div

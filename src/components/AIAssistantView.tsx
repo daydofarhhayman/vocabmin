@@ -848,94 +848,108 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-24 pt-2 animate-enter">
-      {/* Studio Hero Header & Mode Switcher */}
-      <div className="vm-card p-4 sm:p-6 mb-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
-          <div className="flex items-center gap-3.5">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-16 md:pb-12 pt-1 sm:pt-2 animate-enter">
+      {/* Studio Hero Header & Mode Switcher — compact single-row strip on mobile (新A) */}
+      <div className="vm-card p-3 sm:p-5 mb-3 sm:mb-5">
+        <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
+          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
             <img
-              src="/vocabmin-icon.png"
-              alt="VocabMin AI 吉祥物"
-              width={48}
-              height={48}
+              src="/vocabmin-icon.svg"
+              alt="VocabMin AI"
+              width={40}
+              height={40}
               loading="lazy"
               decoding="async"
-              className="w-12 h-12 rounded-2xl object-cover shadow-md shadow-indigo-500/20 ring-1 ring-black/5 dark:ring-white/10 shrink-0"
+              className="w-8 h-8 sm:w-11 sm:h-11 rounded-xl shrink-0"
             />
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                  VocabMin AI 語言學習工作台
+                <h1 className="font-serif text-base sm:text-xl font-semibold text-ink truncate">
+                  AI 語言學習工作台
                 </h1>
-                <span className="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
-                  Gemini AI 驅動
+                <span className="hidden sm:inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md bg-accent-soft text-accent-text border border-[var(--vm-border-strong)] shrink-0">
+                  Gemini AI
                 </span>
               </div>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="hidden md:block text-xs sm:text-sm text-ink-muted mt-0.5">
                 專為繁體中文學習者打造的六大 AI 輔助模組 — 問答、單字剖析、寫作潤飾、生詞工坊、特訓與整理
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 px-3.5 py-2 rounded-2xl border border-slate-200/60 dark:border-slate-700/60 self-start md:self-auto">
-            <BookOpen className="w-4 h-4 text-indigo-500 shrink-0" />
-            <span>
-              個人字庫：<strong className="text-slate-800 dark:text-slate-200">{uniqueExistingWords.length}</strong> 字
+          <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-ink-muted bg-surface-subtle px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-border-subtle shrink-0">
+            <BookOpen className="w-3.5 h-3.5 text-accent-text shrink-0" />
+            <span className="tabular-nums">
+              <strong className="text-ink">{uniqueExistingWords.length}</strong> 字
             </span>
             {uncategorizedWords.length > 0 && (
-              <>
-                <span className="text-slate-300 dark:text-slate-600">•</span>
-                <button
-                  onClick={() => setActiveTab('toolkit')}
-                  className="text-amber-600 dark:text-amber-400 font-semibold hover:underline"
-                >
-                  {uncategorizedWords.length} 字未分類
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setActiveTab('toolkit')}
+                className="hidden sm:inline text-warn font-medium hover:underline cursor-pointer"
+              >
+                · {uncategorizedWords.length} 未分類
+              </button>
             )}
           </div>
         </div>
 
-        {/* 6-Mode Navigation Pills */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        {/* Mobile: single horizontal scrollable index-tab strip */}
+        <div className="flex md:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {STUDIO_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex flex-col items-start p-3 rounded-2xl border text-left transition-all ${
+                className={`vm-tab-index shrink-0 px-3 min-h-[38px] text-xs whitespace-nowrap ${
+                  isActive ? 'vm-tab-index-active' : ''
+                }`}
+              >
+                <span className="shrink-0">{tab.icon}</span>
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-warn-soft text-warn leading-none">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Desktop: 6-Mode Warm Paper Index Cards */}
+        <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-6 gap-2">
+          {STUDIO_TABS.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex flex-col items-start p-3 rounded-xl border text-left transition cursor-pointer ${
                   isActive
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-500/20'
-                    : 'bg-slate-50/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300 border-slate-200/70 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-accent-soft text-ink border-accent'
+                    : 'bg-surface-subtle text-ink-secondary border-border-subtle hover:bg-surface-hover'
                 }`}
               >
                 <div className="flex items-center justify-between w-full mb-1">
                   <div
-                    className={`p-1.5 rounded-xl ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400'
+                    className={`p-1.5 rounded-lg ${
+                      isActive ? 'bg-accent text-accent-contrast' : 'bg-surface text-accent-text border border-border-subtle'
                     }`}
                   >
                     {tab.icon}
                   </div>
                   {tab.badge !== undefined && (
-                    <span
-                      className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full ${
-                        isActive
-                          ? 'bg-white text-indigo-700'
-                          : 'bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
+                    <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-warn-soft text-warn">
                       {tab.badge}
                     </span>
                   )}
                 </div>
-                <div className="font-bold text-xs sm:text-sm leading-tight">{tab.label}</div>
-                <div
-                  className={`text-[10px] mt-0.5 line-clamp-1 ${
-                    isActive ? 'text-indigo-100' : 'text-slate-400 dark:text-slate-500'
-                  }`}
-                >
+                <div className="font-semibold text-xs sm:text-sm leading-tight text-ink">{tab.label}</div>
+                <div className="text-[11px] mt-0.5 line-clamp-1 text-ink-muted">
                   {tab.sub}
                 </div>
               </button>
@@ -945,21 +959,21 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       </div>
 
       {/* ==================================================================== */}
-      {/* TAB 1: 智慧家教 (AI TUTOR CHAT)                                       */}
+      {/* TAB 1: 智慧家教 (AI TUTOR CHAT) */}
       {/* ==================================================================== */}
       {activeTab === 'tutor' && (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm flex flex-col h-[calc(100vh-290px)] min-h-[520px] overflow-hidden">
+        <div className="bg-surface rounded-2xl border border-border-subtle shadow-sm flex flex-col h-[calc(100dvh-256px)] min-h-[340px] md:h-[calc(100vh-290px)] md:min-h-[520px] overflow-hidden">
           {/* Top Bar */}
-          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/30">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+          <div className="px-4 sm:px-5 py-3 border-b border-border-subtle flex items-center justify-between gap-2 bg-surface-subtle shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-success-solid animate-pulse shrink-0" />
+              <span className="text-xs font-bold text-ink-secondary truncate">
                 一對一英語家教（支援文法拆解、中英精譯、同義詞比較、例句造句）
               </span>
             </div>
             <button
               onClick={() => setMessages([DEFAULT_TUTOR_WELCOME])}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold text-ink-muted hover:text-danger hover:bg-danger-soft transition-colors shrink-0 whitespace-nowrap"
               title="清除對話紀錄"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -975,8 +989,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 {msg.role === 'model' && (
-                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
-                    <Bot className="w-4 h-4" />
+                  <div className="w-8 h-8 rounded-xl bg-success-soft border border-[var(--vm-success-border)] text-success flex items-center justify-center shrink-0 mt-0.5">
+                    <Sparkles className="w-4 h-4" />
                   </div>
                 )}
 
@@ -986,12 +1000,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   }`}
                 >
                   <div
-                    className={`min-w-0 max-w-full break-words overflow-x-hidden rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
+                    className={`min-w-0 max-w-full break-words overflow-x-hidden px-4 py-3.5 text-sm leading-relaxed ${
                       msg.role === 'user'
-                        ? 'bg-indigo-600 text-white rounded-br-sm shadow-sm'
+                        ? 'vm-bubble-user'
                         : msg.isError
-                        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-800/60'
-                        : 'bg-slate-50 dark:bg-slate-800/70 text-slate-800 dark:text-slate-100 border border-slate-200/60 dark:border-slate-700/60 rounded-bl-sm'
+                        ? 'bg-danger-soft text-danger border border-[var(--vm-danger-border)] rounded-2xl'
+                        : 'vm-bubble-ai'
                     }`}
                   >
                     {msg.role === 'user' ? (
@@ -1003,9 +1017,9 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
                   {/* Recommended Words Cards (if any) */}
                   {msg.recommendedWords && msg.recommendedWords.length > 0 && (
-                    <div className="min-w-0 w-full overflow-hidden bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="min-w-0 w-full overflow-hidden bg-accent-soft border border-[var(--vm-border-strong)] rounded-2xl p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-accent-text flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5" />
                           推薦收錄單字 ({msg.recommendedWords.length})
                         </span>
@@ -1013,7 +1027,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           onClick={() => {
                             msg.recommendedWords?.forEach((w) => handleSaveSingleWord(w));
                           }}
-                          className="text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors"
+                          className="text-xs font-bold px-2.5 py-1 rounded-lg bg-accent text-accent-contrast hover:bg-accent transition-colors"
                         >
                           全部加入字庫
                         </button>
@@ -1025,20 +1039,20 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           return (
                             <div
                               key={`${w.term}-${idx}`}
-                              className="min-w-0 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-2"
+                              className="min-w-0 bg-surface p-3 rounded-xl border border-border-subtle flex flex-col justify-between gap-2"
                             >
                               <div>
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5">
-                                    <span className="font-bold text-sm text-slate-900 dark:text-white">
+                                    <span className="font-bold text-sm text-ink ">
                                       {w.term}
                                     </span>
-                                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono">
+                                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-surface-hover text-ink-secondary font-mono">
                                       {w.pos}
                                     </span>
                                     <button
                                       onClick={() => speak(w.term)}
-                                      className="p-1 text-slate-400 hover:text-indigo-600 rounded"
+                                      className="p-1 text-ink-muted hover:text-accent-text rounded"
                                       title="發音"
                                     >
                                       <Volume2 className="w-3.5 h-3.5" />
@@ -1049,25 +1063,25 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                                     disabled={isSaved}
                                     className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-all ${
                                       isSaved
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                                        : 'bg-indigo-50 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white'
+                                        ? 'bg-success-soft text-success '
+                                        : 'bg-accent-soft text-accent-text hover:bg-accent hover:text-accent-contrast'
                                     }`}
                                   >
                                     {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
                                     <span>{isSaved ? '已收錄' : '收錄'}</span>
                                   </button>
                                 </div>
-                                <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-1">
+                                <div className="text-xs font-semibold text-ink-secondary mt-1">
                                   {w.def}
                                 </div>
                                 {w.defEn && (
-                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 break-words">
+                                  <div className="text-[11px] text-ink-muted mt-0.5 line-clamp-2 break-words">
                                     {w.defEn}
                                   </div>
                                 )}
                               </div>
                               {w.ex && (
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400 italic border-t border-slate-100 dark:border-slate-800 pt-1.5 break-words whitespace-normal">
+                                <div className="text-[11px] text-ink-muted italic border-t border-border-subtle pt-1.5 break-words whitespace-normal">
                                   "{w.ex}"
                                 </div>
                               )}
@@ -1088,7 +1102,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             key={i}
                             onClick={() => handleSendTutorPrompt(sug)}
                             disabled={isTutorLoading}
-                            className="text-xs px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors flex items-center gap-1"
+                            className="text-xs px-3 py-1.5 rounded-full bg-surface border border-border-subtle text-ink-secondary hover:border-[var(--vm-border-strong)] hover:text-accent-text transition-colors flex items-center gap-1"
                           >
                             <span>{sug}</span>
                             <ArrowRight className="w-3 h-3 opacity-60" />
@@ -1099,7 +1113,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 </div>
 
                 {msg.role === 'user' && (
-                  <div className="w-8 h-8 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
+                  <div className="w-8 h-8 rounded-xl bg-surface-hover text-ink-secondary flex items-center justify-center shrink-0 mt-0.5">
                     <User className="w-4 h-4" />
                   </div>
                 )}
@@ -1125,7 +1139,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               e.preventDefault();
               handleSendTutorPrompt();
             }}
-            className="p-3 sm:p-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900"
+            className="p-3 sm:p-4 border-t border-border-subtle bg-surface-subtle "
           >
             <div className="flex items-center gap-2">
               <input
@@ -1133,12 +1147,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 value={tutorInput}
                 onChange={(e) => setTutorInput(e.target.value)}
                 placeholder="詢問任何英文問題，例如：「怎麼區分借東西 borrow 跟 lend？」或「幫我查 meticulous」..."
-                className="flex-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                className="flex-1 bg-surface border border-border-subtle rounded-2xl px-4 py-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent-soft"
               />
               <button
                 type="submit"
                 disabled={!tutorInput.trim() || isTutorLoading}
-                className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-2 shadow-sm transition-all shrink-0"
+                className="px-5 py-3 rounded-2xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center gap-2 shadow-sm transition-all shrink-0"
               >
                 {isTutorLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                 <span className="hidden sm:inline">發送</span>
@@ -1149,14 +1163,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 2: 單字 X 光室 (WORD X-RAY)                                      */}
+      {/* TAB 2: 單字 X 光室 (WORD X-RAY) */}
       {/* ==================================================================== */}
       {activeTab === 'xray' && (
         <div className="space-y-5">
           {/* Search & Quick Pick Bar */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-            <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2 mb-3">
-              <Microscope className="w-5 h-5 text-indigo-600" />
+          <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
+            <h2 className="text-base font-black text-ink flex items-center gap-2 mb-3">
+              <Microscope className="w-5 h-5 text-accent-text" />
               <span>單字深度 X 光剖析室</span>
             </h2>
             <form
@@ -1167,7 +1181,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               className="grid grid-cols-1 md:grid-cols-12 gap-3"
             >
               <div className="md:col-span-5">
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-bold text-ink-muted mb-1">
                   目標英文單字或片語 *
                 </label>
                 <input
@@ -1175,11 +1189,11 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   value={xrayInput}
                   onChange={(e) => setXrayInput(e.target.value)}
                   placeholder="例如：ubiquitous, mitigate, take for granted..."
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 />
               </div>
               <div className="md:col-span-5">
-                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-bold text-ink-muted mb-1">
                   出現的句子語境（選填，有助於一字多義精準定位）
                 </label>
                 <input
@@ -1187,14 +1201,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   value={xrayContext}
                   onChange={(e) => setXrayContext(e.target.value)}
                   placeholder="貼上您讀到這個單字的原句（選填）..."
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 />
               </div>
               <div className="md:col-span-2 flex items-end">
                 <button
                   type="submit"
                   disabled={!xrayInput.trim() || isXrayLoading}
-                  className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all"
+                  className="w-full py-2.5 px-4 rounded-xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all"
                 >
                   {isXrayLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1208,8 +1222,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
             {/* Quick pick from user's own library */}
             {uniqueExistingWords.length > 0 && (
-              <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold text-slate-400">從您的字庫快速點選：</span>
+              <div className="mt-4 pt-3.5 border-t border-border-subtle flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-ink-muted">從您的字庫快速點選：</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1221,7 +1235,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     }
                   }}
                   disabled={isXrayLoading}
-                  className="text-xs font-bold px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-900/80 transition-colors cursor-pointer"
+                  className="text-xs font-bold px-2.5 py-1 rounded-lg bg-accent-soft text-accent-text hover:bg-accent-soft transition-colors cursor-pointer"
                 >
                   🎲 隨機抽 1 字剖析
                 </button>
@@ -1230,7 +1244,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     key={w.id}
                     onClick={() => handleRunWordXRay(w.term)}
                     disabled={isXrayLoading}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300 transition-colors"
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-surface-hover text-ink-secondary hover:bg-accent-soft hover:text-accent-text transition-colors"
                   >
                     {w.term}
                   </button>
@@ -1240,7 +1254,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           </div>
 
           {xrayError && (
-            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 text-sm text-rose-700 dark:text-rose-200 flex items-start gap-2 overflow-hidden">
+            <div className="bg-danger-soft border border-[var(--vm-danger-border)] rounded-2xl p-4 text-sm text-danger flex items-start gap-2 overflow-hidden">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{xrayError}</span>
             </div>
@@ -1259,34 +1273,34 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           {xrayResult && !isXrayLoading && (
             <div className="space-y-4 animate-enter">
               {/* Hero Word Card */}
-              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-6 shadow-sm">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
+              <div className="bg-surface rounded-2xl border border-border-subtle p-6 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-border-subtle ">
                   <div>
                     <div className="flex items-center gap-3 flex-wrap">
-                      <h3 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
+                      <h3 className="text-2xl sm:text-3xl font-black text-ink ">
                         {xrayResult.term}
                       </h3>
-                      <span className="text-sm font-mono text-slate-500 dark:text-slate-400">
+                      <span className="text-sm font-mono text-ink-muted ">
                         {xrayResult.phonetic}
                       </span>
                       <button
                         onClick={() => speak(xrayResult.term)}
-                        className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 transition-colors"
+                        className="p-2 rounded-xl bg-accent-soft text-accent-text hover:bg-accent-soft transition-colors"
                         title="聆聽發音"
                       >
                         <Volume2 className="w-4 h-4" />
                       </button>
-                      <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-surface-hover text-ink-secondary ">
                         {xrayResult.pos}
                       </span>
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-info-soft text-info">
                         {`CEFR ${String(xrayResult.cefrLevel || '').replace(/^CEFR\s*/i, '').trim()}`}
                       </span>
                     </div>
-                    <div className="text-base sm:text-lg font-bold text-indigo-600 dark:text-indigo-400 mt-2">
+                    <div className="text-base sm:text-lg font-bold text-accent-text mt-2">
                       {xrayResult.coreDefZh}
                     </div>
-                    <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-xs sm:text-sm text-ink-muted mt-0.5">
                       {xrayResult.coreDefEn}
                     </div>
                   </div>
@@ -1294,7 +1308,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   <div className="flex items-center gap-2 self-start sm:self-center">
                     <button
                       onClick={() => onOpenCambridge(xrayResult.term)}
-                      className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                      className="px-3 py-2 rounded-xl border border-border-subtle text-xs font-bold text-ink-secondary hover:bg-surface-subtle flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>劍橋字典</span>
@@ -1313,7 +1327,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                         existingTermsSet.has(xrayResult.term.trim().toLowerCase()) ||
                         savedTermsToast[xrayResult.term.trim().toLowerCase()]
                       }
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                      className="px-4 py-2 rounded-xl bg-accent hover:bg-accent disabled:bg-success-solid text-accent-contrast text-xs font-bold flex items-center gap-1.5 shadow-sm"
                     >
                       {existingTermsSet.has(xrayResult.term.trim().toLowerCase()) ||
                       savedTermsToast[xrayResult.term.trim().toLowerCase()] ? (
@@ -1333,32 +1347,32 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
                 {/* 3 Core Pillars: Etymology, Memory Hook, Nuance */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
-                  <div className="bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-2xl p-4">
-                    <div className="text-xs font-black text-amber-800 dark:text-amber-300 flex items-center gap-1.5 mb-1.5">
+                  <div className="bg-warn-soft border border-[var(--vm-warn-border)] rounded-2xl p-4">
+                    <div className="text-xs font-black text-warn flex items-center gap-1.5 mb-1.5">
                       <Lightbulb className="w-4 h-4" />
                       <span>秒記口訣與記憶錨點</span>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                    <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                       {xrayResult.memoryHook}
                     </p>
                   </div>
 
-                  <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 rounded-2xl p-4">
-                    <div className="text-xs font-black text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5 mb-1.5">
+                  <div className="bg-accent-soft border border-[var(--vm-border-strong)] rounded-2xl p-4">
+                    <div className="text-xs font-black text-accent-text flex items-center gap-1.5 mb-1.5">
                       <Layers className="w-4 h-4" />
                       <span>字根字首與構詞拆解</span>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                    <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                       {xrayResult.etymology}
                     </p>
                   </div>
 
-                  <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 rounded-2xl p-4">
-                    <div className="text-xs font-black text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 mb-1.5">
+                  <div className="bg-success-soft border border-[var(--vm-success-border)] rounded-2xl p-4">
+                    <div className="text-xs font-black text-success flex items-center gap-1.5 mb-1.5">
                       <Sparkles className="w-4 h-4" />
                       <span>母語者語感與常見誤區</span>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                    <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                       {xrayResult.nuanceAndVibe}
                     </p>
                   </div>
@@ -1368,8 +1382,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               {/* Collocations & Synonyms Comparison */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* Collocations */}
-                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-3 flex items-center gap-2">
+                <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
+                  <h4 className="text-sm font-black text-ink mb-3 flex items-center gap-2">
                     <Flame className="w-4 h-4 text-orange-500" />
                     <span>母語高頻搭配詞 (Collocations)</span>
                   </h4>
@@ -1377,17 +1391,17 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     {xrayResult.collocations?.map((col, idx) => (
                       <div
                         key={idx}
-                        className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60"
+                        className="p-3 rounded-2xl bg-surface-subtle border border-border-subtle "
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-sm text-indigo-600 dark:text-indigo-400">
+                          <span className="font-bold text-sm text-accent-text ">
                             {col.phrase}
                           </span>
-                          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          <span className="text-xs font-semibold text-ink-secondary ">
                             {col.meaningZh}
                           </span>
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 italic">
+                        <div className="text-xs text-ink-muted mt-1 italic">
                           "{col.exampleEn}"
                         </div>
                       </div>
@@ -1396,28 +1410,28 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 </div>
 
                 {/* Synonyms Nuance Comparison */}
-                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-3 flex items-center gap-2">
-                    <HelpCircle className="w-4 h-4 text-violet-500" />
+                <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
+                  <h4 className="text-sm font-black text-ink mb-3 flex items-center gap-2">
+                    <HelpCircle className="w-4 h-4 text-accent-text" />
                     <span>近義詞微妙語感辨析</span>
                   </h4>
                   <div className="space-y-2.5">
                     {xrayResult.synonymsComparison?.map((syn, idx) => (
                       <div
                         key={idx}
-                        className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60"
+                        className="p-3 rounded-2xl bg-surface-subtle border border-border-subtle "
                       >
                         <div className="flex items-center justify-between mb-1">
                           <button
                             onClick={() => handleRunWordXRay(syn.word)}
-                            className="font-bold text-sm text-violet-600 dark:text-violet-400 hover:underline flex items-center gap-1"
+                            className="font-bold text-sm text-accent-text hover:underline flex items-center gap-1"
                           >
                             <span>{syn.word}</span>
                             <ArrowRight className="w-3 h-3" />
                           </button>
                         </div>
-                        <p className="text-xs text-slate-700 dark:text-slate-200">{syn.nuanceZh}</p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 italic">
+                        <p className="text-xs text-ink-secondary ">{syn.nuanceZh}</p>
+                        <p className="text-xs text-ink-muted mt-1 italic">
                           "{syn.exampleEn}"
                         </p>
                       </div>
@@ -1427,35 +1441,35 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               </div>
 
               {/* Example Sentences & Word Family */}
-              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
+              <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
                 <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-3">
+                  <h4 className="text-sm font-black text-ink mb-3">
                     多語境實戰例句
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     {xrayResult.exampleSentences?.map((ex, i) => (
                       <div
                         key={i}
-                        className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 flex flex-col justify-between"
+                        className="p-3.5 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between"
                       >
                         <div>
                           <div className="flex items-center justify-between mb-1.5">
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-accent-soft text-accent-text ">
                               {ex.contextTag}
                             </span>
                             <button
                               onClick={() => speak(ex.en)}
-                              className="text-slate-400 hover:text-indigo-600"
+                              className="text-ink-muted hover:text-accent-text"
                               title="朗讀例句"
                             >
                               <Volume2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <p className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100">
+                          <p className="text-xs sm:text-sm font-medium text-ink ">
                             {ex.en}
                           </p>
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60">
+                        <p className="text-xs text-ink-muted mt-2 pt-2 border-t border-border-subtle ">
                           {ex.zh}
                         </p>
                       </div>
@@ -1464,17 +1478,17 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 </div>
 
                 {xrayResult.wordFamily && xrayResult.wordFamily.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-slate-400">衍生詞性家族：</span>
+                  <div className="pt-3 border-t border-border-subtle flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-ink-muted">衍生詞性家族：</span>
                     {xrayResult.wordFamily.map((wf, idx) => (
                       <button
                         key={idx}
                         onClick={() => handleRunWordXRay(wf.term)}
-                        className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition-colors"
+                        className="px-3 py-1.5 rounded-xl bg-surface-hover text-xs hover:bg-accent-soft transition-colors"
                       >
-                        <strong className="text-slate-800 dark:text-slate-200">{wf.term}</strong>{' '}
-                        <span className="text-slate-400 font-mono">({wf.pos})</span>{' '}
-                        <span className="text-slate-600 dark:text-slate-300">{wf.defZh}</span>
+                        <strong className="text-ink ">{wf.term}</strong>{' '}
+                        <span className="text-ink-muted font-mono">({wf.pos})</span>{' '}
+                        <span className="text-ink-secondary ">{wf.defZh}</span>
                       </button>
                     ))}
                   </div>
@@ -1486,23 +1500,23 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 3: 寫作潤飾門診 (WRITING CLINIC)                                  */}
+      {/* TAB 3: 寫作潤飾門診 (WRITING CLINIC) */}
       {/* ==================================================================== */}
       {activeTab === 'clinic' && (
         <div className="space-y-5">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
+          <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <PenTool className="w-5 h-5 text-indigo-600" />
+                <h2 className="text-base font-black text-ink flex items-center gap-2">
+                  <PenTool className="w-5 h-5 text-accent-text" />
                   <span>寫作門診與母語三階潤飾</span>
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-xs text-ink-muted mt-0.5">
                   輸入您的英文草稿（不會寫的詞可直接夾雜中文），AI 將為您診斷病句並提供三種層次的道地改寫
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl self-start">
+              <div className="flex items-center gap-1.5 bg-surface-hover p-1 rounded-xl self-start">
                 {(
                   [
                     { id: 'general', label: '日常自然' },
@@ -1516,8 +1530,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     onClick={() => setClinicGoal(g.id)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                       clinicGoal === g.id
-                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                        ? 'bg-surface text-accent-text shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
                     }`}
                   >
                     {g.label}
@@ -1531,12 +1545,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               value={clinicInput}
               onChange={(e) => setClinicInput(e.target.value)}
               placeholder="請輸入您想批改或潤飾的英文句子/段落（例如：I very like this project, hope we can 儘快達成共識 and make good result...）"
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              className="w-full bg-surface-subtle border border-border-subtle rounded-2xl p-4 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
 
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-slate-400 font-semibold">範例測試：</span>
+                <span className="text-xs text-ink-muted font-semibold">範例測試：</span>
                 {[
                   'Thank you for help me yesterday, I will give you the report before Friday.',
                   'Because the weather is very bad, so our flight was delay for three hours.',
@@ -1545,7 +1559,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   <button
                     key={i}
                     onClick={() => setClinicInput(sample)}
-                    className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 hover:text-indigo-600 transition-colors"
+                    className="text-xs px-2.5 py-1 rounded-lg bg-surface-hover text-ink-secondary hover:bg-accent-soft hover:text-accent-text transition-colors"
                   >
                     範例 {i + 1}
                   </button>
@@ -1555,7 +1569,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               <button
                 onClick={handleRunWritingClinic}
                 disabled={!clinicInput.trim() || isClinicLoading}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-2 shadow-sm"
+                className="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center gap-2 shadow-sm"
               >
                 {isClinicLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>開始門診批改</span>
@@ -1574,7 +1588,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           )}
 
           {clinicError && (
-            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 text-sm text-rose-700 dark:text-rose-200">
+            <div className="bg-danger-soft border border-[var(--vm-danger-border)] rounded-2xl p-4 text-sm text-danger ">
               {clinicError}
             </div>
           )}
@@ -1582,16 +1596,16 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           {clinicResult && !isClinicLoading && (
             <div className="space-y-4 animate-enter">
               {/* Score & Overall Feedback */}
-              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex flex-col items-center justify-center shrink-0 shadow-md">
+              <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="w-16 h-16 rounded-2xl bg-success-soft border border-[var(--vm-success-border)] text-success flex flex-col items-center justify-center shrink-0">
                   <span className="text-xl font-black leading-none">{clinicResult.overallScore}</span>
                   <span className="text-[10px] opacity-80 mt-0.5">語感評分</span>
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white mb-1">
+                  <h3 className="text-sm font-black text-ink mb-1">
                     主治教練總評
                   </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                     {clinicResult.overallCommentZh}
                   </p>
                 </div>
@@ -1624,43 +1638,43 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 ].map((tier) => (
                   <div
                     key={tier.key}
-                    className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm flex flex-col justify-between gap-3"
+                    className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm flex flex-col justify-between gap-3"
                   >
                     <div>
                       <div className="flex items-center justify-between mb-2.5">
-                        <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300">
+                        <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-accent-soft text-accent-text ">
                           {tier.badge}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
                             onClick={() => speak(tier.data?.text || '')}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600"
+                            className="p-1.5 rounded-lg text-ink-muted hover:text-accent-text"
                             title="朗讀"
                           >
                             <Volume2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleCopyText(tier.key, tier.data?.text || '')}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600"
+                            className="p-1.5 rounded-lg text-ink-muted hover:text-accent-text"
                             title="複製句子"
                           >
                             {copiedKey === tier.key ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                              <Check className="w-3.5 h-3.5 text-success" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
                           </button>
                         </div>
                       </div>
-                      <p className="text-sm font-bold text-slate-900 dark:text-white leading-relaxed">
+                      <p className="text-sm font-bold text-ink leading-relaxed">
                         {tier.data?.text}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+                      <p className="text-xs text-ink-muted mt-2">
                         {tier.data?.translationZh}
                       </p>
                     </div>
                     {tier.note && (
-                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 text-xs text-indigo-600 dark:text-indigo-300 font-medium">
+                      <div className="pt-2.5 border-t border-border-subtle text-xs text-accent-text font-medium">
                         💡 {tier.note}
                       </div>
                     )}
@@ -1670,30 +1684,30 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
               {/* Error Diagnostics */}
               {clinicResult.diagnostics && clinicResult.diagnostics.length > 0 && (
-                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-3">
+                <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
+                  <h4 className="text-sm font-black text-ink mb-3">
                     逐處細節診斷與去中式英文解析
                   </h4>
                   <div className="space-y-2.5">
                     {clinicResult.diagnostics.map((d, idx) => (
                       <div
                         key={idx}
-                        className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        className="p-3.5 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                       >
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-warn-soft text-warn ">
                               {d.issueType}
                             </span>
-                            <span className="text-xs line-through text-rose-500 font-medium">
+                            <span className="text-xs line-through text-danger font-medium">
                               {d.originalSpan}
                             </span>
-                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                            <ArrowRight className="w-3.5 h-3.5 text-ink-muted" />
+                            <span className="text-xs font-bold text-success ">
                               {d.fixedSpan}
                             </span>
                           </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-300">
+                          <p className="text-xs text-ink-secondary ">
                             {d.explanationZh}
                           </p>
                         </div>
@@ -1705,8 +1719,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
               {/* Upgraded Vocabulary to Save */}
               {clinicResult.upgradedVocabulary && clinicResult.upgradedVocabulary.length > 0 && (
-                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white mb-3">
+                <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
+                  <h4 className="text-sm font-black text-ink mb-3">
                     本次潤飾亮點詞彙（可一鍵收入字庫）
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
@@ -1716,11 +1730,11 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       return (
                         <div
                           key={i}
-                          className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 flex flex-col justify-between gap-2"
+                          className="p-3.5 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between gap-2"
                         >
                           <div>
                             <div className="flex items-center justify-between">
-                              <span className="font-bold text-sm text-slate-900 dark:text-white">
+                              <span className="font-bold text-sm text-ink ">
                                 {w.term}
                               </span>
                               <button
@@ -1736,10 +1750,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                                 <span>{isSaved ? '已收錄' : '收錄'}</span>
                               </button>
                             </div>
-                            <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 mt-1">
+                            <p className="text-xs font-semibold text-accent-text mt-1">
                               {w.pos} {w.def}
                             </p>
-                            <p className="text-xs text-slate-500 mt-1 italic">"{w.ex}"</p>
+                            <p className="text-xs text-ink-muted mt-1 italic">"{w.ex}"</p>
                           </div>
                         </div>
                       );
@@ -1753,19 +1767,19 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 4: 主題生詞工坊 (VOCAB WORKSHOP)                                  */}
+      {/* TAB 4: 主題生詞工坊 (VOCAB WORKSHOP) */}
       {/* ==================================================================== */}
       {activeTab === 'workshop' && (
         <div className="space-y-5">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
-            <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-              <Layers className="w-5 h-5 text-indigo-600" />
+          <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
+            <h2 className="text-base font-black text-ink flex items-center gap-2">
+              <Layers className="w-5 h-5 text-accent-text" />
               <span>主題生詞工坊（自動避開您字庫中已有的單字）</span>
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-6">
-                <label className="block text-xs font-bold text-slate-500 mb-1">
+                <label className="block text-xs font-bold text-ink-muted mb-1">
                   想學習的主題、考試或生活場景
                 </label>
                 <input
@@ -1773,15 +1787,15 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   value={workshopTopic}
                   onChange={(e) => setWorkshopTopic(e.target.value)}
                   placeholder="例如：TOEIC 商務談判、IELTS 環境生態、軟體工程會議..."
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white"
+                  className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm font-semibold text-ink "
                 />
               </div>
               <div className="md:col-span-3">
-                <label className="block text-xs font-bold text-slate-500 mb-1">CEFR 難度等級</label>
+                <label className="block text-xs font-bold text-ink-muted mb-1">CEFR 難度等級</label>
                 <select
                   value={workshopLevel}
                   onChange={(e) => setWorkshopLevel(e.target.value as any)}
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-white"
+                  className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm font-semibold text-ink "
                 >
                   <option value="A2">A2 初中級基礎</option>
                   <option value="B1">B1 中級實用</option>
@@ -1794,7 +1808,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <select
                   value={workshopCount}
                   onChange={(e) => setWorkshopCount(Number(e.target.value))}
-                  className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-white"
+                  className="bg-surface-subtle border border-border-subtle rounded-xl px-3 py-2.5 text-sm font-semibold text-ink "
                 >
                   <option value={4}>4 字</option>
                   <option value={6}>6 字</option>
@@ -1803,7 +1817,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <button
                   onClick={() => handleRunWorkshop()}
                   disabled={!workshopTopic.trim() || isWorkshopLoading}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm"
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm"
                 >
                   {isWorkshopLoading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1817,7 +1831,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
             {/* Topic Presets */}
             <div className="flex items-center gap-2 flex-wrap pt-1">
-              <span className="text-xs font-bold text-slate-400">熱門主題一鍵選：</span>
+              <span className="text-xs font-bold text-ink-muted">熱門主題一鍵選：</span>
               {[
                 'TOEIC 多益商務書信與合約',
                 'IELTS 雅思高分轉折與論述詞彙',
@@ -1830,7 +1844,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   key={preset}
                   onClick={() => handleRunWorkshop(preset)}
                   disabled={isWorkshopLoading}
-                  className="text-xs px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 hover:text-indigo-600 transition-colors"
+                  className="text-xs px-3 py-1 rounded-full bg-surface-hover text-ink-secondary hover:bg-accent-soft hover:text-accent-text transition-colors"
                 >
                   {preset}
                 </button>
@@ -1849,19 +1863,19 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           )}
 
           {workshopError && (
-            <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 rounded-2xl p-4 text-sm text-rose-700">
+            <div className="bg-danger-soft border border-[var(--vm-danger-border)] rounded-2xl p-4 text-sm text-danger">
               {workshopError}
             </div>
           )}
 
           {workshopResult && !isWorkshopLoading && (
-            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4 animate-enter">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4 animate-enter">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border-subtle ">
                 <div>
-                  <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                  <h3 className="text-lg font-black text-ink ">
                     {workshopResult.themeTitle}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-ink-muted mt-0.5">
                     {workshopResult.themeSummary}
                   </p>
                 </div>
@@ -1878,7 +1892,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       })
                     );
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 self-start sm:self-center shadow-sm"
+                  className="px-4 py-2.5 rounded-xl bg-accent hover:bg-accent text-accent-contrast text-xs font-bold flex items-center gap-2 self-start sm:self-center shadow-sm"
                 >
                   <Plus className="w-4 h-4" />
                   <span>一鍵全數收入單字庫 ({workshopResult.words.length})</span>
@@ -1892,21 +1906,21 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3"
+                      className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between gap-3"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="text-base font-black text-slate-900 dark:text-white">
+                            <span className="text-base font-black text-ink ">
                               {w.term}
                             </span>
                             <button
                               onClick={() => speak(w.term)}
-                              className="p-1 text-slate-400 hover:text-indigo-600"
+                              className="p-1 text-ink-muted hover:text-accent-text"
                             >
                               <Volume2 className="w-4 h-4" />
                             </button>
-                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700">
+                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-surface text-ink-secondary border border-border-subtle ">
                               {w.pos}
                             </span>
                           </div>
@@ -1920,8 +1934,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             disabled={isSaved}
                             className={`px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1 ${
                               isSaved
-                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                ? 'bg-success-soft text-success '
+                                : 'bg-accent text-accent-contrast hover:bg-accent'
                             }`}
                           >
                             {isSaved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -1929,23 +1943,23 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           </button>
                         </div>
 
-                        <div className="text-sm font-bold text-indigo-600 dark:text-indigo-400 mt-1.5">
+                        <div className="text-sm font-bold text-accent-text mt-1.5">
                           {w.def}
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="text-xs text-ink-muted mt-0.5">
                           {w.defEn}
                         </div>
 
                         {w.memoryTip && (
-                          <div className="mt-2 text-xs bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 px-3 py-1.5 rounded-xl">
+                          <div className="mt-2 text-xs bg-warn-soft text-warn px-3 py-1.5 rounded-xl">
                             💡 記憶提示：{w.memoryTip}
                           </div>
                         )}
                       </div>
 
-                      <div className="pt-2.5 border-t border-slate-200/60 dark:border-slate-700/60 text-xs space-y-0.5">
-                        <p className="font-medium text-slate-800 dark:text-slate-200">"{w.ex}"</p>
-                        {w.exZh && <p className="text-slate-500 dark:text-slate-400">{w.exZh}</p>}
+                      <div className="pt-2.5 border-t border-border-subtle text-xs space-y-0.5">
+                        <p className="font-medium text-ink ">"{w.ex}"</p>
+                        {w.exZh && <p className="text-ink-muted ">{w.exZh}</p>}
                       </div>
                     </div>
                   );
@@ -1957,18 +1971,18 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 5: 弱點隨堂考官 (QUIZ COACH)                                      */}
+      {/* TAB 5: 弱點隨堂考官 (QUIZ COACH) */}
       {/* ==================================================================== */}
       {activeTab === 'quiz' && (
         <div className="space-y-5">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
+          <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <Target className="w-5 h-5 text-indigo-600" />
+                <h2 className="text-base font-black text-ink flex items-center gap-2">
+                  <Target className="w-5 h-5 text-accent-text" />
                   <span>AI 弱點特訓隨堂考官</span>
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-xs text-ink-muted mt-0.5">
                   直接抽取您單字庫中熟練度較低的單字，即時編寫全新情境克漏字與語感辨析題
                 </p>
               </div>
@@ -1978,8 +1992,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   onClick={() => setQuizSourceMode('library')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
                     quizSourceMode === 'library'
-                      ? 'bg-indigo-600 text-white border-indigo-600'
-                      : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      ? 'bg-accent text-accent-contrast border-accent'
+                      : 'bg-surface-subtle text-ink-secondary border-border-subtle '
                   }`}
                 >
                   從我的弱點字庫出題 ({uniqueExistingWords.length} 字)
@@ -1988,8 +2002,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   onClick={() => setQuizSourceMode('custom')}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
                     quizSourceMode === 'custom'
-                      ? 'bg-indigo-600 text-white border-indigo-600'
-                      : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      ? 'bg-accent text-accent-contrast border-accent'
+                      : 'bg-surface-subtle text-ink-secondary border-border-subtle '
                   }`}
                 >
                   自訂主題出題
@@ -2003,14 +2017,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 value={customQuizTopic}
                 onChange={(e) => setCustomQuizTopic(e.target.value)}
                 placeholder="輸入想測驗的主題，例如：多益易混淆動詞、高階形容詞..."
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm"
+                className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm"
               />
             )}
 
             <button
               onClick={handleStartQuizCoach}
               disabled={isQuizLoading}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-2 shadow-sm"
+              className="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center gap-2 shadow-sm"
             >
               {isQuizLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -2039,18 +2053,18 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
           {quizQuestions.length > 0 && !isQuizLoading && (
             <div className="space-y-4 animate-enter">
-              <div className="bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 rounded-2xl p-4 flex items-center justify-between">
+              <div className="bg-accent-soft border border-[var(--vm-border-strong)] rounded-2xl p-4 flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-black text-indigo-900 dark:text-indigo-200">
+                  <h3 className="text-sm font-black text-accent-text ">
                     {quizTitle}
                   </h3>
                   {quizCoachIntro && (
-                    <p className="text-xs text-indigo-700 dark:text-indigo-300 mt-0.5">
+                    <p className="text-xs text-accent-text mt-0.5">
                       {quizCoachIntro}
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2 text-xs font-black text-indigo-700 dark:text-indigo-300 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl">
+                <div className="flex items-center gap-2 text-xs font-black text-accent-text bg-surface px-3 py-1.5 rounded-xl">
                   <Award className="w-4 h-4" />
                   <span>
                     得分：
@@ -2070,22 +2084,22 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 return (
                   <div
                     key={qIdx}
-                    className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4"
+                    className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                      <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-surface-hover text-ink-secondary ">
                         Q{qIdx + 1} • {q.questionType}
                       </span>
                       <button
                         onClick={() => speak(q.stemEn.replace(/_{2,}/g, q.options[q.correctIndex] || ''))}
-                        className="text-xs text-slate-400 hover:text-indigo-600 flex items-center gap-1"
+                        className="text-xs text-ink-muted hover:text-accent-text flex items-center gap-1"
                       >
                         <Volume2 className="w-3.5 h-3.5" />
                         <span>朗讀完整句</span>
                       </button>
                     </div>
 
-                    <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-relaxed">
+                    <p className="text-sm sm:text-base font-bold text-ink leading-relaxed">
                       {q.stemEn}
                     </p>
 
@@ -2094,16 +2108,16 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                         const isCorrect = oIdx === q.correctIndex;
                         const isSelected = chosen === oIdx;
                         let btnStyle =
-                          'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-indigo-400';
+                          'bg-surface-subtle border-border-subtle text-ink hover:border-[var(--vm-border-strong)]';
                         if (isAnswered) {
                           if (isCorrect) {
                             btnStyle =
-                              'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-500 text-emerald-800 dark:text-emerald-200 font-bold';
+                              'bg-success-soft border-emerald-500 text-success font-bold';
                           } else if (isSelected) {
                             btnStyle =
-                              'bg-rose-50 dark:bg-rose-950/60 border-rose-500 text-rose-800 dark:text-rose-200';
+                              'bg-danger-soft border-rose-500 text-danger ';
                           } else {
-                            btnStyle = 'opacity-50 bg-slate-50 dark:bg-slate-800/40 border-slate-200';
+                            btnStyle = 'opacity-50 bg-surface-subtle border-border-subtle';
                           }
                         }
 
@@ -2134,10 +2148,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                               {opt}
                             </span>
                             {isAnswered && isCorrect && (
-                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
                             )}
                             {isAnswered && isSelected && !isCorrect && (
-                              <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                              <XCircle className="w-4 h-4 text-danger shrink-0" />
                             )}
                           </button>
                         );
@@ -2145,16 +2159,16 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     </div>
 
                     {isAnswered && (
-                      <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 space-y-2 text-xs sm:text-sm animate-enter">
-                        <div className="font-bold text-slate-800 dark:text-slate-100">
+                      <div className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle space-y-2 text-xs sm:text-sm animate-enter">
+                        <div className="font-bold text-ink ">
                           📖 句意翻譯：{q.stemTranslationZh}
                         </div>
-                        <div className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                        <div className="text-ink-secondary leading-relaxed">
                           💡 <strong>考官詳解：</strong>
                           {q.explanationZh}
                         </div>
                         {q.collocationTip && (
-                          <div className="text-indigo-600 dark:text-indigo-400 font-semibold">
+                          <div className="text-accent-text font-semibold">
                             🔑 重點筆記：{q.collocationTip}
                           </div>
                         )}
@@ -2169,47 +2183,47 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 6: 字庫智慧整理 (SMART LIBRARY TOOLKIT)                           */}
+      {/* TAB 6: 字庫智慧整理 (SMART LIBRARY TOOLKIT) */}
       {/* ==================================================================== */}
       {activeTab === 'toolkit' && (
         <div className="space-y-5">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4">
+          <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
             <div>
-              <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <Wrench className="w-5 h-5 text-indigo-600" />
+              <h2 className="text-base font-black text-ink flex items-center gap-2">
+                <Wrench className="w-5 h-5 text-accent-text" />
                 <span>字庫智慧整理中心</span>
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-ink-muted mt-0.5">
                 透過視覺化預覽與一鍵確認管理您的單字庫，安全可靠、不會因自然語言誤判而誤刪資料
               </p>
             </div>
 
             {toolkitStatusMsg && (
-              <div className="p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-xs sm:text-sm font-bold text-indigo-700 dark:text-indigo-300">
+              <div className="p-3.5 rounded-2xl bg-accent-soft border border-[var(--vm-border-strong)] text-xs sm:text-sm font-bold text-accent-text ">
                 {toolkitStatusMsg}
               </div>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Tool 1: AI Auto Categorize */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3">
+              <div className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-sm font-black text-slate-900 dark:text-white">
+                    <span className="text-sm font-black text-ink ">
                       1. 未分類單字 AI 智慧歸類
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-warn-soft text-warn ">
                       {uncategorizedWords.length} 個未分類
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <p className="text-xs text-ink-muted leading-relaxed">
                     由 AI 自動掃描您尚未分類的單字，依語意與領域規劃分類群組，預覽滿意後即可一鍵套用。
                   </p>
                 </div>
                 <button
                   onClick={handleRunSmartCategorize}
                   disabled={isCategorizing || uncategorizedWords.length === 0}
-                  className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  className="w-full py-2.5 px-4 rounded-xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast text-xs font-bold flex items-center justify-center gap-1.5"
                 >
                   {isCategorizing ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -2223,17 +2237,17 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               </div>
 
               {/* Tool 2: Enrich Missing Definitions */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3">
+              <div className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-sm font-black text-slate-900 dark:text-white">
+                    <span className="text-sm font-black text-ink ">
                       2. 補齊缺漏英英釋義與例句
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-accent-soft text-accent-text shrink-0">
                       {incompleteWordsCount} 筆待補齊
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <p className="text-xs text-ink-muted leading-relaxed">
                     自動檢查字庫中缺少英英定義 (defEn) 或例句的單字，並批次為您補齊道地雙語資料。
                   </p>
                 </div>
@@ -2261,7 +2275,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     />
                   )}
                   {enrichStatusMsg && !isEnrichingLibrary && (
-                    <div className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 rounded-xl px-3 py-2">
+                    <div className="text-xs font-semibold text-accent-text bg-accent-soft border border-[var(--vm-border-strong)] rounded-xl px-3 py-2">
                       {enrichStatusMsg}
                     </div>
                   )}
@@ -2269,17 +2283,17 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               </div>
 
               {/* Tool 3: Deduplicate */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3">
+              <div className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-sm font-black text-slate-900 dark:text-white">
+                    <span className="text-sm font-black text-ink ">
                       3. 單字庫重複項目合併去重
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-success-soft text-success shrink-0">
                       {duplicateEntriesCount} 筆可合併
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <p className="text-xs text-ink-muted leading-relaxed">
                     安全合併重複建立的相同單字與詞性，並保留您最高的學習熟練度紀錄。
                   </p>
                 </div>
@@ -2296,13 +2310,13 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       setToolkitStatusMsg(msg);
                     }}
                     disabled={existingWords.length === 0}
-                    className="w-full py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 px-4 rounded-xl border border-border-strong text-ink-secondary hover:bg-surface-hover text-xs font-bold flex items-center justify-center gap-1.5"
                   >
                     <RefreshCw className="w-4 h-4" />
                     <span>執行合併去重</span>
                   </button>
                   {dedupStatusMsg && (
-                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/60 rounded-xl px-3 py-2">
+                    <div className="text-xs font-semibold text-success bg-success-soft border border-[var(--vm-success-border)] rounded-xl px-3 py-2">
                       {dedupStatusMsg}
                     </div>
                   )}
@@ -2313,19 +2327,19 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
           {/* Categorization Plan Preview */}
           {categoryPlan && (
-            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm space-y-4 animate-enter">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4 animate-enter">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle ">
                 <div>
-                  <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-black text-ink ">
                     AI 智慧分類建議預覽
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-ink-muted mt-0.5">
                     {categoryPlan.summaryZh}
                   </p>
                 </div>
                 <button
                   onClick={handleApplyAllCategoryGroups}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 self-start sm:self-center"
+                  className="px-4 py-2 rounded-xl bg-accent hover:bg-accent text-accent-contrast text-xs font-bold flex items-center gap-1.5 self-start sm:self-center"
                 >
                   <Check className="w-4 h-4" />
                   <span>一鍵套用所有分類</span>
@@ -2338,11 +2352,11 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-col justify-between gap-3"
+                      className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle flex flex-col justify-between gap-3"
                     >
                       <div>
                         <div className="flex items-center justify-between">
-                          <span className="text-sm font-black text-indigo-600 dark:text-indigo-400">
+                          <span className="text-sm font-black text-accent-text ">
                             📁 {grp.category} ({grp.terms.length})
                           </span>
                           <button
@@ -2358,14 +2372,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             <span>{isApplied ? '已套用' : '套用此組'}</span>
                           </button>
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        <p className="text-xs text-ink-muted mt-1">
                           {grp.reasonZh}
                         </p>
                         <div className="flex flex-wrap gap-1.5 mt-2.5">
                           {grp.terms.map((t, i) => (
                             <span
                               key={i}
-                              className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                              className="px-2 py-0.5 rounded-md bg-surface border border-border-subtle text-xs font-semibold text-ink-secondary "
                             >
                               {t}
                             </span>

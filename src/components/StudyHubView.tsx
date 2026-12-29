@@ -668,7 +668,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 <span>{t('study.play_audio')}</span>
               </button>
               {answered && (
-                <h2 className="text-2xl font-bold text-ink mt-3">{currentQ.word.term}</h2>
+                <h2 className="font-serif text-2xl font-semibold tracking-[-0.015em] text-ink mt-3">{currentQ.word.term}</h2>
               )}
             </div>
           ) : mode === 'cloze' ? (
@@ -685,7 +685,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
           ) : (
             <div className="space-y-1.5">
               <div className="flex items-center justify-center gap-2">
-                <h2 className="text-3xl font-bold tracking-tight text-ink break-words">
+                <h2 className="font-serif text-3xl font-semibold tracking-[-0.015em] text-ink break-words">
                   {currentQ.word.term}
                 </h2>
                 <button

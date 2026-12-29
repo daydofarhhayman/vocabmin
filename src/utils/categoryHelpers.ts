@@ -25,14 +25,14 @@ export interface NotionTagColor {
 }
 
 const NOTION_TAG_PALETTE: NotionTagColor[] = [
-  { dot: '#6f6e6a', bgClass: 'bg-surface-subtle', textClass: 'text-ink-secondary' },
-  { dot: '#2383e2', bgClass: 'bg-accent-soft', textClass: 'text-accent-text' },
-  { dot: '#2b7a5b', bgClass: 'bg-success-soft', textClass: 'text-success' },
-  { dot: '#9a5b13', bgClass: 'bg-warn-soft', textClass: 'text-warn' },
-  { dot: '#c43d3d', bgClass: 'bg-danger-soft', textClass: 'text-danger' },
-  { dot: '#5b4bb7', bgClass: 'bg-info-soft', textClass: 'text-info' },
-  { dot: '#3a7c8c', bgClass: 'bg-[#eaf3f6] dark:bg-[#1e3136]', textClass: 'text-[#285f6d] dark:text-[#7ac0d1]' },
-  { dot: '#8c536e', bgClass: 'bg-[#f6edf2] dark:bg-[#33222b]', textClass: 'text-[#6e3a54] dark:text-[#d597b6]' }
+  { dot: '#7A6B5C', bgClass: 'bg-surface-subtle', textClass: 'text-ink-secondary' },
+  { dot: '#B45630', bgClass: 'bg-accent-soft', textClass: 'text-accent-text' },
+  { dot: '#4E7857', bgClass: 'bg-success-soft', textClass: 'text-success' },
+  { dot: '#A46D28', bgClass: 'bg-warn-soft', textClass: 'text-warn' },
+  { dot: '#A8352E', bgClass: 'bg-danger-soft', textClass: 'text-danger' },
+  { dot: '#6D6288', bgClass: 'bg-info-soft', textClass: 'text-info' },
+  { dot: '#5B7672', bgClass: 'bg-[#E6ECEA] dark:bg-[#232F2D]', textClass: 'text-[#39534F] dark:text-[#A6C4BF]' },
+  { dot: '#915C63', bgClass: 'bg-[#F2E7E8] dark:bg-[#332426]', textClass: 'text-[#6A3B41] dark:text-[#D5A7AD]' }
 ];
 
 export function getCategoryRoot(name: string): string {

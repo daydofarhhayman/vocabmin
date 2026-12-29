@@ -5,5 +5,16 @@ export { Badge } from './Badge';
 export type { BadgeTone } from './Badge';
 export { EmptyState } from './EmptyState';
 export { ModalShell } from './ModalShell';
+export { AutoResizeTextarea } from './AutoResizeTextarea';
+export type { AutoResizeTextareaProps } from './AutoResizeTextarea';
 export { DictSourceBadge, formatDictSourceText } from './DictSourceBadge';
 export type { DictSourceMeta } from './DictSourceBadge';
+export {
+  WashiTape,
+  BrushUnderline,
+  BotanicalSprig,
+  CoffeeDoodle,
+  HandDrawnHeart,
+  CurvedArrow,
+  SproutIcon
+} from './JournalDecor';

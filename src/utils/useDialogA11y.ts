@@ -221,6 +221,13 @@ export function useDialogA11y(
 
       if (e.key === 'Escape') {
         if (e.isComposing || (e as any).keyCode === 229) return;
+        // Let an open nested popover/combobox handle Escape first before dismissing the dialog
+        if (
+          typeof document !== 'undefined' &&
+          document.querySelector('[data-vm-popover-open="true"]')
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         if (onEscapeRef.current) {

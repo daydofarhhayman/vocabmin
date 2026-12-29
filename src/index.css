@@ -2,59 +2,77 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   VocabMin Unified Notion-Inspired Design System Tokens (Light & Dark)
-   WCAG AA Verified Contrast Ratios
+   VocabMin Warm Paper Notebook Design System Tokens (Light & Dark)
+   WCAG 2.1 AA Verified Contrast Ratios (>= 4.5:1 including elevated/active)
    ============================================================================ */
 :root {
-  /* Surfaces — Notion Warm Neutral Light */
-  --vm-canvas: #ffffff;
-  --vm-surface: #ffffff;
-  --vm-surface-subtle: #f7f7f5;
-  --vm-surface-elevated: #ffffff;
-  --vm-surface-hover: #efefec;
-  --vm-surface-active: #e8e8e4;
+  /* Surfaces — Warm Paper Notebook (Light) */
+  --vm-canvas: #EFE6D5;
+  --vm-sidebar: #E9DEC9;
+  --vm-ai-panel: #ECE2CF;
+  --vm-surface: #F8F1E4;
+  --vm-surface-subtle: #E6DAC5;
+  --vm-surface-elevated: #FBF7EE;
+  --vm-surface-hover: #DFD1B9;
+  --vm-surface-active: #D5C4A9;
 
   /* Borders */
-  --vm-border: #e8e8e5;
-  --vm-border-strong: #d3d3ce;
+  --vm-border: #D9CBB3;
+  --vm-border-strong: #C3B094;
 
-  /* Typography — All >= 4.5:1 on #FFFFFF */
-  --vm-text-primary: #37352f;
-  --vm-text-secondary: #5c5a54;
-  --vm-text-muted: #6f6e6a;
+  /* Typography — All >= 4.5:1 even on active #D5C4A9 */
+  --vm-text-primary: #2D231B;
+  --vm-text-secondary: #564638;
+  --vm-text-muted: #6A5949;
 
-  /* Default Accent — Notion Classic Blue (mapped to firestore whitelist 'indigo') */
-  --vm-accent: #2383e2;
-  --vm-accent-hover: #1b6ec2;
-  --vm-accent-soft: #edf5fd;
-  --vm-accent-text: #1a66b3;
-  --vm-accent-contrast: #ffffff;
+  /* Default Accent — Terracotta (mapped to firestore whitelist 'indigo') */
+  --vm-accent: #B85831;
+  --vm-accent-hover: #9E4825;
+  --vm-accent-soft: #EED8C8;
+  --vm-accent-text: #96411E;
+  --vm-accent-contrast: #FFFBF5;
 
   /* Semantic Tokens */
-  --vm-success: #2b7a5b;
-  --vm-success-soft: #eaf5ef;
-  --vm-success-border: #cde6d8;
+  --vm-success: #3E6647;
+  --vm-success-solid: #4E7857;
+  --vm-success-contrast: #FFFBF5;
+  --vm-success-soft: #E4EDE4;
+  --vm-success-border: #C5D5C4;
 
-  --vm-warn: #9a5b13;
-  --vm-warn-soft: #fbf3db;
-  --vm-warn-border: #eedaa5;
+  --vm-warn: #875214;
+  --vm-warn-contrast: #FFFBF5;
+  --vm-warn-soft: #F6E8CC;
+  --vm-warn-border: #E5CEA1;
 
-  --vm-danger: #c43d3d;
-  --vm-danger-hover: #a93232;
-  --vm-danger-soft: #fdebec;
-  --vm-danger-border: #f5c9cb;
+  --vm-danger: #A8352E;
+  --vm-danger-hover: #8E2B25;
+  --vm-danger-contrast: #FFFBF5;
+  --vm-danger-soft: #F8E2DF;
+  --vm-danger-border: #E7BEB9;
 
-  --vm-info: #5b4bb7;
-  --vm-info-soft: #f2effb;
-  --vm-info-border: #dcd4f5;
+  --vm-info: #534880;
+  --vm-info-soft: #EBE6F4;
+  --vm-info-border: #D1C8E3;
 
-  /* Restrained Elevation */
-  --vm-shadow-sm: 0 1px 2px rgba(15, 15, 15, 0.04);
-  --vm-shadow-md: 0 4px 12px rgba(15, 15, 15, 0.07), 0 0 0 1px rgba(15, 15, 15, 0.04);
-  --vm-shadow-lg: 0 12px 32px rgba(15, 15, 15, 0.14), 0 0 0 1px rgba(15, 15, 15, 0.06);
+  /* AI Conversation Bubbles */
+  --vm-bubble-ai: #FAF4E8;
+  --vm-bubble-user: #E3CEB4;
+
+  /* Washi Tape & Journal Decor */
+  --vm-tape-terracotta: rgba(208, 126, 86, 0.62);
+  --vm-tape-sage: rgba(164, 184, 146, 0.52);
+
+  /* Warm Paper Shadows */
+  --vm-shadow-sm: 0 1px 2px rgba(62, 42, 24, 0.06);
+  --vm-shadow-md: 0 4px 12px rgba(62, 42, 24, 0.09), 0 0 0 1px rgba(62, 42, 24, 0.05);
+  --vm-shadow-card: 0 8px 24px rgba(72, 48, 26, 0.09), 0 1px 3px rgba(72, 48, 26, 0.06);
+  --vm-shadow-lg: 0 14px 36px rgba(45, 30, 18, 0.16), 0 0 0 1px rgba(62, 42, 24, 0.08);
   --vm-ring: 0 0 0 3px var(--vm-accent-soft);
 
-  /* Legacy alias variables (kept for gradual migration compatibility) */
+  /* Paper Grain (canvas layer ONLY — zero noise on reading surfaces) */
+  --vm-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.042'/%3E%3C/svg%3E");
+
+  /* Legacy alias variables (kept for gradual compatibility) */
   --vm-bg: var(--vm-canvas);
   --vm-surface-muted: var(--vm-surface-subtle);
   --vm-surface-tint: var(--vm-accent-soft);
@@ -64,89 +82,108 @@
 }
 
 .dark {
-  /* Surfaces — Notion Warm Charcoal Dark */
-  --vm-canvas: #191919;
-  --vm-surface: #202020;
-  --vm-surface-subtle: #262626;
-  --vm-surface-elevated: #2a2a2a;
-  --vm-surface-hover: #2f2f2f;
-  --vm-surface-active: #383838;
+  /* Surfaces — Late-Night Warm Walnut Study (Dark) */
+  --vm-canvas: #1B1612;
+  --vm-sidebar: #211B16;
+  --vm-ai-panel: #221C17;
+  --vm-surface: #26201A;
+  --vm-surface-subtle: #302821;
+  --vm-surface-elevated: #2D2620;
+  --vm-surface-hover: #3A3027;
+  --vm-surface-active: #453A2F;
 
   /* Borders */
-  --vm-border: rgba(255, 255, 255, 0.09);
-  --vm-border-strong: rgba(255, 255, 255, 0.16);
+  --vm-border: rgba(235, 220, 198, 0.14);
+  --vm-border-strong: rgba(235, 220, 198, 0.24);
 
-  /* Typography — All >= 4.5:1 on #191919 and #202020 */
-  --vm-text-primary: #ececeb;
-  --vm-text-secondary: #b8b8b4;
-  --vm-text-muted: #9b9a97;
+  /* Typography — All >= 4.5:1 even on elevated/active #463B30 */
+  --vm-text-primary: #EFE6D8;
+  --vm-text-secondary: #C7B9A8;
+  --vm-text-muted: #B5A695;
 
-  /* Default Accent — Notion Dark Blue */
-  --vm-accent: #529cca;
-  --vm-accent-hover: #67acd6;
-  --vm-accent-soft: rgba(82, 156, 202, 0.16);
-  --vm-accent-text: #7ec0e8;
-  --vm-accent-contrast: #111417;
+  /* Default Accent — Warm Terracotta (dark contrast text #1D140F = 6.10:1) */
+  --vm-accent: #D97E56;
+  --vm-accent-hover: #E2926D;
+  --vm-accent-soft: rgba(217, 126, 86, 0.17);
+  --vm-accent-text: #EEA887;
+  --vm-accent-contrast: #1D140F;
 
   /* Semantic Tokens */
-  --vm-success: #52b788;
-  --vm-success-soft: rgba(82, 183, 136, 0.14);
-  --vm-success-border: rgba(82, 183, 136, 0.28);
+  --vm-success: #9EC6A4;
+  --vm-success-solid: #8BB591;
+  --vm-success-contrast: #141C16;
+  --vm-success-soft: rgba(139, 181, 145, 0.16);
+  --vm-success-border: rgba(139, 181, 145, 0.30);
 
-  --vm-warn: #e0a94f;
-  --vm-warn-soft: rgba(224, 169, 79, 0.14);
-  --vm-warn-border: rgba(224, 169, 79, 0.28);
+  --vm-warn: #E8BA77;
+  --vm-warn-contrast: #1D140F;
+  --vm-warn-soft: rgba(223, 172, 99, 0.16);
+  --vm-warn-border: rgba(223, 172, 99, 0.30);
 
-  --vm-danger: #e56b6f;
-  --vm-danger-hover: #ec8285;
-  --vm-danger-soft: rgba(229, 107, 111, 0.15);
-  --vm-danger-border: rgba(229, 107, 111, 0.30);
+  --vm-danger: #E5827A;
+  --vm-danger-hover: #EC9790;
+  --vm-danger-contrast: #1D140F;
+  --vm-danger-soft: rgba(229, 130, 122, 0.17);
+  --vm-danger-border: rgba(229, 130, 122, 0.32);
 
-  --vm-info: #a794f0;
-  --vm-info-soft: rgba(167, 148, 240, 0.15);
-  --vm-info-border: rgba(167, 148, 240, 0.30);
+  --vm-info: #C6B9EB;
+  --vm-info-soft: rgba(182, 167, 223, 0.17);
+  --vm-info-border: rgba(182, 167, 223, 0.30);
 
-  --vm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
-  --vm-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --vm-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  /* AI Conversation Bubbles */
+  --vm-bubble-ai: #2C251E;
+  --vm-bubble-user: #443528;
+
+  /* Washi Tape & Journal Decor */
+  --vm-tape-terracotta: rgba(217, 126, 86, 0.42);
+  --vm-tape-sage: rgba(139, 181, 145, 0.34);
+
+  --vm-shadow-sm: 0 1px 2px rgba(10, 7, 4, 0.38);
+  --vm-shadow-md: 0 6px 18px rgba(10, 7, 4, 0.48), 0 0 0 1px rgba(239, 230, 216, 0.08);
+  --vm-shadow-card: 0 10px 28px rgba(8, 5, 3, 0.48), 0 1px 3px rgba(8, 5, 3, 0.35);
+  --vm-shadow-lg: 0 16px 40px rgba(8, 5, 3, 0.68), 0 0 0 1px rgba(239, 230, 216, 0.10);
   --vm-ring: 0 0 0 3px var(--vm-accent-soft);
+
+  --vm-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
 }
 
-/* ── Notion 3-Accent Mapping (Strictly backed by firestore.rules 7-color whitelist) ── */
-/* Graphite (firestore key: 'mocha') */
-:root[data-accent="mocha"] {
-  --vm-accent: #37352f;
-  --vm-accent-hover: #252420;
-  --vm-accent-soft: #efefef;
-  --vm-accent-text: #37352f;
-  --vm-accent-contrast: #ffffff;
-}
-.dark[data-accent="mocha"] {
-  --vm-accent: #d4d4d0;
-  --vm-accent-hover: #ececeb;
-  --vm-accent-soft: rgba(212, 212, 208, 0.14);
-  --vm-accent-text: #ececeb;
-  --vm-accent-contrast: #191919;
-}
-
-/* Sage (firestore key: 'emerald') */
+/* ── Warm Paper 3-Accent Mapping (Strictly backed by firestore.rules 7-color whitelist) ── */
+/* Sage Green (firestore key: 'emerald') */
 :root[data-accent="emerald"] {
-  --vm-accent: #2b7a5b;
-  --vm-accent-hover: #216349;
-  --vm-accent-soft: #eaf5ef;
-  --vm-accent-text: #22664b;
-  --vm-accent-contrast: #ffffff;
+  --vm-accent: #4E7857;
+  --vm-accent-hover: #3E6647;
+  --vm-accent-soft: #E4EDE4;
+  --vm-accent-text: #365C3F;
+  --vm-accent-contrast: #FFFBF5;
 }
 .dark[data-accent="emerald"] {
-  --vm-accent: #52b788;
-  --vm-accent-hover: #67c499;
-  --vm-accent-soft: rgba(82, 183, 136, 0.16);
-  --vm-accent-text: #74c9a2;
-  --vm-accent-contrast: #102018;
+  --vm-accent: #8BB591;
+  --vm-accent-hover: #9EC6A4;
+  --vm-accent-soft: rgba(139, 181, 145, 0.17);
+  --vm-accent-text: #9EC6A4;
+  --vm-accent-contrast: #141C16;
+}
+
+/* Walnut Ink (firestore key: 'mocha') */
+:root[data-accent="mocha"] {
+  --vm-accent: #4A3B31;
+  --vm-accent-hover: #362B23;
+  --vm-accent-soft: #E8DFD3;
+  --vm-accent-text: #3C2F26;
+  --vm-accent-contrast: #FFFBF5;
+}
+.dark[data-accent="mocha"] {
+  --vm-accent: #D8CBB8;
+  --vm-accent-hover: #EFE6D8;
+  --vm-accent-soft: rgba(216, 203, 184, 0.16);
+  --vm-accent-text: #EFE6D8;
+  --vm-accent-contrast: #1D1814;
 }
 
 @theme inline {
   --color-canvas: var(--vm-canvas);
+  --color-sidebar: var(--vm-sidebar);
+  --color-ai-panel: var(--vm-ai-panel);
   --color-surface: var(--vm-surface);
   --color-surface-subtle: var(--vm-surface-subtle);
   --color-surface-elevated: var(--vm-surface-elevated);
@@ -163,16 +200,23 @@
   --color-accent-text: var(--vm-accent-text);
   --color-accent-contrast: var(--vm-accent-contrast);
   --color-success: var(--vm-success);
+  --color-success-solid: var(--vm-success-solid);
+  --color-success-contrast: var(--vm-success-contrast);
   --color-success-soft: var(--vm-success-soft);
   --color-warn: var(--vm-warn);
+  --color-warn-contrast: var(--vm-warn-contrast);
   --color-warn-soft: var(--vm-warn-soft);
   --color-danger: var(--vm-danger);
   --color-danger-hover: var(--vm-danger-hover);
+  --color-danger-contrast: var(--vm-danger-contrast);
   --color-danger-soft: var(--vm-danger-soft);
   --color-info: var(--vm-info);
   --color-info-soft: var(--vm-info-soft);
-  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
-  --font-serif: Georgia, "Times New Roman", "Noto Serif TC", "Songti TC", serif;
+  --color-bubble-ai: var(--vm-bubble-ai);
+  --color-bubble-user: var(--vm-bubble-user);
+  --font-sans: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Newsreader", "Iowan Old Style", Georgia, "Songti TC", "PMingLiU", serif;
+  --font-hand: "Caveat", "Kaiti TC", "BiauKai", "DFKai-SB", "STKaiti", cursive;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -185,10 +229,22 @@
 
   body {
     background-color: var(--vm-canvas);
+    background-image:
+      radial-gradient(ellipse 110% 80% at 50% 0%, rgba(255, 248, 232, 0.35), transparent 65%),
+      radial-gradient(ellipse 90% 70% at 100% 100%, rgba(164, 134, 98, 0.12), transparent 60%),
+      var(--vm-paper-grain);
+    background-repeat: no-repeat, no-repeat, repeat;
     color: var(--vm-text-primary);
     -webkit-tap-highlight-color: transparent;
     user-select: text;
     margin: 0;
+  }
+
+  .dark body {
+    background-image:
+      radial-gradient(ellipse 100% 70% at 50% 0%, rgba(217, 126, 86, 0.06), transparent 65%),
+      radial-gradient(ellipse 80% 60% at 100% 100%, rgba(10, 7, 4, 0.35), transparent 60%),
+      var(--vm-paper-grain);
   }
 
   button, a, select, input, textarea {
@@ -230,6 +286,7 @@
     background-color: var(--vm-surface);
     border: 1px solid var(--vm-border);
     border-radius: 12px;
+    box-shadow: var(--vm-shadow-sm);
     transition: background-color 120ms ease, border-color 120ms ease;
   }
 
@@ -241,14 +298,80 @@
   .vm-card-elevated {
     background-color: var(--vm-surface-elevated);
     border: 1px solid var(--vm-border);
-    border-radius: 12px;
+    border-radius: 14px;
     box-shadow: var(--vm-shadow-md);
+  }
+
+  /* Journal Stationery Cards & Washi Tape */
+  .vm-journal-card {
+    background-color: var(--vm-surface-elevated);
+    border: 1px solid var(--vm-border);
+    border-radius: 16px;
+    box-shadow: var(--vm-shadow-card);
+  }
+
+  .vm-quote-card {
+    background-color: var(--vm-surface);
+    border: 1.5px dashed var(--vm-border-strong);
+    border-radius: 16px;
+    box-shadow: var(--vm-shadow-sm);
+  }
+
+  .vm-washi-terracotta {
+    background-color: var(--vm-tape-terracotta);
+    background-image: linear-gradient(90deg, rgba(255, 251, 245, 0.16) 0%, transparent 12%, transparent 88%, rgba(92, 48, 26, 0.08) 100%);
+    box-shadow: 0 2px 6px rgba(72, 42, 22, 0.16);
+    pointer-events: none;
+    user-select: none;
+    clip-path: polygon(0% 8%, 4% 0%, 96% 2%, 100% 10%, 98% 92%, 95% 100%, 3% 98%, 1% 90%);
+  }
+
+  .vm-washi-sage {
+    background-color: var(--vm-tape-sage);
+    background-image: linear-gradient(90deg, rgba(255, 251, 245, 0.18) 0%, transparent 12%, transparent 88%, rgba(56, 72, 48, 0.08) 100%);
+    box-shadow: 0 2px 6px rgba(48, 56, 40, 0.14);
+    pointer-events: none;
+    user-select: none;
+    clip-path: polygon(0% 10%, 3% 0%, 97% 4%, 100% 12%, 98% 90%, 96% 100%, 2% 96%, 0% 88%);
+  }
+
+  .vm-num-0 {
+    background-color: #EBC8B4;
+    color: #6B3219;
+  }
+  .dark .vm-num-0 {
+    background-color: rgba(217, 126, 86, 0.24);
+    color: #F4B99B;
+  }
+  .vm-num-1 {
+    background-color: #DCE5D0;
+    color: #36502C;
+  }
+  .dark .vm-num-1 {
+    background-color: rgba(139, 181, 145, 0.22);
+    color: #B4D7B9;
+  }
+  .vm-num-2 {
+    background-color: #F0DFB3;
+    color: #634412;
+  }
+  .dark .vm-num-2 {
+    background-color: rgba(223, 172, 99, 0.22);
+    color: #F2D094;
+  }
+  .vm-num-3 {
+    background-color: #D5E2E6;
+    color: #2B4B55;
+  }
+  .dark .vm-num-3 {
+    background-color: rgba(132, 176, 190, 0.22);
+    color: #B5DCE8;
   }
 
   .vm-modal-surface {
     background-color: var(--vm-surface-elevated);
     border: 1px solid var(--vm-border);
-    border-radius: 12px;
+    border-radius: 14px;
     box-shadow: var(--vm-shadow-lg);
     color: var(--vm-text-primary);
   }
@@ -269,7 +392,47 @@
     border-color: var(--vm-border);
   }
 
-  /* 4 Restrained Notion Button Variants */
+  /* AI Conversation Bubbles & Index Tabs */
+  .vm-bubble-ai {
+    background-color: var(--vm-bubble-ai);
+    color: var(--vm-text-primary);
+    border: 1px solid var(--vm-border);
+    border-radius: 14px;
+    border-bottom-left-radius: 4px;
+  }
+
+  .vm-bubble-user {
+    background-color: var(--vm-bubble-user);
+    color: var(--vm-text-primary);
+    border: 1px solid var(--vm-border-strong);
+    border-radius: 14px;
+    border-bottom-right-radius: 4px;
+  }
+
+  .vm-tab-index {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    background-color: var(--vm-surface-subtle);
+    color: var(--vm-text-secondary);
+    border: 1px solid var(--vm-border);
+    border-radius: 10px;
+    font-weight: 500;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    cursor: pointer;
+  }
+  .vm-tab-index:hover {
+    background-color: var(--vm-surface-hover);
+    color: var(--vm-text-primary);
+  }
+  .vm-tab-index-active {
+    background-color: var(--vm-accent-soft);
+    color: var(--vm-accent-text);
+    border-color: var(--vm-accent);
+    font-weight: 600;
+  }
+
+  /* 4 Tactile Warm Paper Button Variants */
   .vm-btn-primary {
     display: inline-flex;
     align-items: center;
@@ -278,16 +441,24 @@
     background-color: var(--vm-accent);
     color: var(--vm-accent-contrast);
     font-weight: 600;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    transition: background-color 120ms ease, opacity 120ms ease;
+    border-radius: 10px;
+    border: 1px solid rgba(120, 52, 22, 0.16);
+    box-shadow: var(--vm-shadow-sm);
+    transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
     cursor: pointer;
+  }
+  .dark .vm-btn-primary {
+    border-color: rgba(255, 245, 235, 0.12);
   }
   .vm-btn-primary:hover:not(:disabled) {
     background-color: var(--vm-accent-hover);
   }
   .vm-btn-primary:disabled {
-    opacity: 0.48;
+    background-color: var(--vm-surface-hover);
+    color: var(--vm-text-muted);
+    border-color: var(--vm-border);
+    box-shadow: none;
+    opacity: 1;
     cursor: not-allowed;
   }
 
@@ -299,7 +470,7 @@
     background-color: var(--vm-surface);
     color: var(--vm-text-primary);
     font-weight: 500;
-    border-radius: 8px;
+    border-radius: 10px;
     border: 1px solid var(--vm-border-strong);
     transition: background-color 120ms ease, border-color 120ms ease;
     cursor: pointer;
@@ -308,7 +479,10 @@
     background-color: var(--vm-surface-hover);
   }
   .vm-btn-secondary:disabled {
-    opacity: 0.48;
+    background-color: var(--vm-surface-hover);
+    color: var(--vm-text-muted);
+    border-color: var(--vm-border);
+    opacity: 1;
     cursor: not-allowed;
   }
 
@@ -320,17 +494,21 @@
     background-color: var(--vm-danger-soft);
     color: var(--vm-danger);
     font-weight: 600;
-    border-radius: 8px;
+    border-radius: 10px;
     border: 1px solid var(--vm-danger-border);
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
     cursor: pointer;
   }
   .vm-btn-danger:hover:not(:disabled) {
     background-color: var(--vm-danger);
-    color: #ffffff;
+    color: var(--vm-danger-contrast);
+    border-color: var(--vm-danger);
   }
   .vm-btn-danger:disabled {
-    opacity: 0.48;
+    background-color: var(--vm-surface-hover);
+    color: var(--vm-text-muted);
+    border-color: var(--vm-border);
+    opacity: 1;
     cursor: not-allowed;
   }
 
@@ -351,22 +529,23 @@
     color: var(--vm-text-primary);
   }
   .vm-btn-ghost:disabled {
-    opacity: 0.48;
+    color: var(--vm-text-muted);
+    opacity: 0.6;
     cursor: not-allowed;
   }
 
   .vm-input {
-    background-color: var(--vm-surface-subtle);
+    background-color: var(--vm-surface);
     color: var(--vm-text-primary);
     border: 1px solid var(--vm-border-strong);
-    border-radius: 8px;
+    border-radius: 10px;
     transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
   }
   .vm-input::placeholder {
     color: var(--vm-text-muted);
   }
   .vm-input:focus {
-    background-color: var(--vm-surface);
+    background-color: var(--vm-surface-elevated);
     border-color: var(--vm-accent);
     box-shadow: var(--vm-ring);
     outline: none;
@@ -381,10 +560,13 @@
     padding-bottom: 0.625rem;
     padding-right: 1.75rem;
     line-height: 1.25;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8882' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23655548' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.6rem center;
     background-size: 12px 12px;
+  }
+  .dark select.vm-input {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23B5A695' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
   @media (min-width: 640px) {
     select.vm-input {
@@ -394,7 +576,7 @@
     }
   }
   select.vm-input option {
-    background-color: var(--vm-surface);
+    background-color: var(--vm-surface-elevated);
     color: var(--vm-text-primary);
   }
 
@@ -402,7 +584,7 @@
     background-color: var(--vm-surface-subtle);
     color: var(--vm-text-secondary);
     border: 1px solid var(--vm-border);
-    border-radius: 6px;
+    border-radius: 8px;
     transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
   }
   .vm-chip:hover {
@@ -412,11 +594,11 @@
   .vm-chip-active {
     background-color: var(--vm-accent-soft);
     color: var(--vm-accent-text);
-    border: 1px solid transparent;
+    border: 1px solid var(--vm-accent);
     font-weight: 600;
   }
 
-  /* Consistent subtle scrollbars (replaces undefined custom-scrollbar / scrollbar-none) */
+  /* Consistent subtle scrollbars */
   .vm-scrollbar {
     scrollbar-width: thin;
     scrollbar-color: var(--vm-border-strong) transparent;

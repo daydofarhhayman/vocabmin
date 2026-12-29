@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Plus, Check, Search } from 'lucide-react';
+import { ChevronDown, Plus, Check, Search, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import {
   getCategoryColor,
@@ -41,7 +41,8 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number; flipUp: boolean } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; flipUp: boolean; maxH: number } | null>(null);
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < 640 : false));
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -53,19 +54,30 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
   const color = normalizedValue === '未分類' ? null : getCategoryColor(normalizedValue);
 
   const updatePosition = useCallback(() => {
+    const mobile = window.innerWidth < 640;
+    setIsMobile(mobile);
+    if (mobile) {
+      setPos(null);
+      return;
+    }
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const popW = Math.min(264, window.innerWidth - 16);
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const flipUp = spaceBelow < 280 && rect.top > 280;
+    const spaceBelow = window.innerHeight - rect.bottom - 16;
+    const spaceAbove = rect.top - 24;
+    // Prefer opening downward; only flip up if below is very tight AND above has noticeably more room
+    const flipUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const availableH = flipUp ? spaceAbove : spaceBelow;
+    const maxH = Math.min(260, Math.max(120, availableH - 52));
     let left = align === 'right' ? rect.right - popW : rect.left;
     left = Math.max(8, Math.min(left, window.innerWidth - popW - 8));
     setPos({
       top: flipUp ? rect.top - 6 : rect.bottom + 6,
       left,
       width: popW,
-      flipUp
+      flipUp,
+      maxH
     });
   }, [align]);
 
@@ -85,19 +97,20 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setOpen(false);
       }
     };
     const onScrollOrResize = () => updatePosition();
     document.addEventListener('mousedown', onOutside);
-    document.addEventListener('keydown', onEsc);
+    document.addEventListener('keydown', onEsc, true);
     window.addEventListener('scroll', onScrollOrResize, true);
     window.addEventListener('resize', onScrollOrResize);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('mousedown', onOutside);
-      document.removeEventListener('keydown', onEsc);
+      document.removeEventListener('keydown', onEsc, true);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
@@ -150,119 +163,166 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
 
   const totalOptions = filtered.length + (canCreate ? 1 : 0);
 
-  const popover =
-    open && pos && typeof document !== 'undefined'
-      ? createPortal(
-          <div
-            ref={popoverRef}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'fixed',
-              left: `${pos.left}px`,
-              width: `${pos.width}px`,
-              ...(pos.flipUp
-                ? { bottom: `${window.innerHeight - pos.top}px` }
-                : { top: `${pos.top}px` }),
-              boxShadow: 'var(--vm-shadow-lg)',
-              zIndex: 120
-            }}
-            className="rounded-xl bg-surface-elevated border border-border-strong overflow-hidden animate-enter"
+  const listBody = (
+    <>
+      <div className="p-2.5 sm:p-2 border-b border-border-subtle flex items-center gap-2 shrink-0">
+        <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-ink-muted shrink-0" />
+        <input
+          ref={inputRef}
+          type="text"
+          maxLength={MAX_CATEGORY_NAME_LEN}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActiveIdx(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActiveIdx((i) => Math.min(totalOptions - 1, i + 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActiveIdx((i) => Math.max(0, i - 1));
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              if (activeIdx < filtered.length) {
+                handleSelect(filtered[activeIdx]);
+              } else if (canCreate) {
+                handleCreate();
+              }
+            }
+          }}
+          placeholder={placeholder || t('cat.search_placeholder')}
+          className="w-full bg-transparent text-base sm:text-xs text-ink placeholder:text-ink-muted focus:outline-none"
+        />
+      </div>
+
+      <div
+        className="overflow-y-auto vm-scrollbar p-1.5 sm:p-1 flex-1"
+        style={!isMobile && pos ? { maxHeight: `${pos.maxH}px` } : undefined}
+      >
+        {filtered.map((cat, idx) => {
+          const isUncat = cat === '未分類';
+          const label = isUncat ? t('cat.uncategorized_short') : cat;
+          const dotColor = isUncat ? null : getCategoryColor(cat).dot;
+          const selected = normalizedValue === cat;
+          const count = countMap.get(cat);
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => handleSelect(cat)}
+              className={`w-full flex items-center justify-between gap-2 px-3 sm:px-2.5 min-h-[44px] sm:min-h-[32px] rounded-lg text-sm sm:text-xs text-left transition cursor-pointer ${
+                idx === activeIdx || selected
+                  ? 'bg-surface-hover text-ink'
+                  : 'text-ink-secondary hover:bg-surface-hover/70'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                {dotColor ? (
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: dotColor }}
+                  />
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-border-strong shrink-0" />
+                )}
+                <span className="truncate">{label}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 shrink-0">
+                {count !== undefined && !isUncat && (
+                  <span className="text-[11px] text-ink-muted tabular-nums">{count}</span>
+                )}
+                {selected && <Check className="w-3.5 h-3.5 text-accent-text" />}
+              </span>
+            </button>
+          );
+        })}
+
+        {canCreate && (
+          <button
+            type="button"
+            onClick={handleCreate}
+            className={`w-full flex items-center gap-2 px-3 sm:px-2.5 min-h-[44px] sm:min-h-[32px] rounded-lg text-sm sm:text-xs font-medium text-accent-text transition cursor-pointer mt-0.5 ${
+              activeIdx === filtered.length ? 'bg-accent-soft' : 'hover:bg-accent-soft/70'
+            }`}
           >
-            <div className="p-2 border-b border-border-subtle flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-ink-muted shrink-0" />
-              <input
-                ref={inputRef}
-                type="text"
-                maxLength={MAX_CATEGORY_NAME_LEN}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setActiveIdx(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setActiveIdx((i) => Math.min(totalOptions - 1, i + 1));
-                  } else if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setActiveIdx((i) => Math.max(0, i - 1));
-                  } else if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (activeIdx < filtered.length) {
-                      handleSelect(filtered[activeIdx]);
-                    } else if (canCreate) {
-                      handleCreate();
-                    }
-                  }
-                }}
-                placeholder={placeholder || t('cat.search_placeholder')}
-                className="w-full bg-transparent text-xs text-ink placeholder:text-ink-muted focus:outline-none"
-              />
-            </div>
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t('cat.create_inline', { name: cleanQuery })}</span>
+          </button>
+        )}
+      </div>
 
-            <div className="max-h-56 overflow-y-auto vm-scrollbar p-1">
-              {filtered.map((cat, idx) => {
-                const isUncat = cat === '未分類';
-                const label = isUncat ? t('cat.uncategorized_short') : cat;
-                const dotColor = isUncat ? null : getCategoryColor(cat).dot;
-                const selected = normalizedValue === cat;
-                const count = countMap.get(cat);
-                return (
+      {orderedCategories.length >= 40 && (
+        <div className="px-3 py-1.5 border-t border-border-subtle text-[11px] text-warn bg-warn-soft/50 shrink-0">
+          {isFull
+            ? t('cat.quota_full')
+            : t('cat.quota_hint', { count: orderedCategories.length, max: MAX_CUSTOM_CATEGORIES })}
+        </div>
+      )}
+    </>
+  );
+
+  const popover =
+    open && typeof document !== 'undefined'
+      ? isMobile
+        ? createPortal(
+            <div
+              data-vm-popover-open="true"
+              className="fixed inset-0 z-[120] flex items-end bg-black/50 animate-enter"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(false);
+              }}
+            >
+              <div
+                ref={popoverRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={ariaLabel || t('cat.choose_category')}
+                onClick={(e) => e.stopPropagation()}
+                style={{ boxShadow: 'var(--vm-shadow-lg)' }}
+                className="w-full max-h-[75dvh] rounded-t-2xl bg-surface-elevated border-t border-border-strong flex flex-col pb-safe overflow-hidden"
+              >
+                <div className="flex items-center justify-between px-4 py-3 border-b border-border-subtle shrink-0">
+                  <span className="text-sm font-semibold text-ink">{t('cat.choose_category')}</span>
                   <button
-                    key={cat}
                     type="button"
-                    onClick={() => handleSelect(cat)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 min-h-[38px] sm:min-h-[32px] rounded-lg text-xs text-left transition cursor-pointer ${
-                      idx === activeIdx || selected
-                        ? 'bg-surface-hover text-ink'
-                        : 'text-ink-secondary hover:bg-surface-hover/70'
-                    }`}
+                    aria-label={t('common.close')}
+                    onClick={() => setOpen(false)}
+                    className="vm-btn-ghost min-w-[44px] min-h-[44px] -mr-2"
                   >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      {dotColor ? (
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: dotColor }}
-                        />
-                      ) : (
-                        <span className="w-2 h-2 rounded-full bg-border-strong shrink-0" />
-                      )}
-                      <span className="truncate">{label}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 shrink-0">
-                      {count !== undefined && !isUncat && (
-                        <span className="text-[11px] text-ink-muted tabular-nums">{count}</span>
-                      )}
-                      {selected && <Check className="w-3.5 h-3.5 text-accent-text" />}
-                    </span>
+                    <X className="w-4 h-4" />
                   </button>
-                );
-              })}
-
-              {canCreate && (
-                <button
-                  type="button"
-                  onClick={handleCreate}
-                  className={`w-full flex items-center gap-2 px-2.5 min-h-[38px] sm:min-h-[32px] rounded-lg text-xs font-medium text-accent-text transition cursor-pointer mt-0.5 ${
-                    activeIdx === filtered.length ? 'bg-accent-soft' : 'hover:bg-accent-soft/70'
-                  }`}
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{t('cat.create_inline', { name: cleanQuery })}</span>
-                </button>
-              )}
-            </div>
-
-            {orderedCategories.length >= 40 && (
-              <div className="px-3 py-1.5 border-t border-border-subtle text-[11px] text-warn bg-warn-soft/50">
-                {isFull
-                  ? t('cat.quota_full')
-                  : t('cat.quota_hint', { count: orderedCategories.length, max: MAX_CUSTOM_CATEGORIES })}
+                </div>
+                {listBody}
               </div>
-            )}
-          </div>,
-          document.body
-        )
+            </div>,
+            document.body
+          )
+        : pos
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              data-vm-popover-open="true"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: 'fixed',
+                left: `${pos.left}px`,
+                width: `${pos.width}px`,
+                ...(pos.flipUp
+                  ? { bottom: `${window.innerHeight - pos.top}px` }
+                  : { top: `${pos.top}px` }),
+                boxShadow: 'var(--vm-shadow-lg)',
+                zIndex: 120
+              }}
+              className="rounded-xl bg-surface-elevated border border-border-strong overflow-hidden animate-enter flex flex-col"
+            >
+              {listBody}
+            </div>,
+            document.body
+          )
+        : null
       : null;
 
   return (

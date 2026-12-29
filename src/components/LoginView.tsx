@@ -34,13 +34,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <header className="w-full max-w-5xl mx-auto px-5 sm:px-8 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <img
-            src="/vocabmin-icon.png"
+            src="/vocabmin-icon.svg"
             alt={t('nav.brand_alt')}
             width={28}
             height={28}
-            className="w-7 h-7 rounded-lg object-cover"
+            className="w-7 h-7 rounded-lg"
           />
-          <span className="text-base font-semibold tracking-tight text-ink">VocabMin</span>
+          <span className="font-serif text-lg font-semibold tracking-[-0.015em] text-ink">VocabMin</span>
           <span className="text-xs font-mono text-ink-muted px-1.5 py-0.5 rounded bg-surface-subtle border border-border-subtle">
             v{APP_VERSION}
           </span>
@@ -68,14 +68,32 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="w-full max-w-5xl mx-auto px-5 sm:px-8 py-8 sm:py-14 flex-1 flex flex-col lg:flex-row items-center gap-10 lg:gap-16">
-        {/* Left: Calm Notion Copy & Minimal Features */}
-        <div className="flex-1 space-y-6 text-center lg:text-left">
+      <main className="relative w-full max-w-5xl mx-auto px-5 sm:px-8 py-8 sm:py-14 flex-1 flex flex-col lg:flex-row items-center gap-10 lg:gap-16 overflow-hidden">
+        {/* Desktop-only delicate sage botanical line ornament (Decision #3 = A) */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 180 220"
+          fill="none"
+          className="hidden lg:block pointer-events-none select-none absolute -bottom-2 -left-10 w-44 h-52 text-success opacity-[0.22]"
+        >
+          <path d="M90 214C86 156 96 98 118 22" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <path d="M93 176C68 164 52 146 42 126C64 132 82 148 93 176Z" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+          <path d="M98 134C122 122 138 104 148 84C126 90 108 106 98 134Z" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+          <path d="M106 92C82 82 68 66 58 46C80 52 96 66 106 92Z" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+          <path d="M114 54C130 44 142 32 148 18C132 24 120 36 114 54Z" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+        </svg>
+
+        {/* Left: Warm Paper Copy & Minimal Features */}
+        <div className="relative flex-1 space-y-6 text-center lg:text-left">
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-surface-subtle border border-border-subtle text-xs font-medium text-ink-secondary">
             <span>{t('auth.badge')}</span>
           </div>
 
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-snug text-ink">
+          <h1
+            className={`font-serif text-3xl sm:text-4xl font-semibold text-ink ${
+              lang === 'en' ? 'tracking-[-0.015em] leading-[1.2]' : 'leading-[1.4]'
+            }`}
+          >
             {t('auth.headline')}
           </h1>
 
@@ -107,13 +125,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="vm-card-elevated p-6 sm:p-7 space-y-5">
             <div className="text-center space-y-1">
               <img
-                src="/vocabmin-icon.png"
+                src="/vocabmin-icon.svg"
                 alt={t('nav.brand_alt')}
                 width={44}
                 height={44}
                 className="w-11 h-11 rounded-xl mx-auto mb-3"
               />
-              <h2 className="text-lg font-semibold text-ink">VocabMin</h2>
+              <h2 className="font-serif text-xl font-semibold tracking-[-0.015em] text-ink">VocabMin</h2>
               <p className="text-xs text-ink-muted">{t('auth.guest_note')}</p>
             </div>
 

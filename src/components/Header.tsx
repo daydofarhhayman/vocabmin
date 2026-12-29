@@ -65,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
   ];
 
   return (
-    <header className="vm-nav-surface sticky top-0 z-40 shrink-0">
+    <header className="vm-nav-surface bg-sidebar sticky top-0 z-40 shrink-0">
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
         {/* Brand */}
         <button
@@ -74,14 +74,14 @@ export const Header: React.FC<HeaderProps> = ({
           className="flex items-center gap-2 min-w-0 min-h-[44px] sm:min-h-[36px] rounded-lg px-1 -ml-1 hover:bg-surface-hover/60 transition cursor-pointer"
         >
           <img
-            src="/vocabmin-icon.png"
+            src="/vocabmin-icon.svg"
             alt={t('nav.brand_alt')}
             width={28}
             height={28}
             decoding="async"
-            className="w-7 h-7 rounded-md object-cover shrink-0"
+            className="w-7 h-7 rounded-md shrink-0"
           />
-          <span className="text-sm sm:text-base font-semibold tracking-tight text-ink truncate">
+          <span className="font-serif text-base sm:text-lg font-semibold tracking-[-0.015em] text-ink truncate">
             {brandName}
           </span>
         </button>
@@ -110,7 +110,7 @@ export const Header: React.FC<HeaderProps> = ({
           ))}
         </nav>
 
-        {/* Right Actions */}
+        {/* Right Actions — mobile keeps 3 clearly labeled controls; Sign out lives in Settings Tab 1 */}
         <div className="flex items-center gap-1 shrink-0">
           {onOpenAdd && (
             <button
@@ -118,10 +118,10 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onOpenAdd}
               aria-label={t('nav.add_word')}
               title={`${t('nav.add_word')} (Ctrl/Cmd+K)`}
-              className="vm-btn-primary min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-[32px] px-2.5 sm:px-3 text-xs"
+              className="vm-btn-primary min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3 text-xs whitespace-nowrap"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline whitespace-nowrap">{t('nav.add_short')}</span>
+              <span className="whitespace-nowrap">{t('nav.add_short')}</span>
             </button>
           )}
 
@@ -131,7 +131,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={onLogout}
               aria-label={t('nav.logout')}
               title={user.isAnonymous ? `${t('nav.guest_badge')} · ${t('nav.logout')}` : t('nav.logout')}
-              className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-[32px] px-2 text-xs"
+              className="hidden sm:inline-flex vm-btn-ghost min-h-[34px] px-2 text-xs"
             >
               <span
                 className={`hidden md:inline-block w-1.5 h-1.5 rounded-full ${
@@ -141,16 +141,16 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="hidden xl:inline max-w-[100px] truncate">
                 {user.isAnonymous ? t('nav.guest_badge') : (user.displayName || user.email?.split('@')[0] || 'User')}
               </span>
-              <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
             </button>
           ) : (
             <button
               type="button"
               onClick={onLogin}
-              className="vm-btn-secondary min-h-[44px] sm:min-h-[32px] px-2.5 text-xs"
+              className="hidden sm:inline-flex vm-btn-secondary min-h-[34px] px-2.5 text-xs"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t('nav.login')}</span>
+              <span>{t('nav.login')}</span>
             </button>
           )}
 
@@ -159,9 +159,12 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => onUpdateSettings({ darkMode: !settings.darkMode })}
             aria-label={settings.darkMode ? t('nav.light_mode') : t('nav.dark_mode')}
             title={settings.darkMode ? t('nav.light_mode') : t('nav.dark_mode')}
-            className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px]"
+            className="vm-btn-ghost flex-col sm:flex-row gap-0.5 sm:gap-0 min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] px-1.5"
           >
-            {settings.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {settings.darkMode ? <Sun className="w-4 h-4 shrink-0" /> : <Moon className="w-4 h-4 shrink-0" />}
+            <span className="sm:hidden text-[10px] leading-none font-medium whitespace-nowrap">
+              {settings.darkMode ? t('nav.light_short') : t('nav.dark_short')}
+            </span>
           </button>
 
           <button
@@ -169,9 +172,12 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onOpenSettings}
             aria-label={t('nav.settings')}
             title={t('nav.settings')}
-            className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px]"
+            className="vm-btn-ghost flex-col sm:flex-row gap-0.5 sm:gap-0 min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] px-1.5"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden text-[10px] leading-none font-medium whitespace-nowrap">
+              {t('nav.settings_short')}
+            </span>
           </button>
         </div>
       </div>
