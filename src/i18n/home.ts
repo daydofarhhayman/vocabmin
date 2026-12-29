@@ -69,6 +69,7 @@ export const homeZh = {
   'home.quote_1_author': 'Frank Smith',
   'home.quote_2_text': 'The limits of my language mean the limits of my world.',
   'home.quote_2_author': 'Ludwig Wittgenstein',
+  'home.next_quote': '下一則名言',
   'home.more_actions': '查看單字詳情',
 
   // StudyHub
@@ -192,6 +193,7 @@ export const homeEn: Record<keyof typeof homeZh, string> = {
   'home.quote_1_author': 'Frank Smith',
   'home.quote_2_text': 'The limits of my language mean the limits of my world.',
   'home.quote_2_author': 'Ludwig Wittgenstein',
+  'home.next_quote': 'Next quote',
   'home.more_actions': 'View word details',
 
   // StudyHub

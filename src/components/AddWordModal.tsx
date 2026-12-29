@@ -119,6 +119,13 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   }, [tab, term, quote, senses, batchItems]);
 
   const parsedDraftCount = useMemo(() => parseTvDraftLines(batchText).length, [batchText]);
+  const canSaveSingle = useMemo(
+    () =>
+      Boolean(
+        term.trim() && senses.some((s) => s.checked && (s.def.trim() || s.defEn?.trim()))
+      ),
+    [term, senses]
+  );
 
   const requestClose = () => {
     if (isDirty) {
@@ -492,7 +499,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-border-subtle shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-base font-semibold text-ink shrink-0">{t('add.title')}</h2>
+            <h2 className="font-serif text-xl font-medium text-ink shrink-0">{t('add.title')}</h2>
             <div className="inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
               <button
                 type="button"
@@ -970,8 +977,14 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         <div className="px-5 py-3.5 border-t border-border-subtle bg-surface-subtle sm:rounded-b-xl flex flex-wrap items-center justify-end gap-2 shrink-0">
           {tab === 'single' ? (
             <>
+              {!canSaveSingle && (
+                <span className="w-full sm:w-auto sm:flex-1 min-w-0 text-xs text-ink-muted">
+                  {t('add.save_disabled_hint')}
+                </span>
+              )}
               <button
                 type="button"
+                disabled={!canSaveSingle}
                 onClick={() => handleSaveSingle(false)}
                 className="vm-btn-secondary min-h-[44px] sm:min-h-[36px] px-4 text-xs sm:text-sm"
               >
@@ -979,6 +992,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
               </button>
               <button
                 type="button"
+                disabled={!canSaveSingle}
                 onClick={() => handleSaveSingle(true)}
                 className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-5 text-xs sm:text-sm"
               >

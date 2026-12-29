@@ -2,6 +2,7 @@ import React from 'react';
 import { Sun, Moon, ArrowRight, AlertCircle, X, Layers, BookOpen, Sparkles, Languages } from 'lucide-react';
 import { APP_VERSION } from '../data/changelog';
 import { useI18n } from '../i18n';
+import { WashiTape } from './ui';
 
 interface LoginViewProps {
   onGoogleLogin: () => Promise<void>;
@@ -122,7 +123,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
         {/* Right: Sign-in Card */}
         <div className="w-full max-w-sm shrink-0">
-          <div className="vm-card-elevated p-6 sm:p-7 space-y-5">
+          <div className="vm-journal-card relative p-6 sm:p-7 space-y-5">
+            <WashiTape
+              variant="sage"
+              className="hidden sm:block absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 h-5 -rotate-2"
+            />
             <div className="text-center space-y-1">
               <img
                 src="/vocabmin-icon.svg"
@@ -131,8 +136,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 height={44}
                 className="w-11 h-11 rounded-xl mx-auto mb-3"
               />
-              <h2 className="font-serif text-xl font-semibold tracking-[-0.015em] text-ink">VocabMin</h2>
-              <p className="text-xs text-ink-muted">{t('auth.guest_note')}</p>
+              <h2 className="font-serif text-2xl font-medium tracking-[-0.015em] text-ink">VocabMin</h2>
+              <p className="font-hand text-base text-ink-secondary leading-tight">
+                {t('nav.tagline')}
+              </p>
+              <p className="text-xs text-ink-muted pt-1">{t('auth.guest_note')}</p>
             </div>
 
             {loginError && (

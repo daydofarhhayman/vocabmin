@@ -14,7 +14,15 @@ export {
   BrushUnderline,
   BotanicalSprig,
   CoffeeDoodle,
+  FountainPenDoodle,
+  TeaBookmarkDoodle,
+  PottedPlantDoodle,
+  StudyLampDoodle,
+  OpenNotebookDoodle,
+  StarHourglassDoodle,
+  DailyMarginalia,
   HandDrawnHeart,
   CurvedArrow,
   SproutIcon
 } from './JournalDecor';
+export type { WashiVariant, DailyDoodleId } from './JournalDecor';

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Home,
   Bookmark,
@@ -13,7 +13,10 @@ import {
   Moon,
   Settings,
   LogOut,
-  LogIn
+  LogIn,
+  FolderCog,
+  Inbox,
+  Layers
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { Word, Article, DailyStats, AppSettings, ViewTab } from '../types';
@@ -35,12 +38,17 @@ interface DesktopSidebarProps {
   onOpenAdd: (initialTerm?: string, category?: string) => void;
   onNavigateToListCategory: (category: string) => void;
   onStudyCategory: (category: string) => void;
-  onToggleHomeProgress: () => void;
-  homeProgressOpen: boolean;
+  selectedListCategory?: string;
+  onOpenCategoryManager?: () => void;
+  onToggleHomeProgress?: () => void;
+  homeProgressOpen?: boolean;
   user: User | null;
   onLogin: () => void;
   onLogout: () => void;
 }
+
+const STARRED_KEY = '__STARRED__';
+const UNCAT_KEY = '未分類';
 
 export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   currentTab,
@@ -55,17 +63,20 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
   onOpenAdd,
   onNavigateToListCategory,
   onStudyCategory,
-  onToggleHomeProgress,
-  homeProgressOpen,
+  selectedListCategory = 'all',
+  onOpenCategoryManager,
   user,
   onLogin,
   onLogout
 }) => {
   const { t } = useI18n();
+  const [hideEmptyCats, setHideEmptyCats] = useState(true);
+  const [showAllCatsCompact, setShowAllCatsCompact] = useState(false);
+
   const brandName = (settings.appNickname || 'VocabMin').trim() || 'VocabMin';
   const isDefaultBrand = brandName === 'VocabMin';
 
-  const { metas, starredCount, totalUnique } = useMemo(
+  const { metas, uncategorizedCount, starredCount, totalUnique } = useMemo(
     () => buildCategoryMetas(settings.customCategories ?? [], words),
     [settings.customCategories, words]
   );
@@ -81,6 +92,21 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     return s.size;
   }, [words]);
 
+  const { visibleGroupsByRoot, hiddenEmptyCount } = useMemo(() => {
+    const roots = new Map<string, typeof metas>();
+    let hidden = 0;
+    metas.forEach((m) => {
+      if (hideEmptyCats && m.count === 0 && m.name !== selectedListCategory) {
+        hidden++;
+        return;
+      }
+      const arr = roots.get(m.root) || [];
+      arr.push(m);
+      roots.set(m.root, arr);
+    });
+    return { visibleGroupsByRoot: Array.from(roots.entries()), hiddenEmptyCount: hidden };
+  }, [metas, hideEmptyCats, selectedListCategory]);
+
   const todayStr = getLocalDateString();
   const todayStat = dailyStats?.[todayStr] || { added: 0, reviewed: 0, quizzes: 0 };
   const dailyDone = (todayStat.reviewed || 0) + (todayStat.added || 0);
@@ -95,6 +121,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     : t('nav.guest_badge');
 
   const userInitial = userDisplayName.slice(0, 1).toUpperCase();
+  const isListTab = currentTab === 'list';
 
   const navItems: {
     id: string;
@@ -108,9 +135,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       id: 'home',
       label: t('nav.home'),
       icon: <Home className="w-[17px] h-[17px]" />,
-      active: currentTab === 'home' && !homeProgressOpen,
+      active: currentTab === 'home',
       rightBadge:
-        currentTab === 'home' && !homeProgressOpen ? (
+        currentTab === 'home' ? (
           <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
         ) : undefined,
       onClick: () => setTab('home')
@@ -119,7 +146,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       id: 'list',
       label: t('nav.list'),
       icon: <Bookmark className="w-[17px] h-[17px]" />,
-      active: currentTab === 'list',
+      active: isListTab,
       rightBadge: (
         <span className="text-xs font-medium text-ink-muted tabular-nums">{totalUnique}</span>
       ),
@@ -155,8 +182,8 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
       id: 'progress',
       label: t('nav.progress'),
       icon: <BarChart2 className="w-[17px] h-[17px]" />,
-      active: currentTab === 'home' && homeProgressOpen,
-      onClick: () => onToggleHomeProgress()
+      active: currentTab === 'progress',
+      onClick: () => setTab('progress')
     },
     {
       id: 'ai',
@@ -167,47 +194,46 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     }
   ];
 
-  const visibleCats = metas.slice(0, 6);
+  const compactCats = showAllCatsCompact ? metas : metas.slice(0, 6);
 
   return (
     <aside
       aria-label={t('nav.aria')}
-      className="hidden lg:flex flex-col justify-between w-[240px] xl:w-[248px] shrink-0 h-screen sticky top-0 bg-sidebar border-r border-border-subtle px-3 py-4 overflow-y-auto vm-scrollbar select-none"
+      className="hidden lg:flex flex-col w-[248px] xl:w-[256px] shrink-0 h-screen sticky top-0 bg-sidebar border-r border-border-subtle px-3 py-4 select-none overflow-hidden"
     >
-      {/* Top section: Brand + Primary Nav + Categories */}
-      <div className="space-y-5">
-        {/* Brand lockup with handwritten tagline */}
-        <button
-          type="button"
-          onClick={() => setTab('home')}
-          className="w-full flex flex-col items-start gap-0.5 px-1.5 py-1 rounded-xl hover:bg-surface-hover/50 transition cursor-pointer text-left"
-        >
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/vocabmin-icon.svg"
-              alt={t('nav.brand_alt')}
-              width={36}
-              height={36}
-              decoding="async"
-              className="w-9 h-9 rounded-xl shrink-0 shadow-sm"
-            />
-            <span className="font-serif text-[26px] font-semibold tracking-[-0.02em] leading-none truncate">
-              {isDefaultBrand ? (
-                <>
-                  <span className="text-ink">Vocab</span>
-                  <span className="text-accent">Min</span>
-                </>
-              ) : (
-                <span className="text-ink">{brandName}</span>
-              )}
-            </span>
-          </div>
-          <span className="font-hand text-[16px] text-ink-secondary pl-[44px] -mt-0.5 leading-tight tracking-wide whitespace-nowrap">
-            {t('nav.tagline')}
+      {/* Top: Brand lockup (pinned) */}
+      <button
+        type="button"
+        onClick={() => setTab('home')}
+        className="w-full shrink-0 flex flex-col items-start gap-0.5 px-1.5 py-1 mb-3 rounded-xl hover:bg-surface-hover/50 transition cursor-pointer text-left"
+      >
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/vocabmin-icon.svg"
+            alt={t('nav.brand_alt')}
+            width={36}
+            height={36}
+            decoding="async"
+            className="w-9 h-9 rounded-xl shrink-0 shadow-sm"
+          />
+          <span className="font-serif text-[26px] font-semibold tracking-[-0.02em] leading-none truncate">
+            {isDefaultBrand ? (
+              <>
+                <span className="text-ink">Vocab</span>
+                <span className="text-accent">Min</span>
+              </>
+            ) : (
+              <span className="text-ink">{brandName}</span>
+            )}
           </span>
-        </button>
+        </div>
+        <span className="font-hand text-[16px] text-ink-secondary pl-[44px] -mt-0.5 leading-tight tracking-wide whitespace-nowrap">
+          {t('nav.tagline')}
+        </span>
+      </button>
 
-        {/* Primary Navigation */}
+      {/* Scrollable Middle: Primary Nav + Single Authoritative Category Tree (A3) */}
+      <div className="flex-1 min-h-0 overflow-y-auto vm-scrollbar space-y-5 pr-0.5">
         <nav className="space-y-0.5">
           {navItems.map((item) => (
             <button
@@ -231,93 +257,205 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
           ))}
         </nav>
 
-        {/* MY CATEGORIES */}
+        {/* Single Category Tree */}
         <div className="space-y-1.5 pt-1">
           <div className="flex items-center justify-between px-3">
             <span className="text-[10.5px] font-semibold tracking-[0.08em] text-ink-muted uppercase">
               {t('nav.my_categories')}
             </span>
-            <button
-              type="button"
-              onClick={() => onOpenAdd()}
-              aria-label={t('nav.add_word')}
-              title={t('nav.add_word')}
-              className="w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              {onOpenCategoryManager && (
+                <button
+                  type="button"
+                  onClick={onOpenCategoryManager}
+                  aria-label={t('cat.manage')}
+                  title={t('cat.manage')}
+                  className="w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+                >
+                  <FolderCog className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenAdd()}
+                aria-label={t('nav.add_word')}
+                title={t('nav.add_word')}
+                className="w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          {visibleCats.length > 0 ? (
-            <div className="space-y-0.5">
-              {visibleCats.map((cat) => {
-                const color = getCategoryColor(cat.name);
-                return (
-                  <button
-                    key={cat.name}
-                    type="button"
-                    onClick={() => onNavigateToListCategory(cat.name)}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] text-ink-secondary hover:bg-surface-hover/55 hover:text-ink transition cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: color.dot }}
-                      />
-                      <span className="truncate">{cat.name}</span>
-                    </span>
-                    <span className="text-xs text-ink-muted tabular-nums shrink-0">
-                      {cat.count}
-                    </span>
-                  </button>
-                );
-              })}
+          {/* Full tree on Word List page */}
+          {isListTab ? (
+            <div className="space-y-2">
+              <div className="space-y-0.5">
+                <CatNavRow
+                  active={selectedListCategory === 'all'}
+                  icon={<Layers className="w-3.5 h-3.5" />}
+                  label={t('cat.all')}
+                  count={totalUnique}
+                  onClick={() => onNavigateToListCategory('all')}
+                />
+                <CatNavRow
+                  active={selectedListCategory === STARRED_KEY}
+                  icon={<Star className="w-3.5 h-3.5" />}
+                  label={t('cat.starred')}
+                  count={starredCount}
+                  onClick={() => onNavigateToListCategory(STARRED_KEY)}
+                />
+                <CatNavRow
+                  active={selectedListCategory === UNCAT_KEY}
+                  icon={<Inbox className="w-3.5 h-3.5" />}
+                  label={t('cat.uncategorized_short')}
+                  count={uncategorizedCount}
+                  onClick={() => onNavigateToListCategory(UNCAT_KEY)}
+                />
+              </div>
+
+              {metas.length > 0 ? (
+                <div className="pt-1.5 border-t border-border-subtle space-y-0.5">
+                  {visibleGroupsByRoot.map(([root, items]) => {
+                    const color = getCategoryColor(root);
+                    const isNested = items.length > 1 || items[0].name.includes('/');
+                    if (!isNested) {
+                      const m = items[0];
+                      return (
+                        <CatNavRow
+                          key={m.name}
+                          active={selectedListCategory === m.name}
+                          dotColor={color.dot}
+                          label={m.name}
+                          count={m.count}
+                          onClick={() => onNavigateToListCategory(m.name)}
+                        />
+                      );
+                    }
+                    return (
+                      <div key={root} className="space-y-0.5 pt-1">
+                        <div className="flex items-center gap-2 px-3 py-1 text-[11.5px] font-medium text-ink-muted">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: color.dot }}
+                          />
+                          <span className="truncate">{root}</span>
+                        </div>
+                        <div className="pl-2.5 ml-3 border-l border-border-subtle space-y-0.5">
+                          {items.map((m) => (
+                            <CatNavRow
+                              key={m.name}
+                              active={selectedListCategory === m.name}
+                              label={m.label}
+                              count={m.count}
+                              onClick={() => onNavigateToListCategory(m.name)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {(hiddenEmptyCount > 0 || !hideEmptyCats) &&
+                    metas.some((m) => m.count === 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setHideEmptyCats((v) => !v)}
+                        className="w-full text-left px-3 py-1.5 text-[11.5px] text-ink-muted hover:text-ink transition cursor-pointer"
+                      >
+                        {hideEmptyCats
+                          ? `${t('list.show_empty_cats')} (${hiddenEmptyCount})`
+                          : t('list.hide_empty_cats')}
+                      </button>
+                    )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenAdd()}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-ink-muted hover:text-accent-text hover:bg-surface-hover/50 transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('nav.create_first_cat')}</span>
+                </button>
+              )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => onOpenAdd()}
-              className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-ink-muted hover:text-accent-text hover:bg-surface-hover/50 transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>{t('nav.create_first_cat')}</span>
-            </button>
-          )}
+            /* Compact view on non-list pages so sidebar stays uncluttered */
+            <>
+              {compactCats.length > 0 ? (
+                <div className="space-y-0.5">
+                  {compactCats.map((cat) => {
+                    const color = getCategoryColor(cat.name);
+                    return (
+                      <CatNavRow
+                        key={cat.name}
+                        active={false}
+                        dotColor={color.dot}
+                        label={cat.name}
+                        count={cat.count}
+                        onClick={() => onNavigateToListCategory(cat.name)}
+                      />
+                    );
+                  })}
+                  {metas.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCatsCompact((v) => !v)}
+                      className="w-full text-left px-3 py-1 text-[11.5px] text-ink-muted hover:text-ink transition cursor-pointer"
+                    >
+                      {showAllCatsCompact
+                        ? t('common.collapse')
+                        : `${t('common.expand')} (+${metas.length - 6})`}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenAdd()}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-ink-muted hover:text-accent-text hover:bg-surface-hover/50 transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('nav.create_first_cat')}</span>
+                </button>
+              )}
 
-          {/* Hairline + Review Later & Starred */}
-          <div className="pt-2 mt-2 border-t border-border-subtle space-y-0.5">
-            <button
-              type="button"
-              onClick={() => onStudyCategory('all')}
-              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] text-ink-secondary hover:bg-surface-hover/55 hover:text-ink transition cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Clock className="w-3.5 h-3.5 text-accent-text/80 shrink-0" />
-                <span className="truncate">{t('nav.review_later')}</span>
-              </span>
-              <span className="text-xs text-ink-muted tabular-nums shrink-0">
-                {uniqueDueCount}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateToListCategory('__STARRED__')}
-              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] text-ink-secondary hover:bg-surface-hover/55 hover:text-ink transition cursor-pointer"
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Star className="w-3.5 h-3.5 text-warn shrink-0" />
-                <span className="truncate">{t('nav.starred')}</span>
-              </span>
-              <span className="text-xs text-ink-muted tabular-nums shrink-0">
-                {starredCount}
-              </span>
-            </button>
-          </div>
+              <div className="pt-2 mt-2 border-t border-border-subtle space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => onStudyCategory('all')}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] text-ink-secondary hover:bg-surface-hover/55 hover:text-ink transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Clock className="w-3.5 h-3.5 text-accent-text/80 shrink-0" />
+                    <span className="truncate">{t('nav.review_later')}</span>
+                  </span>
+                  <span className="text-xs text-ink-muted tabular-nums shrink-0">
+                    {uniqueDueCount}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateToListCategory(STARRED_KEY)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] text-ink-secondary hover:bg-surface-hover/55 hover:text-ink transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Star className="w-3.5 h-3.5 text-warn shrink-0" />
+                    <span className="truncate">{t('nav.starred')}</span>
+                  </span>
+                  <span className="text-xs text-ink-muted tabular-nums shrink-0">
+                    {starredCount}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Bottom section: Daily goal card + User profile footer */}
-      <div className="space-y-3 pt-4">
+      {/* Bottom section: Daily goal card + User profile footer (always visible, never pushed off) */}
+      <div className="shrink-0 space-y-3 pt-4 border-t border-border-subtle/60 mt-3">
         <div className="rounded-xl bg-surface/90 border border-border-strong/60 p-3 space-y-2.5 shadow-sm">
           <div className="flex items-center gap-2.5">
             <SproutIcon className="w-7 h-7 shrink-0" />
@@ -350,7 +488,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
         </div>
 
         {/* User Footer + Compact Utility Icons */}
-        <div className="flex items-center justify-between gap-1.5 px-0.5 pt-1">
+        <div className="flex items-center justify-between gap-1.5 px-0.5 pt-0.5">
           <div className="flex items-center gap-2 min-w-0">
             {user?.photoURL ? (
               <img
@@ -423,3 +561,34 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
     </aside>
   );
 };
+
+const CatNavRow: React.FC<{
+  active: boolean;
+  label: string;
+  count: number;
+  icon?: React.ReactNode;
+  dotColor?: string;
+  onClick: () => void;
+}> = ({ active, label, count, icon, dotColor, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-[13px] transition cursor-pointer ${
+      active
+        ? 'bg-surface-hover text-ink font-semibold'
+        : 'text-ink-secondary hover:bg-surface-hover/55 hover:text-ink'
+    }`}
+  >
+    <span className="flex items-center gap-2.5 min-w-0">
+      {icon && <span className={active ? 'text-accent-text' : 'text-ink-muted'}>{icon}</span>}
+      {dotColor && (
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: dotColor }}
+        />
+      )}
+      <span className="truncate">{label}</span>
+    </span>
+    <span className="text-xs text-ink-muted tabular-nums shrink-0">{count}</span>
+  </button>
+);

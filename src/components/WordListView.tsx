@@ -12,8 +12,6 @@ import {
   Trash2,
   Play,
   FolderCog,
-  PanelLeftClose,
-  PanelLeftOpen,
   ChevronDown,
   Inbox,
   Layers,
@@ -59,6 +57,9 @@ interface WordListViewProps {
   onShowToast?: (msg: string) => void;
   initialCategory?: string;
   onClearInitialCategory?: () => void;
+  selectedCategory?: string;
+  onSelectedCategoryChange?: (cat: string) => void;
+  onOpenCategoryManager?: () => void;
 }
 
 type SortKey = 'time' | 'alpha' | 'levelAsc' | 'levelDesc';
@@ -88,20 +89,30 @@ export const WordListView: React.FC<WordListViewProps> = ({
   onBatchBarChange,
   onShowToast,
   initialCategory,
-  onClearInitialCategory
+  onClearInitialCategory,
+  selectedCategory: controlledSelectedCategory,
+  onSelectedCategoryChange,
+  onOpenCategoryManager
 }) => {
   const { t, lang } = useI18n();
   const uid = storage.getCurrentUser()?.uid;
   const sortKeyStorage = uid ? `vocabmin_list_sort_${uid}` : 'vocabmin_list_sort_guest';
 
-  const [selectedCat, setSelectedCat] = useState<string>(initialCategory || 'all');
+  const [localSelectedCat, setLocalSelectedCat] = useState<string>(initialCategory || 'all');
+  const selectedCat =
+    controlledSelectedCategory !== undefined ? controlledSelectedCategory : localSelectedCat;
+  const setSelectedCat = (cat: string) => {
+    setLocalSelectedCat(cat);
+    onSelectedCategoryChange?.(cat);
+  };
 
   useEffect(() => {
     if (initialCategory) {
-      setSelectedCat(initialCategory);
+      setLocalSelectedCat(initialCategory);
+      onSelectedCategoryChange?.(initialCategory);
       onClearInitialCategory?.();
     }
-  }, [initialCategory, onClearInitialCategory]);
+  }, [initialCategory, onClearInitialCategory, onSelectedCategoryChange]);
   const [search, setSearch] = useState('');
   const [posFilter, setPosFilter] = useState<string>('all');
   const [levelFilter, setLevelFilter] = useState<string>('all');
@@ -113,7 +124,6 @@ export const WordListView: React.FC<WordListViewProps> = ({
     return 'time';
   });
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [hideEmptyCats, setHideEmptyCats] = useState(true);
   const [mobileCatSheetOpen, setMobileCatSheetOpen] = useState(false);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
@@ -401,7 +411,8 @@ export const WordListView: React.FC<WordListViewProps> = ({
             type="button"
             onClick={() => {
               onPick?.();
-              setIsCatManagerOpen(true);
+              if (onOpenCategoryManager) onOpenCategoryManager();
+              else setIsCatManagerOpen(true);
             }}
             aria-label={t('cat.manage')}
             title={t('cat.manage')}
@@ -498,44 +509,9 @@ export const WordListView: React.FC<WordListViewProps> = ({
   );
 
   return (
-    <div className="w-full max-w-6xl mx-auto flex gap-6 items-start">
-      {/* Desktop Collapsible Notion Sidebar */}
-      <aside
-        className={`hidden lg:block shrink-0 sticky top-20 transition-all ${
-          sidebarCollapsed ? 'w-10' : 'w-56'
-        }`}
-      >
-        {sidebarCollapsed ? (
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed(false)}
-            aria-label={t('list.expand_sidebar')}
-            title={t('list.expand_sidebar')}
-            className="vm-btn-ghost w-9 h-9"
-          >
-            <PanelLeftOpen className="w-4 h-4" />
-          </button>
-        ) : (
-          <div className="space-y-3 pr-1">
-            <div className="flex items-center justify-between px-2">
-              <span className="text-sm font-semibold text-ink">{t('list.title')}</span>
-              <button
-                type="button"
-                onClick={() => setSidebarCollapsed(true)}
-                aria-label={t('list.collapse_sidebar')}
-                title={t('list.collapse_sidebar')}
-                className="vm-btn-ghost min-w-[28px] min-h-[28px]"
-              >
-                <PanelLeftClose className="w-4 h-4" />
-              </button>
-            </div>
-            {renderCategoryList()}
-          </div>
-        )}
-      </aside>
-
-      {/* Main Content */}
-      <div className="flex-1 min-w-0 space-y-4">
+    <div className="w-full max-w-6xl mx-auto">
+      {/* Main Content (single category sidebar now lives in DesktopSidebar — A3) */}
+      <div className="w-full min-w-0 space-y-4">
         {/* Category Header + Study CTA */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -550,9 +526,9 @@ export const WordListView: React.FC<WordListViewProps> = ({
               <ChevronDown className="w-4 h-4 shrink-0 text-ink-muted" />
             </button>
 
-            <h1 className="hidden lg:flex items-center gap-2 text-xl font-bold tracking-tight text-ink truncate">
+            <h1 className="hidden lg:flex items-center gap-2 font-serif text-2xl font-medium tracking-[-0.015em] text-ink truncate">
               <span className="truncate">{activeCategoryLabel}</span>
-              <span className="text-sm font-normal text-ink-muted tabular-nums">{filteredGroups.length}</span>
+              <span className="font-sans text-sm font-normal text-ink-muted tabular-nums">{filteredGroups.length}</span>
             </h1>
           </div>
 
@@ -612,7 +588,8 @@ export const WordListView: React.FC<WordListViewProps> = ({
           </div>
         )}
 
-        {/* Search & Filters — Mobile: fixed 2 clean rows (#10); Desktop: single inline toolbar */}
+        {/* Search & Filters — hidden when library is empty (A4) */}
+        {words.length > 0 && (
         <div className="space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {/* Row 1 on mobile: search + multi-select */}
           <div className="flex items-center gap-2 sm:flex-1 sm:min-w-[200px]">
@@ -806,24 +783,27 @@ export const WordListView: React.FC<WordListViewProps> = ({
             {isBatchMode ? t('list.batch_exit') : t('list.batch_select')}
           </button>
         </div>
+        )}
 
         {/* Content */}
         {words.length === 0 ? (
-          <EmptyState
-            icon={<Layers className="w-5 h-5" />}
-            title={t('list.empty_title')}
-            description={t('list.empty_desc')}
-            action={
-              <button
-                type="button"
-                onClick={() => onOpenAdd()}
-                className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-sm"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('home.empty_cta')}</span>
-              </button>
-            }
-          />
+          <div className="vm-quote-card p-6 sm:p-8">
+            <EmptyState
+              icon={<Layers className="w-5 h-5" />}
+              title={t('list.empty_title')}
+              description={t('list.empty_desc')}
+              action={
+                <button
+                  type="button"
+                  onClick={() => onOpenAdd()}
+                  className="vm-btn-primary min-h-[44px] sm:min-h-[38px] px-4 text-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t('home.empty_cta')}</span>
+                </button>
+              }
+            />
+          </div>
         ) : filteredGroups.length === 0 ? (
           <EmptyState
             icon={<Search className="w-5 h-5" />}
@@ -845,8 +825,8 @@ export const WordListView: React.FC<WordListViewProps> = ({
             }
           />
         ) : settings.listViewMode === 'list' ? (
-          /* Notion Database Table View */
-          <div className="rounded-xl border border-border-subtle bg-surface overflow-x-auto vm-scrollbar">
+          /* Warm Paper Table View */
+          <div className="vm-journal-card overflow-x-auto vm-scrollbar">
             <div className="hidden md:grid grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_minmax(110px,150px)_auto_auto] gap-3 px-4 py-2 border-b border-border-subtle text-[11px] font-semibold uppercase tracking-wider text-ink-muted bg-surface-subtle/60 rounded-t-xl">
               <div className="flex items-center gap-2">
                 {isBatchMode && (
@@ -981,7 +961,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
                     if (isBatchMode) toggleSelectTerm(g.term, idx, e.shiftKey);
                     else setDetailGroupTerm(g.term);
                   }}
-                  className={`vm-card vm-card-interactive p-4 flex flex-col gap-2.5 cursor-pointer ${
+                  className={`vm-journal-card vm-card-interactive p-4 flex flex-col gap-2.5 cursor-pointer ${
                     selected ? 'border-accent bg-accent-soft/30' : ''
                   }`}
                 >

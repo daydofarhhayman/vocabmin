@@ -4,13 +4,17 @@ import { listZh, listEn } from './list';
 import { homeZh, homeEn } from './home';
 import { readerZh, readerEn } from './reader';
 import { aiZh, aiEn } from './ai';
+import { progressZh, progressEn } from './progress';
+import { aiStudioZh, aiStudioEn } from './aiStudio';
 
 export const ZH_DICT = {
   ...coreZh,
   ...listZh,
   ...homeZh,
   ...readerZh,
-  ...aiZh
+  ...aiZh,
+  ...progressZh,
+  ...aiStudioZh
 } as const;
 
 export type TranslationKey = keyof typeof ZH_DICT;
@@ -20,7 +24,9 @@ export const EN_DICT: Record<TranslationKey, string> = {
   ...listEn,
   ...homeEn,
   ...readerEn,
-  ...aiEn
+  ...aiEn,
+  ...progressEn,
+  ...aiStudioEn
 };
 
 export const DICTS: Record<'zh' | 'en', Record<TranslationKey, string>> = {

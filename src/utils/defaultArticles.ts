@@ -1,5 +1,59 @@
 import { Article } from '../types';
 
+export const DEFAULT_ARTICLE_EN_META: Record<
+  string,
+  { summaryEn: string; quizExplanationsEn: string[] }
+> = {
+  'art-flow-focus': {
+    summaryEn:
+      'Explores the psychology and neuroscience of flow, showing how balancing challenge and skill unlocks deep focus and creativity.',
+    quizExplanationsEn: [
+      'The passage states that flow blooms precisely at the frontier where a task’s challenge slightly outpaces current skill level.',
+      'Transient hypofrontality refers to a temporary downregulation of the prefrontal cortex that quiets inner criticism and self-doubt.'
+    ]
+  },
+  'art-ai-education': {
+    summaryEn:
+      'Examines how generative AI is shifting education from standardized classrooms toward personalized tutoring while emphasizing human-AI symbiosis.',
+    quizExplanationsEn: [
+      'The article warns that over-reliance on automated solutions could attenuate genuine critical inquiry and creative cognitive friction.',
+      'The author envisions a symbiotic future: AI handles adaptive drills and diagnostics while human teachers guard empathy, ethics, and wisdom.'
+    ]
+  },
+  'art-coffee-science': {
+    summaryEn:
+      'Uncovers the extraction chemistry behind brewing coffee—how water temperature, grind size, and duration shape flavor.',
+    quizExplanationsEn: [
+      'Over-extracting for too long releases harsh, astringent tannins and bitter alkaloids that overpower the brighter fruit and sugar notes.',
+      'Grind consistency determines water flow rate, matching coarse grounds to immersion brewing and ultra-fine grounds to pressurized espresso.'
+    ]
+  },
+  'art-space-oceans': {
+    summaryEn:
+      'Looks inside hidden liquid oceans beneath the icy crusts of Europa and Enceladus, highlighting hydrothermal vents where alien life could thrive.',
+    quizExplanationsEn: [
+      'Jupiter’s immense gravitational friction continually stretches and flexes Europa’s rocky interior, generating geothermal heat through tidal heating.',
+      'Samples of Enceladus’s cryovolcanic plumes confirmed seafloor hydrothermal vents remarkably analogous to ridges where early Earth life may have begun.'
+    ]
+  },
+  'art-sustainable-architecture': {
+    summaryEn:
+      'Introduces biophilic urban design and how greenery, sky terraces, and natural light improve well-being while cooling dense cities.',
+    quizExplanationsEn: [
+      'Clinical studies cited in the passage show that greenery, sunlight, and flowing water reduce cortisol levels, stabilize blood pressure, and boost focus.',
+      'Singapore’s rooftop gardens and vertical greenery mitigate the urban heat island effect, filter air pollutants, and foster biodiversity.'
+    ]
+  },
+  'art-serendipity-history': {
+    summaryEn:
+      'Traces the origins of "serendipity" through scientific breakthroughs like penicillin and microwaves, revealing the prepared mind behind lucky finds.',
+    quizExplanationsEn: [
+      'Alexander Fleming noticed a halo of bacterial dissolution encircling the contaminating mold colony, leading to the discovery of antibiotics.',
+      'The quote underscores that serendipity is not passive luck—it takes perceptive readiness and active curiosity to recognize unexpected clues.'
+    ]
+  }
+};
+
 export const DEFAULT_ARTICLES: Article[] = [
   {
     id: 'art-flow-focus',

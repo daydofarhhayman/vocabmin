@@ -48,6 +48,8 @@ interface SettingsModalProps {
   onSyncCloud: () => void;
   onPullCloud?: () => void;
   onLinkGoogle?: () => void;
+  onRestoreDefaultArticles?: () => void;
+  missingDefaultArticlesCount?: number;
   onExportJSON?: () => void;
   onExportCSV?: () => void;
   onImportJSON?: (file: File) => void;
@@ -68,6 +70,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSyncCloud,
   onPullCloud,
   onLinkGoogle,
+  onRestoreDefaultArticles,
+  missingDefaultArticlesCount = 0,
   onExportJSON,
   onExportCSV,
   onImportJSON,
@@ -84,6 +88,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [clearKeyTarget, setClearKeyTarget] = useState<'gemini' | 'mw' | null>(null);
   const [voices, setVoices] = useState<FormattedVoiceOption[]>([]);
   const [showChangelog, setShowChangelog] = useState(false);
+  const [showOlderZhChangelog, setShowOlderZhChangelog] = useState(false);
 
   const nicknameTimerRef = useRef<number | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -168,7 +173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Sidebar (Desktop) / Top Tab Strip (Mobile) */}
           <aside className="sm:w-52 shrink-0 bg-surface-subtle border-b sm:border-b-0 sm:border-r border-border-subtle flex flex-col">
             <div className="flex items-center justify-between px-4 py-3.5 sm:py-4">
-              <h2 className="text-sm font-semibold text-ink">{t('settings.title')}</h2>
+              <h2 className="font-serif text-lg font-medium text-ink">{t('settings.title')}</h2>
               <button
                 type="button"
                 aria-label={t('common.close')}
@@ -204,7 +209,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Main Content Pane */}
           <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-surface">
             <div className="hidden sm:flex items-center justify-between px-6 py-4 border-b border-border-subtle shrink-0">
-              <h3 className="text-sm font-semibold text-ink">
+              <h3 className="font-serif text-lg font-medium text-ink">
                 {tabs.find((x) => x.id === activeTab)?.label}
               </h3>
               <button
@@ -497,6 +502,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(v) => onUpdateSettings({ cambridgeLang: v as 'en' | 'zh-tw' })}
                       />
                     </SettingRow>
+
+                    {onRestoreDefaultArticles && (
+                      <SettingRow
+                        title={t('settings.restore_samples')}
+                        desc={t('settings.restore_samples_desc')}
+                        bordered
+                      >
+                        <button
+                          type="button"
+                          disabled={missingDefaultArticlesCount === 0}
+                          onClick={onRestoreDefaultArticles}
+                          className="vm-btn-secondary min-h-[44px] sm:min-h-[34px] px-3 text-xs whitespace-nowrap"
+                        >
+                          {missingDefaultArticlesCount > 0
+                            ? t('settings.restore_samples_btn', { count: missingDefaultArticlesCount })
+                            : t('settings.restore_samples_all_present')}
+                        </button>
+                      </SettingRow>
+                    )}
                   </section>
 
                   {/* Speech (TTS) */}
@@ -744,25 +768,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                     {showChangelog && (
                       <div className="space-y-2">
-                        {CHANGELOG.map((entry) => (
-                          <div
-                            key={entry.version}
-                            className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs space-y-1.5"
-                          >
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-semibold text-ink tabular-nums">v{entry.version}</span>
-                              <Badge tone={TYPE_BADGE_TONE[entry.type] || 'neutral'}>
-                                {TYPE_LABEL(entry.type)}
-                              </Badge>
-                              <span className="text-ink-muted tabular-nums ml-auto">{entry.date}</span>
+                        {(lang === 'en'
+                          ? CHANGELOG.filter((e) => Array.isArray(e.changesEn) && e.changesEn.length > 0)
+                          : CHANGELOG
+                        ).map((entry) => {
+                          const lines =
+                            lang === 'en' && entry.changesEn?.length ? entry.changesEn : entry.changes;
+                          return (
+                            <div
+                              key={entry.version}
+                              className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs space-y-1.5"
+                            >
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-ink tabular-nums">v{entry.version}</span>
+                                <Badge tone={TYPE_BADGE_TONE[entry.type] || 'neutral'}>
+                                  {TYPE_LABEL(entry.type)}
+                                </Badge>
+                                <span className="text-ink-muted tabular-nums ml-auto">{entry.date}</span>
+                              </div>
+                              <ul className="space-y-0.5 text-ink-secondary leading-relaxed">
+                                {lines.map((c, idx) => (
+                                  <li key={idx}>{c}</li>
+                                ))}
+                              </ul>
                             </div>
-                            <ul className="space-y-0.5 text-ink-secondary leading-relaxed">
-                              {entry.changes.map((c, idx) => (
-                                <li key={idx}>{c}</li>
+                          );
+                        })}
+
+                        {lang === 'en' && CHANGELOG.some((e) => !e.changesEn?.length) && (
+                          <div className="space-y-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setShowOlderZhChangelog((v) => !v)}
+                              className="vm-btn-ghost w-full justify-between px-3 min-h-[36px] text-xs text-ink-muted"
+                            >
+                              <span>
+                                {showOlderZhChangelog
+                                  ? t('settings.changelog_hide_older')
+                                  : t('settings.changelog_older_zh')}
+                              </span>
+                              {showOlderZhChangelog ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            {showOlderZhChangelog &&
+                              CHANGELOG.filter((e) => !e.changesEn?.length).map((entry) => (
+                                <div
+                                  key={entry.version}
+                                  className="p-3 rounded-lg bg-surface-subtle/70 border border-border-subtle text-xs space-y-1.5"
+                                >
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-semibold text-ink tabular-nums">v{entry.version}</span>
+                                    <Badge tone={TYPE_BADGE_TONE[entry.type] || 'neutral'}>
+                                      {TYPE_LABEL(entry.type)}
+                                    </Badge>
+                                    <span className="text-ink-muted tabular-nums ml-auto">{entry.date}</span>
+                                  </div>
+                                  <ul className="space-y-0.5 text-ink-secondary leading-relaxed">
+                                    {entry.changes.map((c, idx) => (
+                                      <li key={idx}>{c}</li>
+                                    ))}
+                                  </ul>
+                                </div>
                               ))}
-                            </ul>
                           </div>
-                        ))}
+                        )}
                       </div>
                     )}
                   </section>

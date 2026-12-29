@@ -61,6 +61,16 @@
   /* Washi Tape & Journal Decor */
   --vm-tape-terracotta: rgba(208, 126, 86, 0.62);
   --vm-tape-sage: rgba(164, 184, 146, 0.52);
+  --vm-tape-wheat: rgba(224, 194, 122, 0.56);
+  --vm-tape-mist: rgba(154, 178, 188, 0.52);
+  --vm-leaf-stroke: #6A7F58;
+  --vm-leaf-fill: #A9BA94;
+  --vm-coffee-fill: #7A5236;
+
+  /* Disabled Button Tokens (distinct recessed look with opacity: 1) */
+  --vm-disabled-bg: #E4D9C6;
+  --vm-disabled-text: #7D6D5E;
+  --vm-disabled-border: #CBBAA2;
 
   /* Warm Paper Shadows */
   --vm-shadow-sm: 0 1px 2px rgba(62, 42, 24, 0.06);
@@ -137,6 +147,16 @@
   /* Washi Tape & Journal Decor */
   --vm-tape-terracotta: rgba(217, 126, 86, 0.42);
   --vm-tape-sage: rgba(139, 181, 145, 0.34);
+  --vm-tape-wheat: rgba(214, 182, 108, 0.36);
+  --vm-tape-mist: rgba(138, 174, 186, 0.34);
+  --vm-leaf-stroke: #9CB68C;
+  --vm-leaf-fill: #6E8762;
+  --vm-coffee-fill: #9A6B49;
+
+  /* Disabled Button Tokens (distinct recessed look with opacity: 1) */
+  --vm-disabled-bg: #201A15;
+  --vm-disabled-text: #837466;
+  --vm-disabled-border: rgba(235, 220, 198, 0.14);
 
   --vm-shadow-sm: 0 1px 2px rgba(10, 7, 4, 0.38);
   --vm-shadow-md: 0 6px 18px rgba(10, 7, 4, 0.48), 0 0 0 1px rgba(239, 230, 216, 0.08);
@@ -335,6 +355,24 @@
     clip-path: polygon(0% 10%, 3% 0%, 97% 4%, 100% 12%, 98% 90%, 96% 100%, 2% 96%, 0% 88%);
   }
 
+  .vm-washi-wheat {
+    background-color: var(--vm-tape-wheat);
+    background-image: linear-gradient(90deg, rgba(255, 251, 245, 0.18) 0%, transparent 12%, transparent 88%, rgba(92, 72, 28, 0.08) 100%);
+    box-shadow: 0 2px 6px rgba(72, 56, 22, 0.14);
+    pointer-events: none;
+    user-select: none;
+    clip-path: polygon(0% 9%, 4% 0%, 96% 3%, 100% 11%, 98% 91%, 95% 100%, 3% 97%, 0% 89%);
+  }
+
+  .vm-washi-mist {
+    background-color: var(--vm-tape-mist);
+    background-image: linear-gradient(90deg, rgba(255, 251, 245, 0.18) 0%, transparent 12%, transparent 88%, rgba(36, 54, 62, 0.08) 100%);
+    box-shadow: 0 2px 6px rgba(34, 48, 54, 0.14);
+    pointer-events: none;
+    user-select: none;
+    clip-path: polygon(0% 11%, 3% 1%, 97% 3%, 100% 10%, 99% 90%, 95% 100%, 2% 97%, 1% 88%);
+  }
+
   .vm-num-0 {
     background-color: #EBC8B4;
     color: #6B3219;
@@ -454,9 +492,9 @@
     background-color: var(--vm-accent-hover);
   }
   .vm-btn-primary:disabled {
-    background-color: var(--vm-surface-hover);
-    color: var(--vm-text-muted);
-    border-color: var(--vm-border);
+    background-color: var(--vm-disabled-bg);
+    color: var(--vm-disabled-text);
+    border: 1px dashed var(--vm-disabled-border);
     box-shadow: none;
     opacity: 1;
     cursor: not-allowed;
@@ -479,9 +517,10 @@
     background-color: var(--vm-surface-hover);
   }
   .vm-btn-secondary:disabled {
-    background-color: var(--vm-surface-hover);
-    color: var(--vm-text-muted);
-    border-color: var(--vm-border);
+    background-color: var(--vm-disabled-bg);
+    color: var(--vm-disabled-text);
+    border: 1px dashed var(--vm-disabled-border);
+    box-shadow: none;
     opacity: 1;
     cursor: not-allowed;
   }
@@ -505,9 +544,10 @@
     border-color: var(--vm-danger);
   }
   .vm-btn-danger:disabled {
-    background-color: var(--vm-surface-hover);
-    color: var(--vm-text-muted);
-    border-color: var(--vm-border);
+    background-color: var(--vm-disabled-bg);
+    color: var(--vm-disabled-text);
+    border: 1px dashed var(--vm-disabled-border);
+    box-shadow: none;
     opacity: 1;
     cursor: not-allowed;
   }

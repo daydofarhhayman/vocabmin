@@ -4,7 +4,7 @@ import { storage, DEFAULT_SETTINGS, DEFAULT_READER_SETTINGS, getLocalDateString,
 import { I18nProvider, loadDeviceUiPrefs, saveDeviceUiPrefs, translate } from './i18n';
 import { SettingsProvider } from './contexts/SettingsContext';
 import { resolveNotionAccent } from './utils/accent';
-import { clearUserUiEphemeral } from './utils/categoryHelpers';
+import { clearUserUiEphemeral, executeSafeCategoryMerge } from './utils/categoryHelpers';
 import { applySRSDecay } from './services/srs';
 import { prepareWordsToAdd, sanitizeExtensionWordPayload, mergeImportedWords, mergeDailyStats } from './utils/wordBatch';
 import {
@@ -33,11 +33,23 @@ const AddWordModal = lazy(() => import('./components/AddWordModal').then((m) => 
 const EditWordModal = lazy(() => import('./components/EditWordModal').then((m) => ({ default: m.EditWordModal })));
 const WordDetailModal = lazy(() => import('./components/WordDetailModal').then((m) => ({ default: m.WordDetailModal })));
 const CambridgeModal = lazy(() => import('./components/CambridgeModal').then((m) => ({ default: m.CambridgeModal })));
+const CategoryManagerModal = lazy(() => import('./components/CategoryManagerModal').then((m) => ({ default: m.CategoryManagerModal })));
 import { LoginView } from './components/LoginView';
 import { normalizePos } from './utils/pos';
 import { User } from 'firebase/auth';
 import { HomeConfig, loadHomeConfig, saveHomeConfig, DEFAULT_HOME_CONFIG } from './utils/homeConfig';
+import {
+  addDeletedDefaultArticleId,
+  buildRestoredArticles,
+  clearDeletedDefaultArticleIds,
+  countMissingDefaultArticles,
+  filterDeletedDefaultArticles,
+  loadDeletedDefaultArticleIds,
+  mergeArticleRecords
+} from './utils/articleDeletion';
 import type { ActiveStudyQuestion } from './components/StudyHubView';
+
+const ProgressView = lazy(() => import('./components/ProgressView').then((m) => ({ default: m.ProgressView })));
 
 const normalizeCategory = (cat?: string): string | undefined => {
   const clean = (cat || '').trim();
@@ -45,102 +57,6 @@ const normalizeCategory = (cat?: string): string | undefined => {
     return undefined;
   }
   return clean;
-};
-
-const mergeArticleRecords = (
-  cloudArticles: Article[] | undefined,
-  localArticles: Article[],
-  lastSyncedAt?: number
-): { merged: Article[]; changed: boolean } => {
-  if (cloudArticles === undefined) {
-    return { merged: localArticles, changed: false };
-  }
-
-  const cloudMap = new Map<string, Article>();
-  cloudArticles.forEach((a) => {
-    if (a && a.id) cloudMap.set(a.id, a);
-  });
-
-  let changed = false;
-  const mergedMap = new Map<string, Article>(cloudMap);
-
-  localArticles.forEach((localArt) => {
-    if (!localArt || !localArt.id) return;
-    const cloudArt = cloudMap.get(localArt.id);
-    if (!cloudArt) {
-      const idMatch = localArt.id.match(/(\d{13})/);
-      const artTs = localArt.lastReadTimestamp || (idMatch ? Number(idMatch[1]) : 0);
-      if (lastSyncedAt && lastSyncedAt > 0 && artTs > 0 && artTs <= lastSyncedAt) {
-        // Existed before last cloud sync and is missing remotely -> deleted on another device
-        return;
-      }
-      mergedMap.set(localArt.id, localArt);
-      changed = true;
-    } else {
-      const unionTerms = Array.from(
-        new Set([...(cloudArt.savedWordTerms || []), ...(localArt.savedWordTerms || [])])
-      );
-      const localLastRead = localArt.lastReadTimestamp || 0;
-      const cloudLastRead = cloudArt.lastReadTimestamp || 0;
-      const mergedAnalyses = localArt.sentenceAnalyses
-        ? { ...(cloudArt.sentenceAnalyses || {}), ...localArt.sentenceAnalyses }
-        : cloudArt.sentenceAnalyses;
-
-      const hasMoreTerms = unionTerms.length > (cloudArt.savedWordTerms || []).length;
-      const hasTranslationDiff = Boolean(localArt.translationZh && !cloudArt.translationZh);
-      const hasQuizDiff = Boolean(
-        localArt.quiz && localArt.quiz.length > 0 && (!cloudArt.quiz || cloudArt.quiz.length === 0)
-      );
-      const hasVocabDiff = Boolean(
-        localArt.keyVocabulary &&
-          localArt.keyVocabulary.length > 0 &&
-          (!cloudArt.keyVocabulary || cloudArt.keyVocabulary.length === 0)
-      );
-      const hasGrammarDiff = Boolean(
-        localArt.grammarPoints &&
-          localArt.grammarPoints.length > 0 &&
-          (!cloudArt.grammarPoints || cloudArt.grammarPoints.length === 0)
-      );
-      const hasAnalysisDiff =
-        Boolean(localArt.sentenceAnalyses) &&
-        Object.keys(localArt.sentenceAnalyses || {}).some(
-          (k) => !cloudArt.sentenceAnalyses || !cloudArt.sentenceAnalyses[k]
-        );
-      const hasReadDiff =
-        localLastRead > cloudLastRead || Boolean(localArt.isRead && !cloudArt.isRead);
-
-      if (
-        hasReadDiff ||
-        hasMoreTerms ||
-        hasTranslationDiff ||
-        hasQuizDiff ||
-        hasVocabDiff ||
-        hasGrammarDiff ||
-        hasAnalysisDiff
-      ) {
-        changed = true;
-        mergedMap.set(localArt.id, {
-          ...cloudArt,
-          translationZh: cloudArt.translationZh || localArt.translationZh,
-          quiz: cloudArt.quiz && cloudArt.quiz.length > 0 ? cloudArt.quiz : localArt.quiz,
-          keyVocabulary:
-            cloudArt.keyVocabulary && cloudArt.keyVocabulary.length > 0
-              ? cloudArt.keyVocabulary
-              : localArt.keyVocabulary,
-          grammarPoints:
-            cloudArt.grammarPoints && cloudArt.grammarPoints.length > 0
-              ? cloudArt.grammarPoints
-              : localArt.grammarPoints,
-          sentenceAnalyses: mergedAnalyses,
-          savedWordTerms: unionTerms,
-          isRead: Boolean(cloudArt.isRead || localArt.isRead),
-          lastReadTimestamp: Math.max(cloudLastRead, localLastRead) || undefined
-        });
-      }
-    }
-  });
-
-  return { merged: Array.from(mergedMap.values()), changed };
 };
 
 export default function App() {
@@ -175,10 +91,23 @@ export default function App() {
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
 
   const homeConfigRef = useRef<HomeConfig>(DEFAULT_HOME_CONFIG);
+  const lastPulledSyncRef = useRef<{ uid: string; lastSyncedAt?: number; hasSynced?: boolean }>({
+    uid: ''
+  });
+  const activeUidRef = useRef<string | undefined>(undefined);
 
   const syncAdapter = useMemo<SyncAdapter>(
     () => ({
-      syncFromCloud: (uid) => storage.syncFromCloud(uid),
+      syncFromCloud: async (uid) => {
+        activeUidRef.current = uid;
+        const res = await storage.syncFromCloud(uid);
+        lastPulledSyncRef.current = {
+          uid,
+          lastSyncedAt: res?.lastSyncedAt ?? storage.getLastCloudSyncedAt(uid),
+          hasSynced: res?.hasSynced
+        };
+        return res;
+      },
       syncToCloud: (w, st, se, ar, hc, rs, uid, opts) =>
         storage.syncToCloud(w, st, se, ar, hc, rs, uid, opts),
       clearCloudWords: (uid, opts) => storage.clearCloudWords(uid, opts),
@@ -213,7 +142,28 @@ export default function App() {
       saveLocalReaderSettings: (rs, uid) => storage.saveLocalReaderSettings(rs, uid),
       getLocalReaderSettings: (uid) => storage.getLocalReaderSettings(uid),
       applyDecay: (w) => applySRSDecay(w),
-      mergeArticles: (local, cloud) => mergeArticleRecords(cloud, local)
+      mergeArticles: (local, cloud) => {
+        const uid = activeUidRef.current || lastPulledSyncRef.current.uid || storage.getCurrentUser()?.uid;
+        const meta = lastPulledSyncRef.current;
+        const lastSyncedAt =
+          meta.uid === uid
+            ? meta.lastSyncedAt ?? (uid ? storage.getLastCloudSyncedAt(uid) : undefined)
+            : uid
+            ? storage.getLastCloudSyncedAt(uid)
+            : undefined;
+        const cloudHasSynced = meta.uid === uid ? meta.hasSynced : undefined;
+        const deletedDefaultIds = loadDeletedDefaultArticleIds(uid);
+        const res = mergeArticleRecords(cloud, local, lastSyncedAt, {
+          deletedDefaultIds,
+          cloudHasSynced
+        });
+        if (uid && res.cloudIdsToDelete.length > 0) {
+          res.cloudIdsToDelete.forEach((id) => {
+            storage.deleteCloudArticle(id, uid).catch(console.error);
+          });
+        }
+        return { merged: res.merged, changed: res.changed };
+      }
     }),
     []
   );
@@ -225,6 +175,9 @@ export default function App() {
 
   // Authentication State
   const [user, setUser] = useState<User | null>(null);
+  useEffect(() => {
+    activeUidRef.current = user?.uid;
+  }, [user]);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -232,8 +185,19 @@ export default function App() {
 
   // Navigation State
   const [currentTab, setCurrentTab] = useState<ViewTab>('home');
+  const currentTabRef = useRef<ViewTab>('home');
+  useEffect(() => {
+    currentTabRef.current = currentTab;
+  }, [currentTab]);
   const [initialAIPrompt, setInitialAIPrompt] = useState<{ id: string; text: string } | null>(null);
   const [activeReaderArticleId, setActiveReaderArticleId] = useState<string | null>(null);
+
+  const navigateToTab = useCallback((nextTab: ViewTab) => {
+    if (currentTabRef.current === 'reader' || nextTab === 'reader') {
+      setActiveReaderArticleId(null);
+    }
+    setCurrentTab(nextTab);
+  }, []);
 
   // Modals & UI Feedback State
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -242,7 +206,8 @@ export default function App() {
   const [addModalInitialCategory, setAddModalInitialCategory] = useState<string | undefined>(undefined);
   const [initialStudyCategory, setInitialStudyCategory] = useState<string | undefined>(undefined);
   const [initialListCategory, setInitialListCategory] = useState<string | undefined>(undefined);
-  const [showHomeProgress, setShowHomeProgress] = useState<boolean>(false);
+  const [selectedListCategory, setSelectedListCategory] = useState<string>('all');
+  const [isCatManagerOpen, setIsCatManagerOpen] = useState<boolean>(false);
   const [dockedAIPrompt, setDockedAIPrompt] = useState<{ id: string; text: string } | null>(null);
   const [isWordListBatchActive, setIsWordListBatchActive] = useState(false);
   const [editModalWord, setEditModalWord] = useState<Word | null>(null);
@@ -372,19 +337,42 @@ export default function App() {
 
   const handleDeleteArticle = useCallback((idOrTitle: string) => {
     const clean = (idOrTitle || '').trim().toLowerCase();
-    const matched = articles.find(
+    const currentArticles = articlesRef.current;
+    const matched = currentArticles.find(
       (a) => a.id === idOrTitle || (a.title && a.title.trim().toLowerCase() === clean)
     );
     const targetId = matched ? matched.id : idOrTitle;
     const targetTitle = matched ? matched.title : idOrTitle;
 
+    addDeletedDefaultArticleId(targetId, user?.uid);
     const updated = storage.deleteArticle(targetId, user?.uid);
+    articlesRef.current = updated;
     setArticles(updated);
+    setActiveReaderArticleId((curr) => (curr === targetId ? null : curr));
     if (user) {
       storage.deleteCloudArticle(targetId, user.uid).catch(console.error);
     }
     showToast(translate(settingsRef.current.lang, 'toast.article_deleted', { title: targetTitle }));
-  }, [articles, user, showToast]);
+  }, [user, showToast]);
+
+  const handleRestoreDefaultArticles = useCallback(() => {
+    clearDeletedDefaultArticleIds(user?.uid);
+    const { restored, restoredCount } = buildRestoredArticles(articlesRef.current);
+    if (restoredCount > 0) {
+      articlesRef.current = restored;
+      handleArticlesChange(restored);
+    }
+    showToast(
+      translate(settingsRef.current.lang, 'toast.default_articles_restored', {
+        count: restoredCount
+      })
+    );
+  }, [user, handleArticlesChange, showToast]);
+
+  const missingDefaultArticlesCount = useMemo(
+    () => countMissingDefaultArticles(articles),
+    [articles]
+  );
 
   // 1. Initial Load: Listen to Firebase Auth state & load user-scoped data
   useEffect(() => {
@@ -403,7 +391,10 @@ export default function App() {
         const localWords = storage.getLocalWords(currentUser.uid);
         const localStats = storage.getLocalStats(currentUser.uid);
         const localSettings = storage.getLocalSettings(currentUser.uid);
-        const localArticles = storage.getLocalArticles(currentUser.uid);
+        const localArticles = filterDeletedDefaultArticles(
+          storage.getLocalArticles(currentUser.uid),
+          loadDeletedDefaultArticleIds(currentUser.uid)
+        );
         const localHome = loadHomeConfig(currentUser.uid);
         const localReader = storage.getLocalReaderSettings(currentUser.uid);
         const devicePrefs = loadDeviceUiPrefs();
@@ -2100,7 +2091,7 @@ export default function App() {
       <div className="lg:hidden sticky top-0 z-40">
         <Header
           currentTab={currentTab}
-          setTab={setCurrentTab}
+          setTab={navigateToTab}
           settings={settings}
           onUpdateSettings={handleUpdateSettings}
           onOpenSettings={() => setIsSettingsOpen(true)}
@@ -2119,7 +2110,7 @@ export default function App() {
       {/* Desktop Persistent Left Sidebar (lg+) */}
       <DesktopSidebar
         currentTab={currentTab}
-        setTab={setCurrentTab}
+        setTab={navigateToTab}
         words={words}
         articles={articles}
         dailyStats={dailyStats}
@@ -2133,22 +2124,16 @@ export default function App() {
           setIsAddModalOpen(true);
         }}
         onNavigateToListCategory={(cat) => {
+          setSelectedListCategory(cat);
           setInitialListCategory(cat);
-          setCurrentTab('list');
+          navigateToTab('list');
         }}
+        selectedListCategory={selectedListCategory}
+        onOpenCategoryManager={() => setIsCatManagerOpen(true)}
         onStudyCategory={(cat) => {
           setInitialStudyCategory(cat);
-          setCurrentTab('review');
+          navigateToTab('review');
         }}
-        onToggleHomeProgress={() => {
-          if (currentTab !== 'home') {
-            setCurrentTab('home');
-            setShowHomeProgress(true);
-          } else {
-            setShowHomeProgress((v) => !v);
-          }
-        }}
-        homeProgressOpen={showHomeProgress}
         user={user}
         onLogin={handleGoogleLogin}
         onLogout={handleLogout}
@@ -2183,7 +2168,7 @@ export default function App() {
           <HomeView
             words={words}
             articles={articles}
-            setTab={setCurrentTab}
+            setTab={navigateToTab}
             onOpenAdd={(term?: string, category?: string) => {
               setAddModalInitialTerm(typeof term === 'string' ? term : '');
               setAddModalInitialCategory(category);
@@ -2203,7 +2188,7 @@ export default function App() {
                   text: clean
                 });
               }
-              setCurrentTab('ai');
+              navigateToTab('ai');
             }}
             onSendToDockedAI={(prompt) => {
               const clean = prompt.trim();
@@ -2223,12 +2208,37 @@ export default function App() {
             onUpdateHomeConfig={handleUpdateHomeConfig}
             onStudyCategory={(cat) => {
               setInitialStudyCategory(cat);
-              setCurrentTab('review');
+              navigateToTab('review');
             }}
             onActiveStudyQuestionChange={setActiveStudyQuestion}
             onRecordQuizActivity={() => recordActivity('quizzes', 1)}
-            showProgress={showHomeProgress}
-            onToggleProgress={() => setShowHomeProgress((v) => !v)}
+          />
+        )}
+
+        {currentTab === 'progress' && (
+          <ProgressView
+            words={words}
+            articles={articles}
+            dailyStats={dailyStats}
+            customCategories={settings.customCategories ?? []}
+            dailyGoalTarget={homeConfig.dailyGoalTarget ?? 15}
+            onUpdateDailyGoal={(target) => {
+              const updatedHome = { ...homeConfigRef.current, dailyGoalTarget: target };
+              homeConfigRef.current = updatedHome;
+              setHomeConfig(updatedHome);
+              saveHomeConfig(updatedHome, user?.uid);
+              if (user) storage.saveCloudHomeConfig(updatedHome, user.uid).catch(console.error);
+            }}
+            onOpenAdd={() => {
+              setAddModalInitialTerm('');
+              setAddModalInitialCategory(undefined);
+              setIsAddModalOpen(true);
+            }}
+            onOpenReader={() => navigateToTab('reader')}
+            onStudyCategory={(cat) => {
+              setInitialStudyCategory(cat);
+              navigateToTab('review');
+            }}
           />
         )}
 
@@ -2245,15 +2255,21 @@ export default function App() {
             onFinishReviewSession={() => {}}
             onRecordQuizActivity={(_score) => recordActivity('quizzes', 1)}
             onActiveStudyQuestionChange={setActiveStudyQuestion}
-            onBack={() => setCurrentTab('home')}
+            onBack={() => navigateToTab('home')}
+            onOpenAdd={() => {
+              setAddModalInitialTerm('');
+              setAddModalInitialCategory(undefined);
+              setIsAddModalOpen(true);
+            }}
+            onOpenReader={() => navigateToTab('reader')}
             onNavigateToListCategory={(_cat) => {
-              setCurrentTab('list');
+              navigateToTab('list');
             }}
             onOpenAI={(prompt) => {
               if (prompt) {
                 setInitialAIPrompt({ id: `ai-${Date.now()}`, text: prompt });
               }
-              setCurrentTab('ai');
+              navigateToTab('ai');
             }}
           />
         )}
@@ -2289,6 +2305,9 @@ export default function App() {
             onShowToast={showToast}
             initialCategory={initialListCategory}
             onClearInitialCategory={() => setInitialListCategory(undefined)}
+            selectedCategory={selectedListCategory}
+            onSelectedCategoryChange={setSelectedListCategory}
+            onOpenCategoryManager={() => setIsCatManagerOpen(true)}
           />
         )}
 
@@ -2298,10 +2317,13 @@ export default function App() {
             words={words}
             articles={articles}
             onArticlesChange={handleArticlesChange}
+            onDeleteArticle={handleDeleteArticle}
+            onRestoreDefaultArticles={handleRestoreDefaultArticles}
             onAddWords={handleAddWords}
             onOpenCambridge={(term) => setCambridgeWord(term)}
-            onBackToHome={() => setCurrentTab('home')}
+            onBackToHome={() => navigateToTab('home')}
             initialArticleId={activeReaderArticleId}
+            onClearInitialArticleId={() => setActiveReaderArticleId(null)}
             onActiveArticleChange={setActiveReaderArticleId}
             appSettings={settings}
             externalReaderSettings={readerSettings}
@@ -2315,7 +2337,7 @@ export default function App() {
                 title: config.title,
                 message: config.message,
                 type: config.type || 'warning',
-                confirmText: config.confirmText || '確定',
+                confirmText: config.confirmText || translate(settingsRef.current.lang, 'common.confirm'),
                 onConfirm: () => {
                   setConfirmConfig((c) => ({ ...c, isOpen: false }));
                   config.onConfirm();
@@ -2347,7 +2369,7 @@ export default function App() {
             onOpenArticleInReader={handleOpenArticleInReader}
             onClearAllArticles={handleClearAllArticles}
             onDeleteArticle={handleDeleteArticle}
-            onNavigateToTab={(tab) => setCurrentTab(tab)}
+            onNavigateToTab={navigateToTab}
             onUpdateTermCategory={handleUpdateTermCategory}
             onBatchUpdateTermsCategory={handleBatchUpdateTermsCategory}
             onAddCategory={handleAddCategory}
@@ -2360,7 +2382,7 @@ export default function App() {
                 title: config.title,
                 message: config.message,
                 type: config.type || 'warning',
-                confirmText: config.confirmText || '確定',
+                confirmText: config.confirmText || translate(settingsRef.current.lang, 'common.confirm'),
                 onConfirm: () => {
                   setConfirmConfig((c) => ({ ...c, isOpen: false }));
                   config.onConfirm();
@@ -2391,7 +2413,7 @@ export default function App() {
             activeStudyQuestion={activeStudyQuestion}
             activeInspectedWord={null}
             onAddWords={handleAddWords}
-            onNavigateToTab={(tab) => setCurrentTab(tab)}
+            onNavigateToTab={navigateToTab}
             onOpenAdd={() => {
               setAddModalInitialTerm('');
               setAddModalInitialCategory(undefined);
@@ -2417,7 +2439,7 @@ export default function App() {
           activeStudyQuestion={activeStudyQuestion}
           activeInspectedWord={null}
           onAddWords={handleAddWords}
-          onNavigateToTab={(tab) => setCurrentTab(tab)}
+          onNavigateToTab={navigateToTab}
           onOpenAdd={() => {
             setAddModalInitialTerm('');
             setAddModalInitialCategory(undefined);
@@ -2431,7 +2453,7 @@ export default function App() {
       {/* Mobile Bottom Navigation */}
       <MobileNav
         currentTab={currentTab}
-        setTab={setCurrentTab}
+        setTab={navigateToTab}
         dueCount={dueWordsCount}
       />
 
@@ -2512,6 +2534,8 @@ export default function App() {
             onLogin={handleGoogleLogin}
             onLogout={handleLogout}
             onLinkGoogle={handleLinkGoogle}
+            onRestoreDefaultArticles={handleRestoreDefaultArticles}
+            missingDefaultArticlesCount={missingDefaultArticlesCount}
             onSyncCloud={handleManualSync}
             onPullCloud={handlePullFromCloud}
             onExportJSON={handleExportJSON}
@@ -2528,6 +2552,35 @@ export default function App() {
             isOpen={!!cambridgeWord}
             onClose={() => setCambridgeWord(null)}
             lang={settings.cambridgeLang ?? 'en'}
+          />
+        )}
+
+        {isCatManagerOpen && (
+          <CategoryManagerModal
+            isOpen={isCatManagerOpen}
+            onClose={() => setIsCatManagerOpen(false)}
+            categories={settings.customCategories ?? []}
+            words={words}
+            onAddCategory={handleAddCategory}
+            onRenameCategory={handleRenameCategory}
+            onDeleteCategory={handleDeleteCategory}
+            onMergeCategory={async (source, target) => {
+              const { movedTerms } = await executeSafeCategoryMerge({
+                sourceCategory: source,
+                targetCategory: target,
+                words: wordsRef.current,
+                onBatchUpdateTermsCategory: handleBatchUpdateTermsCategory,
+                onDeleteCategory: handleDeleteCategory
+              });
+              if (selectedListCategory === source) setSelectedListCategory(target);
+              showToast(
+                translate(settingsRef.current.lang, 'toast.category_merged', {
+                  from: source,
+                  to: target,
+                  count: movedTerms.length
+                })
+              );
+            }}
           />
         )}
       </Suspense>

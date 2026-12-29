@@ -11,12 +11,7 @@ import {
   ArrowRight,
   Flame,
   Calendar,
-  RefreshCw,
-  Sun,
-  Moon,
-  Settings,
-  ChevronDown,
-  ChevronUp
+  RefreshCw
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { Word, DailyStats, AppSettings, ViewTab, Article } from '../types';
@@ -32,12 +27,17 @@ import {
 } from '../utils/categoryHelpers';
 import { HomeConfig } from '../utils/homeConfig';
 import {
+  DAILY_HANDWRITTEN_NOTES,
+  DAILY_NOTEBOOK_QUOTES,
+  getDailyHomeTheme
+} from '../utils/dailyTheme';
+import {
   Badge,
   EmptyState,
   WashiTape,
   BrushUnderline,
   BotanicalSprig,
-  CoffeeDoodle,
+  DailyMarginalia,
   HandDrawnHeart,
   CurvedArrow
 } from './ui';
@@ -66,15 +66,7 @@ interface HomeViewProps {
   onStudyCategory?: (category: string) => void;
   onActiveStudyQuestionChange?: (q: ActiveStudyQuestion | null) => void;
   onRecordQuizActivity?: () => void;
-  showProgress?: boolean;
-  onToggleProgress?: () => void;
 }
-
-const QUOTE_KEYS = [
-  { text: 'home.quote_0_text', author: 'home.quote_0_author' },
-  { text: 'home.quote_1_text', author: 'home.quote_1_author' },
-  { text: 'home.quote_2_text', author: 'home.quote_2_author' }
-] as const;
 
 export const HomeView: React.FC<HomeViewProps> = ({
   words,
@@ -88,37 +80,45 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onStartAIChat,
   onSendToDockedAI,
   onToggleStarTerm,
-  onOpenSettings,
-  onUpdateSettings,
   onAddCategory,
-  homeConfig,
-  onUpdateHomeConfig,
-  onStudyCategory,
-  showProgress: controlledShowProgress,
-  onToggleProgress
+  onStudyCategory
 }) => {
   const { t, lang, formatDate } = useI18n();
   const [query, setQuery] = useState('');
-  const [localShowProgress, setLocalShowProgress] = useState(false);
   const [recentCatFilter, setRecentCatFilter] = useState<string>('all');
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
   const [createdStarterCat, setCreatedStarterCat] = useState<string | null>(null);
-  const [quoteIdx, setQuoteIdx] = useState(0);
+  const [quoteOffset, setQuoteOffset] = useState(0);
+  const [todayDateStr, setTodayDateStr] = useState(() => getLocalDateString());
 
-  const showProgress =
-    controlledShowProgress !== undefined ? controlledShowProgress : localShowProgress;
-  const toggleProgress = () => {
-    if (onToggleProgress) onToggleProgress();
-    else setLocalShowProgress((v) => !v);
-  };
+  React.useEffect(() => {
+    const syncDate = () => {
+      const next = getLocalDateString();
+      setTodayDateStr((prev) => {
+        if (prev !== next) {
+          setQuoteOffset(0);
+          return next;
+        }
+        return prev;
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncDate();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  const dailyTheme = useMemo(() => getDailyHomeTheme(todayDateStr), [todayDateStr]);
+  const activeQuote =
+    DAILY_NOTEBOOK_QUOTES[(dailyTheme.quoteIndex + quoteOffset) % DAILY_NOTEBOOK_QUOTES.length];
+  const activeHandNote = DAILY_HANDWRITTEN_NOTES[dailyTheme.noteIndex];
 
   const uid = user?.uid;
   const activeCaptureCat = loadLastCategory(uid);
 
-  const todayStr = getLocalDateString();
+  const todayStr = todayDateStr;
   const todayStat = dailyStats?.[todayStr] || { added: 0, reviewed: 0, quizzes: 0 };
-  const dailyGoalTarget = homeConfig?.dailyGoalTarget ?? 15;
-  const dailyDone = (todayStat.reviewed || 0) + (todayStat.added || 0);
 
   // Greeting by local hour (4 periods incl. late night 23–04)
   const greeting = useMemo(() => {
@@ -200,22 +200,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return streak;
   }, [dailyStats]);
 
-  // Unique mastery distribution
-  const masteryCounts = useMemo(() => {
-    const map = new Map<string, number>();
-    words.forEach((w) => {
-      const k = (w.term || '').trim().toLowerCase();
-      if (!k) return;
-      const lvl = Math.min(3, Math.max(0, w.level || 0));
-      if (!map.has(k) || lvl < map.get(k)!) map.set(k, lvl);
-    });
-    const counts = [0, 0, 0, 0];
-    map.forEach((lvl) => {
-      counts[lvl]++;
-    });
-    return counts;
-  }, [words]);
-
   // Search matches (EN term + ZH/EN definition)
   const searchMatches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -286,7 +270,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
-  const activeQuote = QUOTE_KEYS[quoteIdx % QUOTE_KEYS.length];
   const starterCategories = useMemo(
     () => ['The Bear / S1', 'Friends', lang === 'en' ? 'Daily Slang' : '日常口語'],
     [lang]
@@ -306,34 +289,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="inline-flex items-center gap-1.5 px-3 min-h-[32px] rounded-full bg-surface-elevated border border-border-subtle text-xs font-medium text-ink shadow-sm tabular-nums whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => setTab('progress')}
+            aria-label={t('progress.open_progress_aria')}
+            title={t('progress.open_progress_aria')}
+            className="inline-flex items-center gap-1.5 px-3 min-h-[44px] sm:min-h-[32px] rounded-full bg-surface-elevated border border-border-subtle hover:border-accent hover:bg-surface-hover text-xs font-medium text-ink shadow-sm tabular-nums whitespace-nowrap transition cursor-pointer"
+          >
             <Flame className="w-3.5 h-3.5 text-accent shrink-0" />
             <span>{t('home.streak_pill', { days: streakDays })}</span>
-          </span>
-
-          {onUpdateSettings && (
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ darkMode: !settings.darkMode })}
-              aria-label={settings.darkMode ? t('nav.light_mode') : t('nav.dark_mode')}
-              title={settings.darkMode ? t('nav.light_mode') : t('nav.dark_mode')}
-              className="hidden lg:inline-flex w-8 h-8 rounded-full items-center justify-center text-ink-secondary hover:bg-surface-hover hover:text-ink transition cursor-pointer"
-            >
-              {settings.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          )}
-
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label={t('nav.settings')}
-              title={t('nav.settings')}
-              className="hidden lg:inline-flex w-8 h-8 rounded-full items-center justify-center text-ink-secondary hover:bg-surface-hover hover:text-ink transition cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          )}
+          </button>
 
           <button
             type="button"
@@ -403,7 +368,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               />
             </svg>
           </div>
-          <CoffeeDoodle className="w-11 h-10 sm:w-14 sm:h-12 shrink-0" />
+          <DailyMarginalia
+            id={dailyTheme.doodleId}
+            className="w-11 h-10 sm:w-14 sm:h-12 shrink-0"
+          />
         </div>
       </section>
 
@@ -569,10 +537,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <section className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2">
         {/* Left: TODAY'S REVIEW */}
         <div className="md:col-span-7 vm-journal-card relative pt-6 pb-5 px-5 flex flex-col justify-between overflow-visible">
-          {/* Terracotta Washi Tape */}
+          {/* Daily Washi Tape */}
           <WashiTape
-            variant="terracotta"
-            className="absolute -top-2.5 left-1/2 -translate-x-1/2 w-24 h-6 -rotate-3 z-10"
+            variant={dailyTheme.washiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-24 h-6 ${dailyTheme.washiRotateClass} z-10`}
           />
 
           {/* Botanical sprig inside right side (clear of Preview all link) */}
@@ -719,9 +687,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="md:col-span-5 vm-quote-card relative p-5 flex flex-col justify-between min-h-[196px]">
           <button
             type="button"
-            onClick={() => setQuoteIdx((i) => (i + 1) % QUOTE_KEYS.length)}
-            aria-label="Next quote"
-            title="Next quote"
+            onClick={() => setQuoteOffset((i) => (i + 1) % DAILY_NOTEBOOK_QUOTES.length)}
+            aria-label={t('home.next_quote')}
+            title={t('home.next_quote')}
             className="absolute top-3.5 right-3.5 p-1 rounded-full hover:bg-surface-hover/60 transition cursor-pointer"
           >
             <HandDrawnHeart className="w-6 h-6" />
@@ -729,11 +697,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div className="space-y-2.5 pr-7 pt-1">
             <blockquote className="font-serif text-[20px] sm:text-[22px] font-medium text-ink leading-[1.32]">
-              “{t(activeQuote.text)}”
+              “{lang === 'en' ? activeQuote.textEn : activeQuote.textZh}”
             </blockquote>
             <div className="relative inline-block">
               <cite className="not-italic text-[13px] font-medium text-ink-secondary">
-                — {t(activeQuote.author)}
+                — {activeQuote.author}
               </cite>
               <span
                 aria-hidden="true"
@@ -744,104 +712,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div className="flex items-center gap-2 pt-4">
             <span className="font-hand text-[19px] text-ink-secondary leading-none">
-              {t('home.quote_caption')}
+              {lang === 'en' ? activeHandNote.en : activeHandNote.zh}
             </span>
             <CurvedArrow className="w-7 h-4 shrink-0" />
           </div>
         </div>
       </section>
-
-      {/* ── Collapsible Progress & Mastery Strip ── */}
-      {totalUnique > 0 && showProgress && (
-        <section className="vm-journal-card p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-5 animate-enter">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-ink-secondary">
-                {t('home.daily_goal_label')}
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="tabular-nums text-ink font-medium">
-                  {t('home.daily_goal_progress', { done: dailyDone, target: dailyGoalTarget })}
-                </span>
-                {onUpdateHomeConfig && homeConfig && (
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateHomeConfig({
-                          ...homeConfig,
-                          dailyGoalTarget: Math.max(5, dailyGoalTarget - 5)
-                        })
-                      }
-                      className="vm-btn-secondary w-6 h-6 text-xs"
-                    >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateHomeConfig({
-                          ...homeConfig,
-                          dailyGoalTarget: Math.min(500, dailyGoalTarget + 5)
-                        })
-                      }
-                      className="vm-btn-secondary w-6 h-6 text-xs"
-                    >
-                      +
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="h-2.5 rounded-full bg-surface-active overflow-hidden">
-              <div
-                className="h-full bg-accent transition-all"
-                style={{
-                  width: `${Math.min(100, Math.round((dailyDone / Math.max(1, dailyGoalTarget)) * 100))}%`
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-ink-secondary">
-              {t('home.mastery_label')}
-            </div>
-            <div className="h-2.5 rounded-full bg-surface-active overflow-hidden flex">
-              <div
-                className="bg-ink-muted/40 h-full"
-                style={{ width: `${(masteryCounts[0] / totalUnique) * 100}%` }}
-              />
-              <div
-                className="bg-warn h-full"
-                style={{ width: `${(masteryCounts[1] / totalUnique) * 100}%` }}
-              />
-              <div
-                className="bg-accent h-full"
-                style={{ width: `${(masteryCounts[2] / totalUnique) * 100}%` }}
-              />
-              <div
-                className="bg-success-solid h-full"
-                style={{ width: `${(masteryCounts[3] / totalUnique) * 100}%` }}
-              />
-            </div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-muted tabular-nums">
-              <span>
-                {t('level.0')}: {masteryCounts[0]}
-              </span>
-              <span>
-                {t('level.1')}: {masteryCounts[1]}
-              </span>
-              <span>
-                {t('level.2')}: {masteryCounts[2]}
-              </span>
-              <span>
-                {t('level.3')}: {masteryCounts[3]}
-              </span>
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* ── Recent words Editorial Table / Starter Notebook when 0 words ── */}
       <section className="space-y-2.5 pt-1">
@@ -867,20 +743,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
-            {totalUnique > 0 && (
-              <button
-                type="button"
-                onClick={toggleProgress}
-                className="inline-flex items-center gap-1 text-xs font-medium text-ink-muted hover:text-ink transition cursor-pointer"
-              >
-                <span>{t('home.progress_toggle')}</span>
-                {showProgress ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setTab('list')}

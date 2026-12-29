@@ -74,7 +74,7 @@ export interface AppSettings {
   srsDecayEnabled?: boolean;
 }
 
-export type ViewTab = 'home' | 'review' | 'quiz' | 'list' | 'settings' | 'reader' | 'ai';
+export type ViewTab = 'home' | 'review' | 'quiz' | 'list' | 'settings' | 'reader' | 'ai' | 'progress';
 
 export type CEFRLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 export type ArticleCategory = 'Tech' | 'Science' | 'Story' | 'News' | 'Business' | 'Daily' | 'Custom';

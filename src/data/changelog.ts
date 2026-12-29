@@ -9,6 +9,7 @@ export interface ChangelogEntry {
   date: string;       // YYYY-MM-DD
   type: 'feat' | 'fix' | 'improve' | 'breaking';
   changes: string[];  // 繁體中文說明
+  changesEn?: string[]; // Optional English summary (latest 5 releases)
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
@@ -23,6 +24,14 @@ export const CHANGELOG: ChangelogEntry[] = [
       '🏷️ 多義詞批次標準化、分類計數統一與文章詞彙聯動：修復 handleBatchStandardizeWords 僅依 term 比對導致同字不同詞性釋義互相覆蓋的缺陷（改採 id ➔ term + pos ➔ 單一釋義 term 順序）；統一全系統（單字庫、分類管理、學習中心）以「不重複單字（unique term）」計算分類數量並正規化未分類標籤；刪除、清空或重命名單字時自動同步清理與更新文章內已標記的 savedWordTerms。',
       '📦 設定頁資料備份還原與擴充套件自動同步：於設定彈窗新增「資料備份與匯入 / 匯出」面板，支援完整 JSON 備份匯出、8 欄含分類 CSV 匯出，以及相容 Chrome 擴充套件頂層陣列格式之 JSON 還原與批次解析；擴充套件（extension/background.js）點擊同步開啟新分頁時自動監聽載入完成並推送單字。',
       '🛡️ 生產環境級 Firestore 安全規則（firestore.rules）與閱讀體驗優化：重構為預設全拒絕、嚴格 per-UID 權限驗證與欄位型別/長度/範圍校驗（涵蓋 data、words、articles 子集合並禁止寫入 geminiApiKey）；同時優化語音合成（tts.ts 支援中英雙語發音、Markdown 符號清理與中斷狀態回呼）及內建精選文章繁體中文測驗詳解。'
+    ],
+    changesEn: [
+      '☁️ Cross-device cloud sync & anti-resurrection: Added lastSyncedAt reconciliation and mergeArticleRecords so deleted words and articles do not reappear on login; cloud stats now overwrite cleanly and article changes sync immediately to Firestore.',
+      '🔐 Stronger privacy & per-account isolation: Excluded geminiApiKey from cloud sync and JSON exports; signOut() clears UID-scoped caches; isolated word/sentence caches, daily goal, pomodoro, and list sort per UID.',
+      '🧠 More accurate SRS & study stats: Fixed manual level upgrades being downgraded by small intervals, reset nextReview on SRS decay to prevent repeated deductions, eliminated double-counted review stats, and added a due-only toggle.',
+      '🏷️ Polysemy standardization & consistent counts: Matched multi-sense edits by id -> term+pos -> single term, unified unique-term category counts, and kept article savedWordTerms in sync on word deletion or rename.',
+      '📦 Backup restore & extension auto-sync: Added JSON/CSV backup export and JSON import supporting Chrome extension payloads; extension background sync now waits for tab load before pushing words.',
+      '🛡️ Hardened Firestore rules & reading polish: Enforced default-deny per-UID validation across data/words/articles and improved bilingual TTS playback.'
     ]
   },
   {
@@ -39,6 +48,15 @@ export const CHANGELOG: ChangelogEntry[] = [
       '🛠️ 字庫確定性智慧整理中心（Smart Library Toolkit）：將單字庫維護自對話指令獨立為確定性操作面板，提供「未分類單字 AI 智慧歸類（預覽領域分類後一鍵套用）」、「補齊缺漏英英釋義與例句」與「重複單字合併去重」，操作直觀防誤觸。',
       '🧭 輕量化隨身情境助教（Contextual Copilot）：重構全域懸浮助教，具備實時畫面感知能力（自動鎖定複習題型、閱讀文章或單字詳情，提供一鍵情境解析快捷鍵）；於進入 AI 主工作台時自動隱藏，介面輕快不重疊。',
       '⚡ 後端 Gemini 備援鏈升級：優先調用最新世代官方模型（gemini-3.8-flash、gemini-3.5-flash-lite、gemini-3.1-flash-lite、gemini-4-argon），確保回應極速穩定。'
+    ],
+    changesEn: [
+      '🚀 Task-Isolated AI Engine: Replaced over 3,400 lines of legacy monolithic schema/regex routing with clean task-isolated modules.',
+      '💬 AI Tutor: Focused grammar, translation, nuance explanations, follow-up suggestion chips, and on-demand word cards.',
+      '🔬 Word X-Ray: Deep breakdown with IPA, CEFR level, etymology, memory hook, collocations, synonym nuances, word family, and examples.',
+      '✍️ Writing Clinic: Error diagnostics plus corrected, natural native, and CEFR C1 rewrites with upgraded vocabulary.',
+      '🧪 Vocab Workshop: Generates custom topic packs while skipping words already in your library.',
+      '🎯 Quiz Coach & Smart Library Toolkit: Contextual 4-question drills from weak words plus deterministic auto-categorize, enrich, and dedupe panels.',
+      '🧭 Contextual Copilot: Floating screen-aware assistant that hides automatically inside the full AI studio.'
     ]
   },
   {
@@ -53,6 +71,13 @@ export const CHANGELOG: ChangelogEntry[] = [
       '🎯 學習中心、單字庫與首頁互動體驗修復：修正測驗開啟「自動下一題」時最後一題因閉包過期（Stale Closure）少算分數與未更新熟練度的問題；修復單字詳情彈窗（WordDetailModal）編輯或刪除單一詞性後即時反應最新狀態；修正批量標準化進度條 0-based 索引顯示。',
       '🛡️ 設定頁面防誤觸升級（進階選項收合與 API 金鑰鎖定保護）：將「雲端同步手動管理（推播本機 / 重新拉取）」與「Google Gemini API Key 配置」移入預設收合的「進階選項」區塊，並為 API Key 加上雙重鎖定機制（需點擊「解鎖修改」並按「儲存並鎖定」才會變更，清除時具備二次確認防呆），徹底杜絕日常瀏覽設定或瀏覽器自動填入時意外改動金鑰與觸發全量同步。',
       '🌐 全新推出 Microsoft Edge 專屬擴充功能（extension-edge）與 Chrome 套件升級：新增支援 Edge 側邊欄（Side Panel）常駐模式與即時儲存監聽同步的 Edge 擴充套件；全面升級擴充功能查詞管線與單字庫「新增單字」一致（第 1 優先：直連檢索劍橋英漢辭典 ➔ 第 2 優先：若劍橋未收錄則由 Gemini AI 智能解析 ➔ 第 3 優先：雙語辭典備援），支援來源標籤徽章、一詞多義複選收錄、單字變形識別與錯字建議。'
+    ],
+    changesEn: [
+      '☁️ Sync stability & race-condition fixes: Fixed cloudArticles ReferenceError, serialized cloudSyncQueue writes, and added incremental upserts.',
+      '🔐 Multi-account local isolation & cache cap: Scoped HomeConfig, Reader, and AI caches by UID with a 300-entry limit.',
+      '🕒 Local timezone dates: Introduced getLocalDateString() to fix midnight streak/export boundary offsets.',
+      '🤖 Security & POS accuracy: Added SSRF guards on URL fetch, fixed POS normalization order, and upgraded API key lock protection.',
+      '🌐 Edge extension & Chrome sync: Added Microsoft Edge side-panel extension with unified lookup pipeline.'
     ]
   },
   {
@@ -65,6 +90,11 @@ export const CHANGELOG: ChangelogEntry[] = [
       '⚡ 全新雲端同步診斷與雙向操作面板：於設定中升級「帳號與跨裝置同步」面板，即時呈現本機單字量、連線狀態，並提供「立即同步至雲端 (推播本機)」與「重新拉取 (自雲端載入)」雙向按鈕，搭配同步進度指示與精確的成功/失敗 Toast 提示。',
       '🔒 內建標準 Firestore 安全性規則 (firestore.rules)：提供專案級 Firestore 隔離規則，保障 users/{userId}/{document=**} 完整授權子集合讀寫，杜絕 Firebase Permission Denied。',
       '🏷️ 正式升級版本號至 v1.7.7：回應使用者對於版本號連續顯示為 1.7.6 之疑問，規範未來每次修復與功能更新皆獨立遞增版本號與日誌條目。'
+    ],
+    changesEn: [
+      '☁️ Fixed empty mobile sync caused by undefined Firestore fields; sanitized payloads before write.',
+      '🔄 Automatic cloud backfill when cloud library is empty and unique ID validation for every word.',
+      '⚡ Upgraded Settings sync panel with local word count and manual Push/Pull controls.'
     ]
   },
   {
@@ -78,6 +108,12 @@ export const CHANGELOG: ChangelogEntry[] = [
       '🧹 徹底清除登出記憶體殘留與單字學習計數：修復登出時 wordsRef 未同步清空可能引發的跨帳號單字殘留問題；補齊單字卡/測驗單題即時複習之每日學習次數（recordActivity）累加與雲端寫入，打卡與複習進度即時可見。',
       '🎯 新增單字分類快速連續輸入體驗：新增單字彈窗智慧保留使用者在當前操作中選取的單字分類，便於連續新增同領域單字，頁面重新整理後自動還原為「未分類 (預設)」，操作流暢不卡手。',
       '📋 剪貼簿偵測介面微型化優化：將原本佔用頂部版面的大型剪貼簿提示橫幅，精簡重構為位於單字輸入框右下角的精緻橘色快速貼上按鈕，大幅釋放視覺空間並保留一鍵貼上之便捷性。'
+    ],
+    changesEn: [
+      '📕 Fixed Cambridge scraper misparsing missing-word suggestion pages; cleanly falls back to Gemini AI.',
+      '🛡️ Added defensive definition filtering on frontend and backend caches.',
+      '🔄 Improved two-way cloud sync alignment so freshly added local words are not overwritten.',
+      '🎯 Preserved selected category during consecutive adds and compacted clipboard paste trigger.'
     ]
   },
   {

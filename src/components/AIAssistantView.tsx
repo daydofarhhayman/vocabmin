@@ -36,6 +36,8 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { buildAIStudyContextStats } from '../utils/aiContext';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { AILoadingStatus } from './AILoadingStatus';
+import { useI18n } from '../i18n';
+import { WashiTape } from './ui';
 
 interface AIAssistantViewProps {
   userUid?: string | null;
@@ -145,16 +147,13 @@ interface SmartCategoryGroup {
   reasonZh: string;
 }
 
+const DEFAULT_TUTOR_WELCOME_ID = 'welcome-v2';
+
 const DEFAULT_TUTOR_WELCOME: TutorMessage = {
-  id: 'welcome-v2',
+  id: DEFAULT_TUTOR_WELCOME_ID,
   role: 'model',
-  content:
-    '您好！我是全新升級的 **VocabMin AI 語言學習智囊**。\n\n為了協助您系統化精進字彙與寫作，我提供六大實用 AI 模組：\n- **💬 智慧家教**：解答任何英文文法、句型結構、翻譯與語感問題\n- **🔬 單字 X 光室**：一鍵拆解字根字首、母語搭配詞、近義詞比較與記憶口訣\n- **✍️ 寫作潤飾門診**：中式英文診斷 + 母語自然版 / C1 高階學術版三階改寫\n- **🧪 主題生詞工坊**：依考試或情境量身打造專屬單字包，自動過濾已學單字\n- **🎯 弱點隨堂考官**：直接從您的待複習單字即時生成情境克漏字特訓\n- **🛠️ 字庫智慧整理**：未分類單字智慧歸類、缺漏釋義補齊與重複合併去重',
-  followUpSuggestions: [
-    '分辨 affect 與 effect 的用法差異',
-    '商業書信中「期待您的回覆」有哪些道地說法？',
-    '過去完成式與現在完成式怎麼區分？'
-  ]
+  content: '',
+  followUpSuggestions: []
 };
 
 export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
@@ -174,6 +173,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   onAddCategory,
   onRecordQuizActivity
 }) => {
+  const { t, lang } = useI18n();
   const tutorAbortRef = useRef<AbortController | null>(null);
   const xrayAbortRef = useRef<AbortController | null>(null);
   const clinicAbortRef = useRef<AbortController | null>(null);
@@ -301,7 +301,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   // ==========================================================================
   // 4. VOCAB WORKSHOP STATE
   // ==========================================================================
-  const [workshopTopic, setWorkshopTopic] = useState('TOEIC 商務談判與職場溝通');
+  const [workshopTopic, setWorkshopTopic] = useState(() => t('aiStudio.workshop_default_topic'));
   const [workshopLevel, setWorkshopLevel] = useState<'A2' | 'B1' | 'B2' | 'C1' | 'C2'>('B2');
   const [workshopCount, setWorkshopCount] = useState<number>(6);
   const [isWorkshopLoading, setIsWorkshopLoading] = useState(false);
@@ -317,7 +317,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   // 5. QUIZ COACH STATE
   // ==========================================================================
   const [quizSourceMode, setQuizSourceMode] = useState<'library' | 'custom'>('library');
-  const [customQuizTopic, setCustomQuizTopic] = useState('CEFR B2 核心高頻字彙');
+  const [customQuizTopic, setCustomQuizTopic] = useState(() => t('aiStudio.quiz_default_topic'));
   const [isQuizLoading, setIsQuizLoading] = useState(false);
   const [quizTitle, setQuizTitle] = useState('');
   const [quizCoachIntro, setQuizCoachIntro] = useState('');
@@ -455,19 +455,19 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.error || 'AI 服務暫時無回應');
+        throw new Error(data.error || t('aiStudio.err_no_response'));
       }
 
       const replyText = typeof data.reply === 'string' ? data.reply.trim() : '';
       const recWords = Array.isArray(data.recommendedWords) ? data.recommendedWords : [];
       if (!replyText && recWords.length === 0) {
-        throw new Error(data.error || 'AI 未回傳有效內容，請稍後重試。');
+        throw new Error(data.error || t('aiStudio.err_empty_content'));
       }
 
       const modelMsg: TutorMessage = {
         id: `m-${Date.now()}`,
         role: 'model',
-        content: replyText || '以下為您整理的相關單字：',
+        content: replyText || t('aiStudio.err_fallback_words'),
         recommendedWords: recWords,
         followUpSuggestions: Array.isArray(data.followUpSuggestions) ? data.followUpSuggestions : []
       };
@@ -480,7 +480,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
         {
           id: `err-${Date.now()}`,
           role: 'model',
-          content: `⚠️ **連線或金鑰提示**：${err.message || '請檢查網路連線或至右上角「設定」確認您的 Gemini API Key。'}`,
+          content: `⚠️ **${t('aiStudio.err_conn_prefix')}**: ${err.message || t('aiStudio.err_conn_hint')}`,
           isError: true
         }
       ]);
@@ -513,6 +513,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'word_xray',
+            uiLang: settings?.lang || lang,
             targetWord: wordToAnalyze,
             contextSentence: xrayContext.trim()
           })
@@ -521,12 +522,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.xray) {
-        throw new Error(data.error || '無法剖析該單字，請稍後再試');
+        throw new Error(data.error || t('aiStudio.xray_err'));
       }
       setXrayResult(data.xray);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      setXrayError(err.message || '剖析失敗，請確認 API Key 設定');
+      setXrayError(err.message || t('aiStudio.xray_err_key'));
     } finally {
       if (xrayAbortRef.current === controller) {
         setIsXrayLoading(false);
@@ -555,6 +556,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'writing_clinic',
+            uiLang: settings?.lang || lang,
             writingText: text,
             writingGoal: clinicGoal
           })
@@ -563,12 +565,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.clinic) {
-        throw new Error(data.error || '寫作門診分析失敗，請稍後再試');
+        throw new Error(data.error || t('aiStudio.clinic_err'));
       }
       setClinicResult(data.clinic);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      setClinicError(err.message || '分析失敗，請確認 API Key 設定');
+      setClinicError(err.message || t('aiStudio.clinic_err_key'));
     } finally {
       if (clinicAbortRef.current === controller) {
         setIsClinicLoading(false);
@@ -598,6 +600,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'vocab_workshop',
+            uiLang: settings?.lang || lang,
             workshopTopic: topic,
             workshopLevel,
             workshopCount,
@@ -608,12 +611,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.workshop) {
-        throw new Error(data.error || '生成主題單字失敗，請稍後再試');
+        throw new Error(data.error || t('aiStudio.workshop_err'));
       }
       setWorkshopResult(data.workshop);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      setWorkshopError(err.message || '生成失敗，請確認 API Key 設定');
+      setWorkshopError(err.message || t('aiStudio.workshop_err_key'));
     } finally {
       if (workshopAbortRef.current === controller) {
         setIsWorkshopLoading(false);
@@ -648,6 +651,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'quiz_coach',
+            uiLang: settings?.lang || lang,
             quizWords: quizSourceMode === 'library' && candidateWords.length >= 2 ? candidateWords : [],
             userPrompt: quizSourceMode === 'custom' || candidateWords.length < 2 ? customQuizTopic : ''
           })
@@ -656,14 +660,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.quiz || !Array.isArray(data.quiz.questions)) {
-        throw new Error(data.error || '生成特訓題目失敗');
+        throw new Error(data.error || t('aiStudio.quiz_err'));
       }
-      setQuizTitle(data.quiz.quizTitle || 'AI 弱點實戰隨堂特訓');
+      setQuizTitle(data.quiz.quizTitle || t('aiStudio.quiz_default_title'));
       setQuizCoachIntro(data.quiz.coachIntroZh || '');
       setQuizQuestions(data.quiz.questions);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      setQuizError(err.message || '無法產生隨堂測驗，請檢查設定');
+      setQuizError(err.message || t('aiStudio.quiz_err_key'));
     } finally {
       if (quizAbortRef.current === controller) {
         setIsQuizLoading(false);
@@ -691,6 +695,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'smart_categorize',
+            uiLang: settings?.lang || lang,
             existingWordsSummary: uncategorizedWords.slice(0, 45).map((w) => ({
               term: w.term,
               pos: w.pos,
@@ -705,12 +710,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.categorization) {
-        throw new Error(data.error || '智慧分類分析失敗');
+        throw new Error(data.error || t('aiStudio.toolkit_cat_err'));
       }
       setCategoryPlan(data.categorization);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      setToolkitStatusMsg(`⚠️ ${err.message || '分析失敗'}`);
+      setToolkitStatusMsg(`⚠️ ${err.message || t('aiStudio.toolkit_analysis_err')}`);
     } finally {
       if (toolkitAbortRef.current === controller) {
         setIsCategorizing(false);
@@ -724,7 +729,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     setAppliedCategoryGroups((prev) => ({ ...prev, [group.category]: true }));
     const actualCat = res?.category || group.category;
     const count = res?.affectedCount ?? group.terms.length;
-    setToolkitStatusMsg(`✅ 已將 ${count} 個單字歸類至「${actualCat}」！`);
+    setToolkitStatusMsg(`✅ ${t('aiStudio.toolkit_cat_applied_one', { count, cat: actualCat })}`);
   };
 
   const handleApplyAllCategoryGroups = async () => {
@@ -749,7 +754,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
     }
 
     setAppliedCategoryGroups(nextMap);
-    setToolkitStatusMsg(`✅ 已成功套用分類規劃（共更新 ${totalApplied} 個單字）！`);
+    setToolkitStatusMsg(`✅ ${t('aiStudio.toolkit_cat_applied_all', { count: totalApplied })}`);
   };
 
   const handleBatchEnrichMissing = async () => {
@@ -757,7 +762,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       (w) => !w.defEn || !w.ex || !w.def || w.def.trim().toLowerCase() === w.term.trim().toLowerCase()
     );
     if (incompleteWords.length === 0) {
-      const msg = '✨ 所有單字皆已具備完整中英釋義與例句，無需補齊！';
+      const msg = `✨ ${t('aiStudio.toolkit_enrich_clean')}`;
       setEnrichStatusMsg(msg);
       setToolkitStatusMsg(msg);
       return;
@@ -776,6 +781,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            uiLang: settings?.lang || lang,
             words: incompleteWords.slice(0, 25)
           })
         },
@@ -783,15 +789,15 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !Array.isArray(data.words)) {
-        throw new Error(data.error || '補齊失敗');
+        throw new Error(data.error || t('aiStudio.toolkit_enrich_err'));
       }
       onBatchStandardizeWords(data.words);
-      const msg = `✅ 已成功為 ${data.words.length} 筆單字補齊英英釋義與例句！`;
+      const msg = `✅ ${t('aiStudio.toolkit_enrich_done', { count: data.words.length })}`;
       setEnrichStatusMsg(msg);
       setToolkitStatusMsg(msg);
     } catch (err: any) {
       if (isAbortError(err)) return;
-      const msg = `⚠️ ${err.message || '補齊過程發生錯誤'}`;
+      const msg = `⚠️ ${err.message || t('aiStudio.toolkit_enrich_err_generic')}`;
       setEnrichStatusMsg(msg);
       setToolkitStatusMsg(msg);
     } finally {
@@ -810,38 +816,38 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   }[] = [
     {
       id: 'tutor',
-      label: '智慧家教',
-      sub: '文法・翻譯・精準問答',
+      label: t('aiStudio.tab_tutor'),
+      sub: t('aiStudio.tab_tutor_sub'),
       icon: <Bot className="w-4 h-4" />
     },
     {
       id: 'xray',
-      label: '單字 X 光室',
-      sub: '字根・搭配詞・近義辨析',
+      label: t('aiStudio.tab_xray'),
+      sub: t('aiStudio.tab_xray_sub'),
       icon: <Microscope className="w-4 h-4" />
     },
     {
       id: 'clinic',
-      label: '寫作潤飾門診',
-      sub: '去中式英文・三階改寫',
+      label: t('aiStudio.tab_clinic'),
+      sub: t('aiStudio.tab_clinic_sub'),
       icon: <PenTool className="w-4 h-4" />
     },
     {
       id: 'workshop',
-      label: '主題生詞工坊',
-      sub: '情境詞包・一鍵收錄',
+      label: t('aiStudio.tab_workshop'),
+      sub: t('aiStudio.tab_workshop_sub'),
       icon: <Layers className="w-4 h-4" />
     },
     {
       id: 'quiz',
-      label: '弱點隨堂考官',
-      sub: '個人字庫實戰出題',
+      label: t('aiStudio.tab_quiz'),
+      sub: t('aiStudio.tab_quiz_sub'),
       icon: <Target className="w-4 h-4" />
     },
     {
       id: 'toolkit',
-      label: '字庫智慧整理',
-      sub: 'AI 自動分類・補齊釋義',
+      label: t('aiStudio.tab_toolkit'),
+      sub: t('aiStudio.tab_toolkit_sub'),
       icon: <Wrench className="w-4 h-4" />,
       badge: uncategorizedWords.length > 0 ? uncategorizedWords.length : undefined
     }
@@ -850,7 +856,11 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-16 md:pb-12 pt-1 sm:pt-2 animate-enter">
       {/* Studio Hero Header & Mode Switcher — compact single-row strip on mobile (新A) */}
-      <div className="vm-card p-3 sm:p-5 mb-3 sm:mb-5">
+      <div className="vm-journal-card relative p-3 sm:p-5 mb-3 sm:mb-5">
+        <WashiTape
+          variant="terracotta"
+          className="hidden sm:block absolute -top-2.5 right-10 w-20 h-5 rotate-2"
+        />
         <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
           <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
             <img
@@ -865,14 +875,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="font-serif text-base sm:text-xl font-semibold text-ink truncate">
-                  AI 語言學習工作台
+                  {t('aiStudio.hero_title')}
                 </h1>
                 <span className="hidden sm:inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md bg-accent-soft text-accent-text border border-[var(--vm-border-strong)] shrink-0">
                   Gemini AI
                 </span>
               </div>
               <p className="hidden md:block text-xs sm:text-sm text-ink-muted mt-0.5">
-                專為繁體中文學習者打造的六大 AI 輔助模組 — 問答、單字剖析、寫作潤飾、生詞工坊、特訓與整理
+                {t('aiStudio.hero_subtitle')}
               </p>
             </div>
           </div>
@@ -880,7 +890,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-ink-muted bg-surface-subtle px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-border-subtle shrink-0">
             <BookOpen className="w-3.5 h-3.5 text-accent-text shrink-0" />
             <span className="tabular-nums">
-              <strong className="text-ink">{uniqueExistingWords.length}</strong> 字
+              <strong className="text-ink">{uniqueExistingWords.length}</strong>{' '}
+              {t('aiStudio.words_count', { count: uniqueExistingWords.length }).replace(String(uniqueExistingWords.length), '').trim()}
             </span>
             {uncategorizedWords.length > 0 && (
               <button
@@ -888,7 +899,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 onClick={() => setActiveTab('toolkit')}
                 className="hidden sm:inline text-warn font-medium hover:underline cursor-pointer"
               >
-                · {uncategorizedWords.length} 未分類
+                {t('aiStudio.uncat_count', { count: uncategorizedWords.length })}
               </button>
             )}
           </div>
@@ -958,32 +969,50 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
         </div>
       </div>
 
+      {/* Honest Stage 1 Bilingual Banner for Advanced Structured Modules */}
+      {lang === 'en' && activeTab !== 'tutor' && (
+        <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-info-soft border border-[var(--vm-info-border)] text-xs text-info flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>{t('ai.bilingual_note')}</span>
+        </div>
+      )}
+
       {/* ==================================================================== */}
-      {/* TAB 1: 智慧家教 (AI TUTOR CHAT) */}
+      {/* TAB 1: AI TUTOR CHAT */}
       {/* ==================================================================== */}
       {activeTab === 'tutor' && (
-        <div className="bg-surface rounded-2xl border border-border-subtle shadow-sm flex flex-col h-[calc(100dvh-256px)] min-h-[340px] md:h-[calc(100vh-290px)] md:min-h-[520px] overflow-hidden">
+        <div className="vm-journal-card flex flex-col h-[calc(100dvh-256px)] min-h-[340px] md:h-[calc(100vh-290px)] md:min-h-[520px] overflow-hidden">
           {/* Top Bar */}
           <div className="px-4 sm:px-5 py-3 border-b border-border-subtle flex items-center justify-between gap-2 bg-surface-subtle shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-2 h-2 rounded-full bg-success-solid animate-pulse shrink-0" />
               <span className="text-xs font-bold text-ink-secondary truncate">
-                一對一英語家教（支援文法拆解、中英精譯、同義詞比較、例句造句）
+                {t('aiStudio.tutor_bar')}
               </span>
             </div>
             <button
               onClick={() => setMessages([DEFAULT_TUTOR_WELCOME])}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold text-ink-muted hover:text-danger hover:bg-danger-soft transition-colors shrink-0 whitespace-nowrap"
-              title="清除對話紀錄"
+              title={t('aiStudio.tutor_clear_title')}
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>清除對話</span>
+              <span>{t('aiStudio.tutor_clear')}</span>
             </button>
           </div>
 
           {/* Messages Stream */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-            {messages.map((msg) => (
+            {messages.map((msg) => {
+              const isWelcome = msg.id === DEFAULT_TUTOR_WELCOME_ID;
+              const displayContent = isWelcome ? t('aiStudio.welcome_content') : msg.content;
+              const displayFollowUps = isWelcome
+                ? [
+                    t('aiStudio.welcome_sug_1'),
+                    t('aiStudio.welcome_sug_2'),
+                    t('aiStudio.welcome_sug_3')
+                  ]
+                : msg.followUpSuggestions;
+              return (
               <div
                 key={msg.id}
                 className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
@@ -1009,9 +1038,9 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     }`}
                   >
                     {msg.role === 'user' ? (
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                      <p className="whitespace-pre-wrap">{displayContent}</p>
                     ) : (
-                      <MarkdownRenderer content={msg.content} />
+                      <MarkdownRenderer content={displayContent} />
                     )}
                   </div>
 
@@ -1021,7 +1050,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-accent-text flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5" />
-                          推薦收錄單字 ({msg.recommendedWords.length})
+                          {t('aiStudio.tutor_rec_title', { count: msg.recommendedWords.length })}
                         </span>
                         <button
                           onClick={() => {
@@ -1029,7 +1058,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           }}
                           className="text-xs font-bold px-2.5 py-1 rounded-lg bg-accent text-accent-contrast hover:bg-accent transition-colors"
                         >
-                          全部加入字庫
+                          {t('aiStudio.tutor_rec_add_all')}
                         </button>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1053,7 +1082,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                                     <button
                                       onClick={() => speak(w.term)}
                                       className="p-1 text-ink-muted hover:text-accent-text rounded"
-                                      title="發音"
+                                      title={t('aiStudio.tutor_pronounce')}
                                     >
                                       <Volume2 className="w-3.5 h-3.5" />
                                     </button>
@@ -1068,7 +1097,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                                     }`}
                                   >
                                     {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                                    <span>{isSaved ? '已收錄' : '收錄'}</span>
+                                    <span>{isSaved ? t('aiStudio.tutor_saved') : t('aiStudio.tutor_save')}</span>
                                   </button>
                                 </div>
                                 <div className="text-xs font-semibold text-ink-secondary mt-1">
@@ -1094,10 +1123,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
                   {/* Follow-up Suggestion Pills */}
                   {msg.role === 'model' &&
-                    msg.followUpSuggestions &&
-                    msg.followUpSuggestions.length > 0 && (
+                    displayFollowUps &&
+                    displayFollowUps.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-1">
-                        {msg.followUpSuggestions.map((sug, i) => (
+                        {displayFollowUps.map((sug, i) => (
                           <button
                             key={i}
                             onClick={() => handleSendTutorPrompt(sug)}
@@ -1118,11 +1147,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {isTutorLoading && (
               <AILoadingStatus
-                label="AI 家教正在思考並整理詳解"
+                label={t('aiStudio.tutor_thinking')}
                 onCancel={() => {
                   tutorAbortRef.current?.abort();
                   setIsTutorLoading(false);
@@ -1146,7 +1176,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 type="text"
                 value={tutorInput}
                 onChange={(e) => setTutorInput(e.target.value)}
-                placeholder="詢問任何英文問題，例如：「怎麼區分借東西 borrow 跟 lend？」或「幫我查 meticulous」..."
+                placeholder={t('aiStudio.tutor_placeholder')}
                 className="flex-1 bg-surface border border-border-subtle rounded-2xl px-4 py-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent-soft"
               />
               <button
@@ -1155,7 +1185,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 className="px-5 py-3 rounded-2xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center gap-2 shadow-sm transition-all shrink-0"
               >
                 {isTutorLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                <span className="hidden sm:inline">發送</span>
+                <span className="hidden sm:inline">{t('aiStudio.tutor_send')}</span>
               </button>
             </div>
           </form>
@@ -1171,7 +1201,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
             <h2 className="text-base font-black text-ink flex items-center gap-2 mb-3">
               <Microscope className="w-5 h-5 text-accent-text" />
-              <span>單字深度 X 光剖析室</span>
+              <span>{t('aiStudio.xray_title')}</span>
             </h2>
             <form
               onSubmit={(e) => {
@@ -1182,25 +1212,25 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             >
               <div className="md:col-span-5">
                 <label className="block text-xs font-bold text-ink-muted mb-1">
-                  目標英文單字或片語 *
+                  {t('aiStudio.xray_word_label')}
                 </label>
                 <input
                   type="text"
                   value={xrayInput}
                   onChange={(e) => setXrayInput(e.target.value)}
-                  placeholder="例如：ubiquitous, mitigate, take for granted..."
+                  placeholder={t('aiStudio.xray_word_ph')}
                   className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 />
               </div>
               <div className="md:col-span-5">
                 <label className="block text-xs font-bold text-ink-muted mb-1">
-                  出現的句子語境（選填，有助於一字多義精準定位）
+                  {t('aiStudio.xray_ctx_label')}
                 </label>
                 <input
                   type="text"
                   value={xrayContext}
                   onChange={(e) => setXrayContext(e.target.value)}
-                  placeholder="貼上您讀到這個單字的原句（選填）..."
+                  placeholder={t('aiStudio.xray_ctx_ph')}
                   className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 />
               </div>
@@ -1215,7 +1245,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   ) : (
                     <Microscope className="w-4 h-4" />
                   )}
-                  <span>立即剖析</span>
+                  <span>{t('aiStudio.xray_btn')}</span>
                 </button>
               </div>
             </form>
@@ -1223,7 +1253,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             {/* Quick pick from user's own library */}
             {uniqueExistingWords.length > 0 && (
               <div className="mt-4 pt-3.5 border-t border-border-subtle flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold text-ink-muted">從您的字庫快速點選：</span>
+                <span className="text-xs font-bold text-ink-muted">{t('aiStudio.xray_quick_label')}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1237,7 +1267,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   disabled={isXrayLoading}
                   className="text-xs font-bold px-2.5 py-1 rounded-lg bg-accent-soft text-accent-text hover:bg-accent-soft transition-colors cursor-pointer"
                 >
-                  🎲 隨機抽 1 字剖析
+                  {t('aiStudio.xray_random_btn')}
                 </button>
                 {uniqueExistingWords.slice(0, 10).map((w) => (
                   <button
@@ -1262,7 +1292,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
           {isXrayLoading && (
             <AILoadingStatus
-              label="正在進行語言學 X 光掃描（字根、搭配詞與近義詞比較）"
+              label={t('aiStudio.xray_loading')}
               onCancel={() => {
                 xrayAbortRef.current?.abort();
                 setIsXrayLoading(false);
@@ -1286,7 +1316,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       <button
                         onClick={() => speak(xrayResult.term)}
                         className="p-2 rounded-xl bg-accent-soft text-accent-text hover:bg-accent-soft transition-colors"
-                        title="聆聽發音"
+                        title={t('aiStudio.xray_listen')}
                       >
                         <Volume2 className="w-4 h-4" />
                       </button>
@@ -1311,7 +1341,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       className="px-3 py-2 rounded-xl border border-border-subtle text-xs font-bold text-ink-secondary hover:bg-surface-subtle flex items-center gap-1.5"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>劍橋字典</span>
+                      <span>{t('aiStudio.xray_cambridge')}</span>
                     </button>
                     <button
                       onClick={() =>
@@ -1333,12 +1363,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       savedTermsToast[xrayResult.term.trim().toLowerCase()] ? (
                         <>
                           <Check className="w-4 h-4" />
-                          <span>已收錄於字庫</span>
+                          <span>{t('aiStudio.xray_saved_lib')}</span>
                         </>
                       ) : (
                         <>
                           <Plus className="w-4 h-4" />
-                          <span>加入單字庫</span>
+                          <span>{t('aiStudio.xray_add_lib')}</span>
                         </>
                       )}
                     </button>
@@ -1350,7 +1380,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   <div className="bg-warn-soft border border-[var(--vm-warn-border)] rounded-2xl p-4">
                     <div className="text-xs font-black text-warn flex items-center gap-1.5 mb-1.5">
                       <Lightbulb className="w-4 h-4" />
-                      <span>秒記口訣與記憶錨點</span>
+                      <span>{t('aiStudio.xray_memory_hook')}</span>
                     </div>
                     <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                       {xrayResult.memoryHook}
@@ -1360,7 +1390,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   <div className="bg-accent-soft border border-[var(--vm-border-strong)] rounded-2xl p-4">
                     <div className="text-xs font-black text-accent-text flex items-center gap-1.5 mb-1.5">
                       <Layers className="w-4 h-4" />
-                      <span>字根字首與構詞拆解</span>
+                      <span>{t('aiStudio.xray_etymology')}</span>
                     </div>
                     <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                       {xrayResult.etymology}
@@ -1370,7 +1400,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   <div className="bg-success-soft border border-[var(--vm-success-border)] rounded-2xl p-4">
                     <div className="text-xs font-black text-success flex items-center gap-1.5 mb-1.5">
                       <Sparkles className="w-4 h-4" />
-                      <span>母語者語感與常見誤區</span>
+                      <span>{t('aiStudio.xray_nuance')}</span>
                     </div>
                     <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                       {xrayResult.nuanceAndVibe}
@@ -1385,7 +1415,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
                   <h4 className="text-sm font-black text-ink mb-3 flex items-center gap-2">
                     <Flame className="w-4 h-4 text-orange-500" />
-                    <span>母語高頻搭配詞 (Collocations)</span>
+                    <span>{t('aiStudio.xray_collocations')}</span>
                   </h4>
                   <div className="space-y-2.5">
                     {xrayResult.collocations?.map((col, idx) => (
@@ -1413,7 +1443,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
                   <h4 className="text-sm font-black text-ink mb-3 flex items-center gap-2">
                     <HelpCircle className="w-4 h-4 text-accent-text" />
-                    <span>近義詞微妙語感辨析</span>
+                    <span>{t('aiStudio.xray_synonyms')}</span>
                   </h4>
                   <div className="space-y-2.5">
                     {xrayResult.synonymsComparison?.map((syn, idx) => (
@@ -1444,7 +1474,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
                 <div>
                   <h4 className="text-sm font-black text-ink mb-3">
-                    多語境實戰例句
+                    {t('aiStudio.xray_examples')}
                   </h4>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     {xrayResult.exampleSentences?.map((ex, i) => (
@@ -1460,7 +1490,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             <button
                               onClick={() => speak(ex.en)}
                               className="text-ink-muted hover:text-accent-text"
-                              title="朗讀例句"
+                              title={t('aiStudio.xray_speak_ex')}
                             >
                               <Volume2 className="w-3.5 h-3.5" />
                             </button>
@@ -1479,7 +1509,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
                 {xrayResult.wordFamily && xrayResult.wordFamily.length > 0 && (
                   <div className="pt-3 border-t border-border-subtle flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-ink-muted">衍生詞性家族：</span>
+                    <span className="text-xs font-bold text-ink-muted">{t('aiStudio.xray_word_family')}</span>
                     {xrayResult.wordFamily.map((wf, idx) => (
                       <button
                         key={idx}
@@ -1509,20 +1539,20 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               <div>
                 <h2 className="text-base font-black text-ink flex items-center gap-2">
                   <PenTool className="w-5 h-5 text-accent-text" />
-                  <span>寫作門診與母語三階潤飾</span>
+                  <span>{t('aiStudio.clinic_title')}</span>
                 </h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  輸入您的英文草稿（不會寫的詞可直接夾雜中文），AI 將為您診斷病句並提供三種層次的道地改寫
+                  {t('aiStudio.clinic_sub')}
                 </p>
               </div>
 
               <div className="flex items-center gap-1.5 bg-surface-hover p-1 rounded-xl self-start">
                 {(
                   [
-                    { id: 'general', label: '日常自然' },
-                    { id: 'business', label: '專業商務' },
-                    { id: 'academic', label: '學術考試' },
-                    { id: 'casual', label: '美式口語' }
+                    { id: 'general', label: t('aiStudio.clinic_goal_general') },
+                    { id: 'business', label: t('aiStudio.clinic_goal_business') },
+                    { id: 'academic', label: t('aiStudio.clinic_goal_academic') },
+                    { id: 'casual', label: t('aiStudio.clinic_goal_casual') }
                   ] as const
                 ).map((g) => (
                   <button
@@ -1544,24 +1574,31 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               rows={4}
               value={clinicInput}
               onChange={(e) => setClinicInput(e.target.value)}
-              placeholder="請輸入您想批改或潤飾的英文句子/段落（例如：I very like this project, hope we can 儘快達成共識 and make good result...）"
+              placeholder={t('aiStudio.clinic_ph')}
               className="w-full bg-surface-subtle border border-border-subtle rounded-2xl p-4 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
             />
 
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-ink-muted font-semibold">範例測試：</span>
-                {[
-                  'Thank you for help me yesterday, I will give you the report before Friday.',
-                  'Because the weather is very bad, so our flight was delay for three hours.',
-                  'More and more people think AI will 取代傳統工作 in the future.'
-                ].map((sample, i) => (
+                <span className="text-xs text-ink-muted font-semibold">{t('aiStudio.clinic_sample_label')}</span>
+                {(lang === 'en'
+                  ? [
+                      'Thank you for help me yesterday, I will give you the report before Friday.',
+                      'Because the weather is very bad, so our flight was delay for three hours.',
+                      'More and more people think AI will replace traditional jobs in the future.'
+                    ]
+                  : [
+                      'Thank you for help me yesterday, I will give you the report before Friday.',
+                      'Because the weather is very bad, so our flight was delay for three hours.',
+                      'More and more people think AI will 取代傳統工作 in the future.'
+                    ]
+                ).map((sample, i) => (
                   <button
                     key={i}
                     onClick={() => setClinicInput(sample)}
                     className="text-xs px-2.5 py-1 rounded-lg bg-surface-hover text-ink-secondary hover:bg-accent-soft hover:text-accent-text transition-colors"
                   >
-                    範例 {i + 1}
+                    {t('aiStudio.clinic_sample_n', { n: i + 1 })}
                   </button>
                 ))}
               </div>
@@ -1572,14 +1609,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 className="px-5 py-2.5 rounded-xl bg-accent hover:bg-accent disabled:opacity-40 text-accent-contrast font-bold text-sm flex items-center gap-2 shadow-sm"
               >
                 {isClinicLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                <span>開始門診批改</span>
+                <span>{t('aiStudio.clinic_btn')}</span>
               </button>
             </div>
           </div>
 
           {isClinicLoading && (
             <AILoadingStatus
-              label="正在進行寫作批改診斷與三階母語潤飾"
+              label={t('aiStudio.clinic_loading')}
               onCancel={() => {
                 clinicAbortRef.current?.abort();
                 setIsClinicLoading(false);
@@ -1599,11 +1636,11 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-success-soft border border-[var(--vm-success-border)] text-success flex flex-col items-center justify-center shrink-0">
                   <span className="text-xl font-black leading-none">{clinicResult.overallScore}</span>
-                  <span className="text-[10px] opacity-80 mt-0.5">語感評分</span>
+                  <span className="text-[10px] opacity-80 mt-0.5">{t('aiStudio.clinic_score')}</span>
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-ink mb-1">
-                    主治教練總評
+                    {t('aiStudio.clinic_comment')}
                   </h3>
                   <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed">
                     {clinicResult.overallCommentZh}
@@ -1616,21 +1653,21 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 {[
                   {
                     key: 'corrected',
-                    badge: 'STEP 1 • 文法修正版',
+                    badge: t('aiStudio.clinic_tier_1'),
                     color: 'emerald',
                     data: clinicResult.correctedVersion,
                     note: clinicResult.correctedVersion?.keyFixesNote
                   },
                   {
                     key: 'native',
-                    badge: 'STEP 2 • 母語自然版 (推薦)',
+                    badge: t('aiStudio.clinic_tier_2'),
                     color: 'indigo',
                     data: clinicResult.nativeNaturalVersion,
                     note: clinicResult.nativeNaturalVersion?.highlightNote
                   },
                   {
                     key: 'c1',
-                    badge: 'STEP 3 • CEFR C1 高階精煉版',
+                    badge: t('aiStudio.clinic_tier_3'),
                     color: 'violet',
                     data: clinicResult.advancedC1Version,
                     note: clinicResult.advancedC1Version?.highlightNote
@@ -1649,14 +1686,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                           <button
                             onClick={() => speak(tier.data?.text || '')}
                             className="p-1.5 rounded-lg text-ink-muted hover:text-accent-text"
-                            title="朗讀"
+                            title={t('aiStudio.clinic_speak')}
                           >
                             <Volume2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleCopyText(tier.key, tier.data?.text || '')}
                             className="p-1.5 rounded-lg text-ink-muted hover:text-accent-text"
-                            title="複製句子"
+                            title={t('aiStudio.clinic_copy')}
                           >
                             {copiedKey === tier.key ? (
                               <Check className="w-3.5 h-3.5 text-success" />
@@ -1686,7 +1723,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               {clinicResult.diagnostics && clinicResult.diagnostics.length > 0 && (
                 <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
                   <h4 className="text-sm font-black text-ink mb-3">
-                    逐處細節診斷與去中式英文解析
+                    {t('aiStudio.clinic_diagnostics')}
                   </h4>
                   <div className="space-y-2.5">
                     {clinicResult.diagnostics.map((d, idx) => (
@@ -1721,7 +1758,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               {clinicResult.upgradedVocabulary && clinicResult.upgradedVocabulary.length > 0 && (
                 <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm">
                   <h4 className="text-sm font-black text-ink mb-3">
-                    本次潤飾亮點詞彙（可一鍵收入字庫）
+                    {t('aiStudio.clinic_upgraded')}
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                     {clinicResult.upgradedVocabulary.map((w, i) => {
@@ -1747,7 +1784,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                                 }`}
                               >
                                 {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                                <span>{isSaved ? '已收錄' : '收錄'}</span>
+                                <span>{isSaved ? t('aiStudio.tutor_saved') : t('aiStudio.tutor_save')}</span>
                               </button>
                             </div>
                             <p className="text-xs font-semibold text-accent-text mt-1">
@@ -1774,34 +1811,34 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-sm space-y-4">
             <h2 className="text-base font-black text-ink flex items-center gap-2">
               <Layers className="w-5 h-5 text-accent-text" />
-              <span>主題生詞工坊（自動避開您字庫中已有的單字）</span>
+              <span>{t('aiStudio.workshop_title')}</span>
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-6">
                 <label className="block text-xs font-bold text-ink-muted mb-1">
-                  想學習的主題、考試或生活場景
+                  {t('aiStudio.workshop_topic_label')}
                 </label>
                 <input
                   type="text"
                   value={workshopTopic}
                   onChange={(e) => setWorkshopTopic(e.target.value)}
-                  placeholder="例如：TOEIC 商務談判、IELTS 環境生態、軟體工程會議..."
+                  placeholder={t('aiStudio.workshop_topic_ph')}
                   className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm font-semibold text-ink "
                 />
               </div>
               <div className="md:col-span-3">
-                <label className="block text-xs font-bold text-ink-muted mb-1">CEFR 難度等級</label>
+                <label className="block text-xs font-bold text-ink-muted mb-1">{t('aiStudio.workshop_level_label')}</label>
                 <select
                   value={workshopLevel}
                   onChange={(e) => setWorkshopLevel(e.target.value as any)}
                   className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm font-semibold text-ink "
                 >
-                  <option value="A2">A2 初中級基礎</option>
-                  <option value="B1">B1 中級實用</option>
-                  <option value="B2">B2 中高級核心</option>
-                  <option value="C1">C1 高階流利學術</option>
-                  <option value="C2">C2 母語精通級</option>
+                  <option value="A2">{t('aiStudio.workshop_lvl_a2')}</option>
+                  <option value="B1">{t('aiStudio.workshop_lvl_b1')}</option>
+                  <option value="B2">{t('aiStudio.workshop_lvl_b2')}</option>
+                  <option value="C1">{t('aiStudio.workshop_lvl_c1')}</option>
+                  <option value="C2">{t('aiStudio.workshop_lvl_c2')}</option>
                 </select>
               </div>
               <div className="md:col-span-3 flex items-end gap-2">
@@ -1810,9 +1847,9 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   onChange={(e) => setWorkshopCount(Number(e.target.value))}
                   className="bg-surface-subtle border border-border-subtle rounded-xl px-3 py-2.5 text-sm font-semibold text-ink "
                 >
-                  <option value={4}>4 字</option>
-                  <option value={6}>6 字</option>
-                  <option value={8}>8 字</option>
+                  <option value={4}>{t('aiStudio.workshop_count_unit', { n: 4 })}</option>
+                  <option value={6}>{t('aiStudio.workshop_count_unit', { n: 6 })}</option>
+                  <option value={8}>{t('aiStudio.workshop_count_unit', { n: 8 })}</option>
                 </select>
                 <button
                   onClick={() => handleRunWorkshop()}
@@ -1824,21 +1861,21 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   ) : (
                     <Sparkles className="w-4 h-4" />
                   )}
-                  <span>生成詞包</span>
+                  <span>{t('aiStudio.workshop_btn')}</span>
                 </button>
               </div>
             </div>
 
             {/* Topic Presets */}
             <div className="flex items-center gap-2 flex-wrap pt-1">
-              <span className="text-xs font-bold text-ink-muted">熱門主題一鍵選：</span>
+              <span className="text-xs font-bold text-ink-muted">{t('aiStudio.workshop_presets_label')}</span>
               {[
-                'TOEIC 多益商務書信與合約',
-                'IELTS 雅思高分轉折與論述詞彙',
-                'AI 人工智慧與科技趨勢',
-                '美劇高頻道地慣用片語',
-                '跨國遠端工作與敏捷開發會議',
-                '情緒與人際微妙關係形容詞'
+                t('aiStudio.workshop_preset_1'),
+                t('aiStudio.workshop_preset_2'),
+                t('aiStudio.workshop_preset_3'),
+                t('aiStudio.workshop_preset_4'),
+                t('aiStudio.workshop_preset_5'),
+                t('aiStudio.workshop_preset_6')
               ].map((preset) => (
                 <button
                   key={preset}
@@ -1854,7 +1891,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
           {isWorkshopLoading && (
             <AILoadingStatus
-              label="正在為您量身打造主題單字包"
+              label={t('aiStudio.workshop_loading')}
               onCancel={() => {
                 workshopAbortRef.current?.abort();
                 setIsWorkshopLoading(false);
@@ -1895,7 +1932,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   className="px-4 py-2.5 rounded-xl bg-accent hover:bg-accent text-accent-contrast text-xs font-bold flex items-center gap-2 self-start sm:self-center shadow-sm"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>一鍵全數收入單字庫 ({workshopResult.words.length})</span>
+                  <span>{t('aiStudio.workshop_add_all', { count: workshopResult.words.length })}</span>
                 </button>
               </div>
 
@@ -1939,7 +1976,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             }`}
                           >
                             {isSaved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                            <span>{isSaved ? '已收錄' : '加入字庫'}</span>
+                            <span>{isSaved ? t('aiStudio.tutor_saved') : t('aiStudio.xray_add_lib')}</span>
                           </button>
                         </div>
 
@@ -1952,7 +1989,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
 
                         {w.memoryTip && (
                           <div className="mt-2 text-xs bg-warn-soft text-warn px-3 py-1.5 rounded-xl">
-                            💡 記憶提示：{w.memoryTip}
+                            💡 {t('aiStudio.workshop_memory_tip', { tip: w.memoryTip })}
                           </div>
                         )}
                       </div>
@@ -1980,10 +2017,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               <div>
                 <h2 className="text-base font-black text-ink flex items-center gap-2">
                   <Target className="w-5 h-5 text-accent-text" />
-                  <span>AI 弱點特訓隨堂考官</span>
+                  <span>{t('aiStudio.quiz_title')}</span>
                 </h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  直接抽取您單字庫中熟練度較低的單字，即時編寫全新情境克漏字與語感辨析題
+                  {t('aiStudio.quiz_sub')}
                 </p>
               </div>
 
@@ -1996,7 +2033,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       : 'bg-surface-subtle text-ink-secondary border-border-subtle '
                   }`}
                 >
-                  從我的弱點字庫出題 ({uniqueExistingWords.length} 字)
+                  {t('aiStudio.quiz_src_lib', { count: uniqueExistingWords.length })}
                 </button>
                 <button
                   onClick={() => setQuizSourceMode('custom')}
@@ -2006,7 +2043,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       : 'bg-surface-subtle text-ink-secondary border-border-subtle '
                   }`}
                 >
-                  自訂主題出題
+                  {t('aiStudio.quiz_src_custom')}
                 </button>
               </div>
             </div>
@@ -2016,7 +2053,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 type="text"
                 value={customQuizTopic}
                 onChange={(e) => setCustomQuizTopic(e.target.value)}
-                placeholder="輸入想測驗的主題，例如：多益易混淆動詞、高階形容詞..."
+                placeholder={t('aiStudio.quiz_topic_ph')}
                 className="w-full bg-surface-subtle border border-border-subtle rounded-xl px-3.5 py-2.5 text-sm"
               />
             )}
@@ -2031,13 +2068,13 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               ) : (
                 <RefreshCw className="w-4 h-4" />
               )}
-              <span>{quizQuestions.length > 0 ? '重新生成一組新考題' : '開始生成 4 題實戰特訓'}</span>
+              <span>{quizQuestions.length > 0 ? t('aiStudio.quiz_btn_regen') : t('aiStudio.quiz_btn_start')}</span>
             </button>
           </div>
 
           {isQuizLoading && (
             <AILoadingStatus
-              label="隨堂考官正在生成 4 道同詞性實戰題目"
+              label={t('aiStudio.quiz_loading')}
               onCancel={() => {
                 quizAbortRef.current?.abort();
                 setIsQuizLoading(false);
@@ -2067,13 +2104,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <div className="flex items-center gap-2 text-xs font-black text-accent-text bg-surface px-3 py-1.5 rounded-xl">
                   <Award className="w-4 h-4" />
                   <span>
-                    得分：
-                    {
-                      Object.entries(selectedAnswers).filter(
+                    {t('aiStudio.quiz_score', {
+                      score: Object.entries(selectedAnswers).filter(
                         ([qIdx, ansIdx]) => quizQuestions[Number(qIdx)]?.correctIndex === ansIdx
-                      ).length
-                    }{' '}
-                    / {quizQuestions.length}
+                      ).length,
+                      total: quizQuestions.length
+                    })}
                   </span>
                 </div>
               </div>
@@ -2095,7 +2131,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                         className="text-xs text-ink-muted hover:text-accent-text flex items-center gap-1"
                       >
                         <Volume2 className="w-3.5 h-3.5" />
-                        <span>朗讀完整句</span>
+                        <span>{t('aiStudio.quiz_speak_full')}</span>
                       </button>
                     </div>
 
@@ -2161,15 +2197,15 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     {isAnswered && (
                       <div className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle space-y-2 text-xs sm:text-sm animate-enter">
                         <div className="font-bold text-ink ">
-                          📖 句意翻譯：{q.stemTranslationZh}
+                          📖 {t('aiStudio.quiz_translation', { text: q.stemTranslationZh })}
                         </div>
                         <div className="text-ink-secondary leading-relaxed">
-                          💡 <strong>考官詳解：</strong>
+                          💡 <strong>{t('aiStudio.quiz_explanation')}</strong>
                           {q.explanationZh}
                         </div>
                         {q.collocationTip && (
                           <div className="text-accent-text font-semibold">
-                            🔑 重點筆記：{q.collocationTip}
+                            🔑 {t('aiStudio.quiz_collocation', { text: q.collocationTip })}
                           </div>
                         )}
                       </div>
@@ -2191,10 +2227,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
             <div>
               <h2 className="text-base font-black text-ink flex items-center gap-2">
                 <Wrench className="w-5 h-5 text-accent-text" />
-                <span>字庫智慧整理中心</span>
+                <span>{t('aiStudio.toolkit_title')}</span>
               </h2>
               <p className="text-xs text-ink-muted mt-0.5">
-                透過視覺化預覽與一鍵確認管理您的單字庫，安全可靠、不會因自然語言誤判而誤刪資料
+                {t('aiStudio.toolkit_sub')}
               </p>
             </div>
 
@@ -2210,14 +2246,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="text-sm font-black text-ink ">
-                      1. 未分類單字 AI 智慧歸類
+                      {t('aiStudio.toolkit_cat_title')}
                     </span>
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-warn-soft text-warn ">
-                      {uncategorizedWords.length} 個未分類
+                      {t('aiStudio.toolkit_cat_badge', { count: uncategorizedWords.length })}
                     </span>
                   </div>
                   <p className="text-xs text-ink-muted leading-relaxed">
-                    由 AI 自動掃描您尚未分類的單字，依語意與領域規劃分類群組，預覽滿意後即可一鍵套用。
+                    {t('aiStudio.toolkit_cat_desc')}
                   </p>
                 </div>
                 <button
@@ -2231,7 +2267,9 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     <FolderPlus className="w-4 h-4" />
                   )}
                   <span>
-                    {uncategorizedWords.length === 0 ? '所有單字皆已分類' : '開始 AI 分類規劃'}
+                    {uncategorizedWords.length === 0
+                      ? t('aiStudio.toolkit_cat_done')
+                      : t('aiStudio.toolkit_cat_btn')}
                   </span>
                 </button>
               </div>
@@ -2241,14 +2279,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className="text-sm font-black text-ink ">
-                      2. 補齊缺漏英英釋義與例句
+                      {t('aiStudio.toolkit_enrich_title')}
                     </span>
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-accent-soft text-accent-text shrink-0">
-                      {incompleteWordsCount} 筆待補齊
+                      {t('aiStudio.toolkit_enrich_badge', { count: incompleteWordsCount })}
                     </span>
                   </div>
                   <p className="text-xs text-ink-muted leading-relaxed">
-                    自動檢查字庫中缺少英英定義 (defEn) 或例句的單字，並批次為您補齊道地雙語資料。
+                    {t('aiStudio.toolkit_enrich_desc')}
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -2262,12 +2300,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     ) : (
                       <Sparkles className="w-4 h-4" />
                     )}
-                    <span>一鍵檢查並補齊資料</span>
+                    <span>{t('aiStudio.toolkit_enrich_btn')}</span>
                   </button>
                   {isEnrichingLibrary && (
                     <AILoadingStatus
                       compact
-                      label="正在補齊釋義與例句"
+                      label={t('aiStudio.toolkit_enrich_loading')}
                       onCancel={() => {
                         toolkitAbortRef.current?.abort();
                         setIsEnrichingLibrary(false);
@@ -2287,14 +2325,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className="text-sm font-black text-ink ">
-                      3. 單字庫重複項目合併去重
+                      {t('aiStudio.toolkit_dedup_title')}
                     </span>
                     <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-success-soft text-success shrink-0">
-                      {duplicateEntriesCount} 筆可合併
+                      {t('aiStudio.toolkit_dedup_badge', { count: duplicateEntriesCount })}
                     </span>
                   </div>
                   <p className="text-xs text-ink-muted leading-relaxed">
-                    安全合併重複建立的相同單字與詞性，並保留您最高的學習熟練度紀錄。
+                    {t('aiStudio.toolkit_dedup_desc')}
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -2304,8 +2342,8 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                       const removed = typeof res?.removedCount === 'number' ? res.removedCount : 0;
                       const msg =
                         removed > 0
-                          ? `✅ 已合併移除 ${removed} 筆重複項目（保留最高熟練度紀錄）！`
-                          : '✨ 單字庫目前沒有重複項目，非常整潔！';
+                          ? `✅ ${t('aiStudio.toolkit_dedup_done', { count: removed })}`
+                          : `✨ ${t('aiStudio.toolkit_dedup_clean')}`;
                       setDedupStatusMsg(msg);
                       setToolkitStatusMsg(msg);
                     }}
@@ -2313,7 +2351,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                     className="w-full py-2.5 px-4 rounded-xl border border-border-strong text-ink-secondary hover:bg-surface-hover text-xs font-bold flex items-center justify-center gap-1.5"
                   >
                     <RefreshCw className="w-4 h-4" />
-                    <span>執行合併去重</span>
+                    <span>{t('aiStudio.toolkit_dedup_btn')}</span>
                   </button>
                   {dedupStatusMsg && (
                     <div className="text-xs font-semibold text-success bg-success-soft border border-[var(--vm-success-border)] rounded-xl px-3 py-2">
@@ -2331,7 +2369,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle ">
                 <div>
                   <h3 className="text-sm font-black text-ink ">
-                    AI 智慧分類建議預覽
+                    {t('aiStudio.toolkit_plan_title')}
                   </h3>
                   <p className="text-xs text-ink-muted mt-0.5">
                     {categoryPlan.summaryZh}
@@ -2342,7 +2380,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   className="px-4 py-2 rounded-xl bg-accent hover:bg-accent text-accent-contrast text-xs font-bold flex items-center gap-1.5 self-start sm:self-center"
                 >
                   <Check className="w-4 h-4" />
-                  <span>一鍵套用所有分類</span>
+                  <span>{t('aiStudio.toolkit_plan_apply_all')}</span>
                 </button>
               </div>
 
@@ -2369,7 +2407,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                             }`}
                           >
                             {isApplied ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                            <span>{isApplied ? '已套用' : '套用此組'}</span>
+                            <span>{isApplied ? t('aiStudio.toolkit_plan_applied') : t('aiStudio.toolkit_plan_apply_one')}</span>
                           </button>
                         </div>
                         <p className="text-xs text-ink-muted mt-1">

@@ -11,7 +11,8 @@ import {
   Layers,
   Headphones,
   PenTool,
-  BookOpen
+  BookOpen,
+  Plus
 } from 'lucide-react';
 import { Word, AppSettings } from '../types';
 import { speakWithSettings } from '../services/tts';
@@ -22,7 +23,7 @@ import { storage } from '../services/storage';
 import { generateClozeData, isClozeAnswerCorrect } from '../utils/cloze';
 import { buildCategoryMetas } from '../utils/categoryHelpers';
 import { useI18n } from '../i18n';
-import { Badge, EmptyState, Switch } from './ui';
+import { Badge, EmptyState, Switch, WashiTape } from './ui';
 import confetti from 'canvas-confetti';
 
 export interface ActiveStudyQuestion {
@@ -53,6 +54,8 @@ interface StudyHubViewProps {
   onRecordQuizActivity: (score: number) => void;
   onActiveStudyQuestionChange?: (question: ActiveStudyQuestion | null) => void;
   onBack: () => void;
+  onOpenAdd?: () => void;
+  onOpenReader?: () => void;
   onNavigateToListCategory?: (category: string) => void;
   onOpenAI?: (prompt?: string) => void;
 }
@@ -92,6 +95,8 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   onRecordQuizActivity,
   onActiveStudyQuestionChange,
   onBack,
+  onOpenAdd,
+  onOpenReader,
   onNavigateToListCategory,
   onOpenAI
 }) => {
@@ -370,6 +375,56 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
 
   // ── SETUP VIEW ──
   if (phase === 'setup') {
+    if (words.length === 0) {
+      return (
+        <div className="w-full max-w-2xl mx-auto space-y-5 py-2 sm:py-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={t('common.back')}
+              className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] -ml-2"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div>
+              <h1 className="font-serif text-2xl sm:text-3xl font-medium text-ink">{t('study.title')}</h1>
+              <p className="text-xs text-ink-muted">{t('study.subtitle')}</p>
+            </div>
+          </div>
+
+          <div className="vm-quote-card p-6 sm:p-8">
+            <EmptyState
+              icon={<Layers className="w-5 h-5" />}
+              title={t('study.empty_library')}
+              action={
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                  {onOpenAdd && (
+                    <button
+                      type="button"
+                      onClick={onOpenAdd}
+                      className="vm-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-sm"
+                    >
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>{t('home.empty_cta')}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenReader || onBack}
+                    className="vm-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-sm"
+                  >
+                    <BookOpen className="w-4 h-4 shrink-0" />
+                    <span>{onOpenReader ? t('home.go_reader') : t('common.back')}</span>
+                  </button>
+                </div>
+              }
+            />
+          </div>
+        </div>
+      );
+    }
+
     const modeOptions: { id: StudyMode; label: string; icon: React.ReactNode }[] = [
       { id: 'choice', label: t('study.mode_choice'), icon: <Layers className="w-4 h-4" /> },
       { id: 'flashcard', label: t('study.mode_flashcard'), icon: <BookOpen className="w-4 h-4" /> },
@@ -389,12 +444,12 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-xl font-bold text-ink">{t('study.title')}</h1>
+            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-ink">{t('study.title')}</h1>
             <p className="text-xs text-ink-muted">{t('study.subtitle')}</p>
           </div>
         </div>
 
-        <div className="vm-card p-5 sm:p-6 space-y-5">
+        <div className="vm-journal-card p-5 sm:p-6 space-y-5">
           {/* Mode selector */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {modeOptions.map((m) => (
@@ -540,13 +595,18 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
 
     return (
       <div className="w-full max-w-lg mx-auto py-4 space-y-5">
-        <div className="vm-card p-6 text-center space-y-5">
+        <div className="vm-journal-card relative p-6 text-center space-y-5">
+          <WashiTape
+            variant="terracotta"
+            className="hidden sm:block absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 h-5 -rotate-2"
+          />
           <div className="w-12 h-12 rounded-xl bg-success-soft text-success flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-xl font-bold text-ink">{t('study.summary_title')}</h2>
+            <h2 className="font-serif text-2xl font-medium text-ink">{t('study.summary_title')}</h2>
             <p className="text-xs text-ink-muted">{scopeLabel}</p>
+            <p className="font-hand text-lg text-ink-secondary">{t('nav.keep_going')}</p>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
@@ -647,7 +707,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
       </div>
 
       {/* Question Card */}
-      <div className="vm-card p-5 sm:p-7 space-y-6">
+      <div className="vm-journal-card p-5 sm:p-7 space-y-6">
         {/* Prompt Header */}
         <div className="text-center space-y-2">
           <div className="flex items-center justify-center gap-2">

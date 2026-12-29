@@ -1809,3 +1809,153 @@ test('Warm Paper guard: zero legacy cool/violet styles, dark-contrast traps, or 
     }
   });
 });
+
+test('Phase 1 (U1/E1): articleDeletion tombstones, remote delete, and safe restore', async () => {
+  mockStore.clear();
+  const {
+    DEFAULT_ARTICLE_IDS,
+    addDeletedDefaultArticleId,
+    loadDeletedDefaultArticleIds,
+    clearDeletedDefaultArticleIds,
+    filterDeletedDefaultArticles,
+    buildRestoredArticles,
+    countMissingDefaultArticles,
+    mergeArticleRecords
+  } = await import('../src/utils/articleDeletion');
+  const { DEFAULT_ARTICLES } = await import('../src/utils/defaultArticles');
+
+  const sampleId = DEFAULT_ARTICLES[0].id;
+  assert.ok(DEFAULT_ARTICLE_IDS.has(sampleId));
+
+  // Tombstone persistence scoped per UID
+  addDeletedDefaultArticleId(sampleId, 'u-art-1');
+  assert.ok(loadDeletedDefaultArticleIds('u-art-1').has(sampleId));
+  assert.equal(loadDeletedDefaultArticleIds('u-art-2').has(sampleId), false);
+
+  // Filter removes deleted default locally
+  const filtered = filterDeletedDefaultArticles(DEFAULT_ARTICLES, loadDeletedDefaultArticleIds('u-art-1'));
+  assert.equal(filtered.length, DEFAULT_ARTICLES.length - 1);
+  assert.equal(countMissingDefaultArticles(filtered), 1);
+
+  // Merge skips local tombstone and queues cloud deletion if still present in cloud
+  const mergeWithTombstone = mergeArticleRecords(
+    [DEFAULT_ARTICLES[0], DEFAULT_ARTICLES[1]],
+    [DEFAULT_ARTICLES[0], DEFAULT_ARTICLES[1]],
+    10000,
+    { deletedDefaultIds: loadDeletedDefaultArticleIds('u-art-1'), cloudHasSynced: true }
+  );
+  assert.deepEqual(mergeWithTombstone.cloudIdsToDelete, [sampleId]);
+  assert.equal(mergeWithTombstone.merged.some((a) => a.id === sampleId), false);
+
+  // Merge does not resurrect default article deleted on another device (no local tombstone)
+  const mergeRemoteDeleted = mergeArticleRecords(
+    [DEFAULT_ARTICLES[1]],
+    [DEFAULT_ARTICLES[0], DEFAULT_ARTICLES[1]],
+    20000,
+    { cloudHasSynced: true }
+  );
+  assert.equal(mergeRemoteDeleted.merged.some((a) => a.id === sampleId), false);
+
+  // Restore preserves existing custom & modified default articles
+  const customArt: Article = {
+    ...DEFAULT_ARTICLES[0],
+    id: 'custom-1700000000001',
+    title: 'My Custom Article',
+    isCustom: true
+  };
+  const modifiedDefault: Article = {
+    ...DEFAULT_ARTICLES[1],
+    savedWordTerms: ['paradigm'],
+    isRead: true
+  };
+  clearDeletedDefaultArticleIds('u-art-1');
+  const { restored, restoredCount } = buildRestoredArticles([customArt, modifiedDefault]);
+  assert.equal(restoredCount, DEFAULT_ARTICLES.length - 1);
+  assert.ok(restored.some((a) => a.id === customArt.id));
+  assert.equal(restored.find((a) => a.id === DEFAULT_ARTICLES[1].id)?.isRead, true);
+  assert.deepEqual(restored.find((a) => a.id === DEFAULT_ARTICLES[1].id)?.savedWordTerms, ['paradigm']);
+});
+
+test('Phase 1 (U3/A1): progressStats handles 0 words without NaN and computes trends/rankings', async () => {
+  const { computeProgressOverview, getActivityTrend } = await import('../src/utils/progressStats');
+  const { getLocalDateString } = await import('../src/services/storage');
+
+  const now = new Date(2026, 11, 30, 12, 0, 0);
+  const empty = computeProgressOverview([], [], {}, [], now);
+  assert.equal(empty.totalUnique, 0);
+  assert.equal(empty.masteryRate, 0);
+  assert.equal(empty.currentStreak, 0);
+  assert.equal(empty.longestStreak, 0);
+  assert.equal(Number.isNaN(empty.masteryRate), false);
+  assert.equal(getActivityTrend({}, 14, now).length, 14);
+  assert.equal(getActivityTrend({}, 30, now).length, 30);
+
+  const today = getLocalDateString(now);
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  const yesterday = getLocalDateString(y);
+
+  const stats: DailyStats = {
+    [today]: { added: 2, reviewed: 5, quizzes: 1 },
+    [yesterday]: { added: 1, reviewed: 3, quizzes: 0 }
+  };
+  const words: Word[] = [
+    makeWord({ id: 'p1', term: 'alpha', level: 3, category: 'Show A', nextReview: now.getTime() + 5 * 86400000 }),
+    makeWord({ id: 'p2', term: 'beta', level: 0, category: 'Show B', nextReview: now.getTime() - 1000 }),
+    makeWord({ id: 'p3', term: 'gamma', level: 2, category: 'Show A', nextReview: now.getTime() + 2 * 86400000 })
+  ];
+  const overview = computeProgressOverview(words, [], stats, ['Show A', 'Show B'], now);
+  assert.equal(overview.totalUnique, 3);
+  assert.equal(overview.masteredCount, 1);
+  assert.equal(overview.masteryRate, 33);
+  assert.equal(overview.currentStreak, 2);
+  assert.equal(overview.longestStreak, 2);
+  assert.equal(overview.dueToday, 1);
+  assert.equal(overview.dueNext7Days, 2);
+  // Weakest category first: Show B (0%) before Show A (100%)
+  assert.equal(overview.categoryRankings[0].name, 'Show B');
+  assert.equal(overview.categoryRankings[1].name, 'Show A');
+});
+
+test('Phase 3 (U5): dailyTheme is deterministic within a day and rotates across dates', async () => {
+  const {
+    DAILY_DOODLE_IDS,
+    DAILY_HANDWRITTEN_NOTES,
+    DAILY_NOTEBOOK_QUOTES,
+    WASHI_ROTATE_CLASSES,
+    WASHI_VARIANTS,
+    getDailyHomeTheme,
+    hashDateString
+  } = await import('../src/utils/dailyTheme');
+
+  assert.equal(DAILY_NOTEBOOK_QUOTES.length >= 14, true);
+  assert.equal(DAILY_HANDWRITTEN_NOTES.length >= 14, true);
+  assert.equal(DAILY_DOODLE_IDS.length >= 6, true);
+  assert.equal(WASHI_VARIANTS.length, 4);
+
+  // Determinism for same day
+  const a1 = getDailyHomeTheme('2026-12-30');
+  const a2 = getDailyHomeTheme('2026-12-30');
+  assert.deepEqual(a1, a2);
+  assert.equal(hashDateString('2026-12-30'), hashDateString('2026-12-30'));
+
+  // Bounds and multi-day rotation variety
+  const seenQuotes = new Set<number>();
+  const seenDoodles = new Set<string>();
+  const seenTapes = new Set<string>();
+  for (let day = 1; day <= 21; day++) {
+    const ds = `2026-12-${String(day).padStart(2, '0')}`;
+    const th = getDailyHomeTheme(ds);
+    assert.ok(th.quoteIndex >= 0 && th.quoteIndex < DAILY_NOTEBOOK_QUOTES.length);
+    assert.ok(th.noteIndex >= 0 && th.noteIndex < DAILY_HANDWRITTEN_NOTES.length);
+    assert.ok(DAILY_DOODLE_IDS.includes(th.doodleId));
+    assert.ok(WASHI_VARIANTS.includes(th.washiVariant));
+    assert.ok(WASHI_ROTATE_CLASSES.includes(th.washiRotateClass));
+    seenQuotes.add(th.quoteIndex);
+    seenDoodles.add(th.doodleId);
+    seenTapes.add(th.washiVariant);
+  }
+  assert.ok(seenQuotes.size >= 5, 'Expected quote rotation variety across 21 days');
+  assert.ok(seenDoodles.size >= 4, 'Expected doodle rotation variety across 21 days');
+  assert.ok(seenTapes.size >= 3, 'Expected washi tape color variety across 21 days');
+});

@@ -59,6 +59,9 @@ import {
 import confetti from 'canvas-confetti';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { AILoadingStatus } from './AILoadingStatus';
+import { WashiTape } from './ui';
+import { useI18n } from '../i18n';
+import { DEFAULT_ARTICLE_EN_META } from '../utils/defaultArticles';
 
 interface ArticleReaderViewProps {
   userUid?: string;
@@ -71,6 +74,8 @@ interface ArticleReaderViewProps {
   onActiveArticleChange?: (articleId: string | null) => void;
   articles?: Article[];
   onArticlesChange?: (updated: Article[]) => void;
+  onDeleteArticle?: (id: string) => void;
+  onRestoreDefaultArticles?: () => void;
   appSettings?: AppSettings;
   externalReaderSettings?: ReaderSettings;
   onUpdateAppSettings?: (settings: Partial<AppSettings>) => void;
@@ -185,6 +190,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   onActiveArticleChange,
   articles: externalArticles,
   onArticlesChange,
+  onDeleteArticle,
+  onRestoreDefaultArticles,
   appSettings,
   externalReaderSettings,
   onUpdateAppSettings,
@@ -198,8 +205,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     appSettings?.merriamWebsterApiKey || storage.getLocalSettings(userUid)?.merriamWebsterApiKey;
 
   // State: Articles List & Active Article
+  const { t, lang } = useI18n();
   const [articles, setArticles] = useState<Article[]>(() => externalArticles || storage.getLocalArticles(userUid));
   const [activeArticleId, setActiveArticleId] = useState<string | null>(initialArticleId || null);
+  const prevInitialArticleIdRef = useRef<string | null | undefined>(initialArticleId);
 
   // Sync active reading article with parent App so AI assistant knows exactly what is being read
   useEffect(() => {
@@ -213,12 +222,47 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   }, [externalArticles]);
 
   useEffect(() => {
+    const prev = prevInitialArticleIdRef.current;
+    prevInitialArticleIdRef.current = initialArticleId;
     if (initialArticleId) {
       const list = externalArticles || storage.getLocalArticles(userUid);
       setArticles(list);
       setActiveArticleId(initialArticleId);
+    } else if (prev && !initialArticleId) {
+      tts.stop();
+      setActiveArticleId(null);
     }
   }, [initialArticleId, externalArticles, userUid]);
+
+  const openArticleWithTimestamp = (articleId: string) => {
+    const nowTs = Date.now();
+    setActiveArticleId(articleId);
+    setArticles((prev) => {
+      const updated = prev.map((a) =>
+        a.id === articleId ? { ...a, lastReadTimestamp: nowTs } : a
+      );
+      storage.saveLocalArticles(updated, userUid);
+      onArticlesChange?.(updated);
+      return updated;
+    });
+  };
+
+  const handleBackToShelf = () => {
+    handleStopTTS();
+    setActiveArticleId(null);
+    onClearInitialArticleId?.();
+  };
+
+  const lastReadArticle = useMemo(() => {
+    let best: Article | null = null;
+    for (const art of articles) {
+      const ts = art.lastReadTimestamp || 0;
+      if (ts > 0 && (!best || ts > (best.lastReadTimestamp || 0))) {
+        best = art;
+      }
+    }
+    return best;
+  }, [articles]);
 
   // State: Reader Settings
   const [readerSettings, setReaderSettings] = useState<ReaderSettings>(() =>
@@ -238,12 +282,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
   // Available Voices from Web Speech API
   const [availableVoices, setAvailableVoices] = useState<FormattedVoiceOption[]>(() =>
-    tts.getFormattedEnglishVoices()
+    tts.getFormattedEnglishVoices(lang)
   );
 
   useEffect(() => {
     const updateVoices = () => {
-      setAvailableVoices(tts.getFormattedEnglishVoices());
+      setAvailableVoices(tts.getFormattedEnglishVoices(lang));
     };
     updateVoices();
     const unsubscribe = tts.subscribeVoices(updateVoices);
@@ -453,7 +497,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {
           id: 'init-welcome',
           role: 'model',
-          content: `嗨！我是本篇《**${currentArticle.title}**》的 **AI 伴讀導師** 🤖📖\n\n這是一篇 **${currentArticle.level}** (${currentArticle.category}) 級別的文章，共約 ${currentArticle.wordCount} 字。\n\n我已經深入掌握全文內容與生詞架構，能為您提供：\n1. **全文核心主旨與論點提煉**\n2. **段落結構與寫作修辭脈絡剖析**\n3. **長難句文法結構拆解與白話翻譯**\n4. **高階實用寫作句型與亮點詞彙推薦**\n\n您可以點擊下方快捷問題，或在文章中反白任意句子向我提問！`,
+          content: t('reader.companion_welcome', { title: currentArticle.title, level: currentArticle.level, category: currentArticle.category, words: currentArticle.wordCount }),
           timestamp: Date.now()
         }
       ]);
@@ -581,7 +625,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         existingWord: existing,
         isLoading: false,
         hasAILookup: true,
-        sourceLabel: '我的單字庫'
+        sourceLabel: t('reader.src_my_library')
       });
       setCustomDefEdit(existing.def);
       setIsEditingDef(false);
@@ -605,7 +649,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         existingWord: undefined,
         isLoading: false,
         hasAILookup: true,
-        sourceLabel: '本地快取（免耗額度）'
+        sourceLabel: t('reader.src_local_cache')
       });
       setCustomDefEdit(cachedAnalysis.def);
       setIsEditingDef(false);
@@ -636,7 +680,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         existingWord: undefined,
         isLoading: false,
         hasAILookup: true,
-        sourceLabel: '本篇精選生詞'
+        sourceLabel: t('reader.src_article_vocab')
       });
       setCustomDefEdit(articleVocabHit.def);
       setIsEditingDef(false);
@@ -699,7 +743,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveMwApiKey ? { 'x-mw-api-key': effectiveMwApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           word: cleanTerm,
           sentence: sentenceContext,
           forceRefresh,
@@ -743,7 +787,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             isLoading: false,
             needsAILookup: !validDef,
             hasAILookup: true,
-            sourceLabel: data.sourceLabel || (data.fromCache ? '快取詞庫' : 'AI 與權威詞典深度解析'),
+            sourceLabel: data.sourceLabel || (data.fromCache ? t('reader.src_cache_short') : t('reader.src_ai_dict')),
             cambridgeBlocked: Boolean(data.cambridgeBlocked)
           };
         });
@@ -782,7 +826,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveMwApiKey ? { 'x-mw-api-key': effectiveMwApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           word: cleanTerm,
           sentence: inspectedWord.sentenceContext,
           forceRefresh: true,
@@ -824,7 +868,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             isLoading: false,
             needsAILookup: !validDef,
             hasAILookup: true,
-            sourceLabel: data.sourceLabel || 'AI 與權威詞典深度解析',
+            sourceLabel: data.sourceLabel || t('reader.src_ai_dict'),
             cambridgeBlocked: Boolean(data.cambridgeBlocked)
           } : null
         );
@@ -846,7 +890,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     const ctx = contextOverride !== undefined ? contextOverride : chatSelectedContext;
     if (!promptToSend && !ctx) return;
 
-    const userMsgContent = promptToSend || (ctx ? `請幫我詳細解析這段文字在文章中的含義、語境與文法：「${ctx}」` : '請為我導讀這篇文章');
+    const userMsgContent = promptToSend || (ctx ? t('reader.companion_ask_ctx', { ctx }) : t('reader.companion_ask_guide'));
     const requestArticleId = currentArticle.id;
 
     let baseHistory = articleChatMessages;
@@ -901,7 +945,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           article: {
             title: currentArticle.title,
             subtitle: currentArticle.subtitle,
@@ -932,7 +976,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         const modelMsg: ArticleChatMessage = {
           id: `mod-${Date.now()}`,
           role: 'model',
-          content: replyText || '以下為您整理的相關單字：',
+          content: replyText || t('reader.companion_fallback_words'),
           timestamp: Date.now(),
           suggestedWords: sugWords
         };
@@ -941,7 +985,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         const errorMsg: ArticleChatMessage = {
           id: `err-${Date.now()}`,
           role: 'model',
-          content: data?.error || data?.reply || 'AI 伴讀導師暫時無法產生回覆，請稍候重試。',
+          content: data?.error || data?.reply || t('reader.companion_err_reply'),
           timestamp: Date.now()
         };
         setArticleChatMessages([...newHistory, errorMsg]);
@@ -957,7 +1001,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         const timeoutMsg: ArticleChatMessage = {
           id: `err-${Date.now()}`,
           role: 'model',
-          content: 'AI 回應逾時，請稍後點擊重試。',
+          content: t('reader.companion_timeout'),
           timestamp: Date.now()
         };
         setArticleChatMessages([...newHistory, timeoutMsg]);
@@ -969,8 +1013,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         id: `err-${Date.now()}`,
         role: 'model',
         content: isTimeoutMsg
-          ? 'AI 回應逾時，請稍後點擊重試。'
-          : (e?.message ? `連線失敗：${e.message}` : '無法連線至伺服器，請檢查網路後重試。'),
+          ? t('reader.companion_timeout')
+          : (e?.message ? t('reader.companion_conn_err', { msg: e.message }) : t('reader.companion_server_err')),
         timestamp: Date.now()
       };
       setArticleChatMessages([...newHistory, errorMsg]);
@@ -990,7 +1034,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     const candidateDef = isEditingDef ? customDefEdit.trim() : (inspectedWord.def || '').trim();
     if (!isValidChineseDefClient(candidateDef, termToSave)) {
       setIsEditingDef(true);
-      showReaderToast('⚠️ 尚未取得有效繁體中文釋義，請點選重新查詢或手動填寫後再收錄。');
+      showReaderToast(`⚠️ ${t('reader.toast_need_def')}`);
       return;
     }
 
@@ -1058,7 +1102,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       });
     } catch {}
 
-    showReaderToast(`✅ 已收錄「${termToSave}」至單字庫`);
+    showReaderToast(`✅ ${t('reader.toast_saved_word', { term: termToSave })}`);
     setInspectedWord(null);
   };
 
@@ -1070,7 +1114,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       ...currentArticle,
       savedWordTerms: currentArticle.savedWordTerms.filter((t) => t.trim().toLowerCase() !== clean)
     });
-    showReaderToast(`已從本篇移除「${termToRemove}」標記`);
+    showReaderToast(t('reader.toast_removed_mark', { term: termToRemove }));
   };
 
   // Analyze Sentence Grammar & Sentence Structure (Per Sentence or Segment)
@@ -1106,8 +1150,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
     setAnalyzedSentence({
       sentence: clean,
-      translation: 'AI 語法導師正在深入解析句型結構與修飾成分...',
-      grammarBreakdown: '正在拆解主幹、子句關係與文法核心...',
+      translation: t('reader.analysis_loading_trans'),
+      grammarBreakdown: t('reader.analysis_loading_grammar'),
       vocabularyNotes: [],
       learningTip: '',
       isLoading: true,
@@ -1123,7 +1167,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           sentence: clean,
           forceRefresh,
           apiKey: effectiveApiKey
@@ -1161,13 +1205,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           handleUpdateArticle(updatedArticle);
         }
       } else {
-        const errMsg = data?.error || data?.translation || '句型解析暫時失敗，請點擊上方重試或檢查 API Key';
+        const errMsg = data?.error || data?.translation || t('reader.analysis_err_default');
         setAnalyzedSentence((prev) =>
           prev
             ? {
                 ...prev,
                 translation: errMsg,
-                grammarBreakdown: '系統未寫入失敗快取，您可點擊右上角重新解析。',
+                grammarBreakdown: t('reader.analysis_err_tip'),
                 isLoading: false
               }
             : null
@@ -1179,8 +1223,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         prev
           ? {
               ...prev,
-              translation: '網路連線異常，解析暫時無法完成，請稍後重試。',
-              grammarBreakdown: '請確認網路或後端服務正常後點擊重新解析。',
+              translation: t('reader.analysis_net_err'),
+              grammarBreakdown: t('reader.analysis_net_tip'),
               isLoading: false
             }
           : null
@@ -1336,7 +1380,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           text: currentArticle.content,
           apiKey: effectiveApiKey
         })
@@ -1352,13 +1396,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...currentArticle,
           keyVocabulary: list
         });
-        showReaderToast(`✨ 成功提煉 ${list.length} 個重點精選生詞！`);
+        showReaderToast(`✨ ${t('reader.toast_vocab_extracted', { count: list.length })}`);
       } else {
-        showReaderToast(data?.error || '提煉關鍵單字失敗，請稍候重試。');
+        showReaderToast(data?.error || t('reader.toast_vocab_fail'));
       }
     } catch (err) {
       console.error('Extract keywords error:', err);
-      showReaderToast('網路或伺服器連線異常，請稍後重試。');
+      showReaderToast(t('reader.toast_net_err'));
     } finally {
       setIsExtractingVocab(false);
     }
@@ -1376,7 +1420,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           content: currentArticle.content,
           apiKey: effectiveApiKey
         })
@@ -1388,13 +1432,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           translationZh: data.translationZh
         });
         updateSettings({ showBilingual: true });
-        showReaderToast('🌐 雙語全文翻譯已生成並切換為對照模式！');
+        showReaderToast(`🌐 ${t('reader.toast_translated')}`);
       } else {
-        showReaderToast(data?.error || '翻譯文章失敗，請檢查 API Key 或稍後重試。');
+        showReaderToast(data?.error || t('reader.toast_translate_fail'));
       }
     } catch (e) {
       console.error('Translation error:', e);
-      showReaderToast('翻譯服務連線異常，請稍後重試。');
+      showReaderToast(t('reader.toast_translate_net_err'));
     } finally {
       setIsTranslatingArticle(false);
     }
@@ -1413,7 +1457,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           title: currentArticle.title,
           content: currentArticle.content,
           apiKey: effectiveApiKey
@@ -1428,13 +1472,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         setIsQuizOpen(true);
         setIsQuizSubmitted(false);
         setQuizAnswers({});
-        showReaderToast('📝 閱讀理解測驗已生成！');
+        showReaderToast(`📝 ${t('reader.toast_quiz_generated')}`);
       } else {
-        showReaderToast(data?.error || '生成測驗失敗，請稍後重試。');
+        showReaderToast(data?.error || t('reader.toast_quiz_fail'));
       }
     } catch (e) {
       console.error('Generate quiz error:', e);
-      showReaderToast('測驗生成連線異常，請稍後重試。');
+      showReaderToast(t('reader.toast_quiz_net_err'));
     } finally {
       setIsGeneratingQuiz(false);
     }
@@ -1449,7 +1493,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     );
 
     if (validItems.length === 0) {
-      showReaderToast('⚠️ 所選生詞尚無有效繁中或英文釋義，請點擊「🔄 重新提煉」或從文章內點擊查詢。');
+      showReaderToast(`⚠️ ${t('reader.toast_no_valid_vocab')}`);
       return;
     }
 
@@ -1492,8 +1536,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     const skippedCount = keywordsToBatch.length - validItems.length;
     showReaderToast(
       skippedCount > 0
-        ? `✅ 已收錄 ${validItems.length} 個單字（略過 ${skippedCount} 個缺釋義項目）`
-        : `✅ 已成功收錄 ${validItems.length} 個生詞至單字庫！`
+        ? `✅ ${t('reader.toast_batch_saved_skip', { saved: validItems.length, skipped: skippedCount })}`
+        : `✅ ${t('reader.toast_batch_saved', { saved: validItems.length })}`
     );
   };
 
@@ -1513,7 +1557,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(effectiveApiKey ? { 'x-gemini-api-key': effectiveApiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           topic: genTopic.trim() || 'Modern Science and Curiosity',
           level: genLevel,
           category: genCategory,
@@ -1531,13 +1575,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         setActiveArticleId(newArt.id);
         setIsGenerateModalOpen(false);
         setGenTopic('');
-        showReaderToast(`📖 成功生成文章《${newArt.title}》！`);
+        showReaderToast(`📖 ${t('reader.toast_art_generated', { title: newArt.title })}`);
       } else {
-        showReaderToast('生成文章失敗，請稍候重試。');
+        showReaderToast(t('reader.toast_art_gen_fail'));
       }
     } catch (err) {
       console.error('Generate article failed:', err);
-      showReaderToast('網路或伺服器連線異常，請稍後重試。');
+      showReaderToast(t('reader.toast_net_err'));
     } finally {
       setIsGeneratingArticle(false);
     }
@@ -1549,7 +1593,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
     const cleanRaw = importContent.trim();
     if ((!cleanUrl && !cleanRaw) || isImportingByAI) {
       if (!cleanUrl && !cleanRaw) {
-        showReaderToast('請先輸入文章網址，或在下方貼上原始英文文本');
+        showReaderToast(t('reader.toast_import_need_url'));
       }
       return;
     }
@@ -1566,7 +1610,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           ...(apiKey ? { 'x-gemini-api-key': apiKey } : {})
         },
         body: JSON.stringify({
-          uiLang: appSettings?.lang || 'zh',
+          uiLang: lang,
           url: cleanUrl || undefined,
           text: cleanRaw || undefined,
           level: importLevel,
@@ -1577,7 +1621,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.article) {
-        throw new Error(data?.error || 'AI 智慧擷取文章失敗，請確認網址可公開存取或直接貼上文本');
+        throw new Error(data?.error || t('reader.toast_import_ai_fail'));
       }
 
       const art = data.article;
@@ -1599,9 +1643,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         quiz: Array.isArray(art.quiz) ? art.quiz : undefined,
         grammarPoints: Array.isArray(art.grammarPoints) ? art.grammarPoints : undefined
       });
-      showReaderToast('✨ AI 已完成文章擷取與雙語翻譯排版！請檢視後點擊確認建立。');
+      showReaderToast(`✨ ${t('reader.toast_import_ai_done')}`);
     } catch (err: any) {
-      showReaderToast(err?.message || 'AI 擷取文章時發生錯誤，請稍後重試');
+      showReaderToast(err?.message || t('reader.toast_import_ai_err'));
     } finally {
       setIsImportingByAI(false);
     }
@@ -1610,7 +1654,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   // Custom Import Article
   const handleSaveImportArticle = () => {
     if (!importTitle.trim() || !importContent.trim()) {
-      showReaderToast('請填寫文章標題與內容');
+      showReaderToast(t('reader.toast_import_need_title'));
       return;
     }
 
@@ -1625,10 +1669,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           const key = cleanSent.toLowerCase();
           prebuiltAnalyses[key] = {
             sentence: cleanSent,
-            translation: gp.structure || gp.grammarType || '重點句型結構解析',
+            translation: gp.structure || gp.grammarType || t('reader.grammar_default_title'),
             grammarBreakdown: gp.explanation,
             vocabularyNotes: [],
-            learningTip: gp.grammarType ? `句型核心分類：${gp.grammarType}` : '',
+            learningTip: gp.grammarType ? t('reader.grammar_type_tip', { type: gp.grammarType }) : '',
             isLoading: false,
             fromCache: true,
             cachedAt: Date.now()
@@ -1815,7 +1859,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                           ? 'bg-warn text-warn-contrast animate-pulse'
                           : 'text-ink-muted hover:text-accent-text hover:bg-accent-soft '
                       }`}
-                      title={isThisSentencePlaying ? '暫停朗讀本句' : '朗讀此句 (TTS)'}
+                      title={isThisSentencePlaying ? t('reader.tts_pause_sent') : t('reader.tts_play_sent')}
                     >
                       {isThisSentencePlaying ? (
                         <Pause className="w-2.5 h-2.5" />
@@ -1838,8 +1882,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       }`}
                       title={
                         isSentenceAnalyzed
-                          ? '⚡ 已存儲文法拆解（點擊秒速查看，免耗 AI 額度）'
-                          : '✨ AI 拆解此句句型結構與文法'
+                          ? `⚡ ${t('reader.grammar_cached_tip')}`
+                          : `✨ ${t('reader.grammar_ai_tip')}`
                       }
                     >
                       <Wand2 className="w-2.5 h-2.5" />
@@ -1932,7 +1976,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5 text-accent-text shrink-0" />
             <span className="max-w-[150px] sm:max-w-[220px] truncate font-medium">
-              查詢「{selectedText}」
+              {t('reader.sel_lookup_label', { text: selectedText })}
             </span>
             <button
               onMouseDown={(e) => {
@@ -1945,7 +1989,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               className="bg-accent hover:bg-accent-hover text-accent-contrast px-2.5 py-1 rounded-full text-xs font-bold transition shadow-sm hover:scale-105 active:scale-95 flex items-center gap-1 shrink-0"
             >
               <Search className="w-3 h-3" />
-              <span>查詞收錄</span>
+              <span>{t('reader.sel_lookup_btn')}</span>
             </button>
             {selectedText.trim().split(/\s+/).length >= 2 && (
               <button
@@ -1957,10 +2001,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   setSelectedText(null);
                 }}
                 className="bg-accent hover:bg-accent-hover text-accent-contrast px-2.5 py-1 rounded-full text-xs font-bold transition shadow-sm hover:scale-105 active:scale-95 flex items-center gap-1 shrink-0"
-                title="分析此段選取句子的文法結構"
+                title={t('reader.sel_grammar_tip')}
               >
                 <Wand2 className="w-3 h-3" />
-                <span>分析文法</span>
+                <span>{t('reader.sel_grammar_btn')}</span>
               </button>
             )}
             <button
@@ -1975,10 +2019,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 setSelectedText(null);
               }}
               className="bg-accent text-accent-contrast px-2.5 py-1 rounded-full text-xs font-bold transition shadow-sm hover:scale-105 active:scale-95 flex items-center gap-1 shrink-0"
-              title="向 AI 伴讀導師提問此段內容"
+              title={t('reader.sel_ask_tip')}
             >
               <Bot className="w-3 h-3" />
-              <span>伴讀提問</span>
+              <span>{t('reader.sel_ask_btn')}</span>
             </button>
             <button
               onMouseDown={(e) => {
@@ -1986,7 +2030,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               }}
               onClick={() => setSelectedText(null)}
               className="text-ink-muted hover:text-ink px-1 py-0.5 text-xs font-bold cursor-pointer"
-              title="關閉"
+              title={t('common.close')}
             >
               ✕
             </button>
@@ -1999,29 +2043,26 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           <div className="w-full py-2.5 mb-6 sm:mb-8 border-b border-border-subtle -mx-4 px-4 sm:-mx-6 sm:px-6 bg-surface-subtle transition-all duration-200">
             <div className="flex items-center justify-between gap-2.5 relative z-10">
               <button
-                onClick={() => {
-                  handleStopTTS();
-                  setActiveArticleId(null);
-                }}
+                onClick={handleBackToShelf}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface text-ink-secondary border border-border-subtle hover:bg-surface-hover text-xs font-bold transition shadow-sm"
               >
                 <ChevronLeft className="w-4 h-4" />
-                <span>返回書架</span>
+                <span>{t('reader.back_shelf')}</span>
               </button>
 
               <div className="flex items-center gap-2">
                 {/* Mini Player if TTS is playing */}
                 {isPlayingTTS && (
                   <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-warn text-warn-contrast text-xs font-bold shadow-sm animate-pulse">
-                    <button onClick={handleTogglePlayTTS} title="暫停/播放">
+                    <button onClick={handleTogglePlayTTS} title={t('reader.tts_pause_play')}>
                       <Pause className="w-3.5 h-3.5" />
                     </button>
                     <span>
                       {activeSpeechParagraph !== null
-                        ? `第 ${activeSpeechParagraph + 1}/${paragraphs.length} 段`
-                        : '朗讀中'}
+                        ? t('reader.tts_para_progress', { cur: activeSpeechParagraph + 1, total: paragraphs.length })
+                        : t('reader.tts_playing')}
                     </span>
-                    <button onClick={handleStopTTS} className="ml-0.5 p-0.5" title="停止">
+                    <button onClick={handleStopTTS} className="ml-0.5 p-0.5" title={t('reader.tts_stop')}>
                       <Square className="w-3 h-3 fill-current" />
                     </button>
                   </div>
@@ -2031,7 +2072,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {readerSettings.cleanReadingMode && (
                   <span className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-success-soft text-success text-[11px] font-extrabold border border-[var(--vm-success-border)] ">
                     <EyeOff className="w-3 h-3" />
-                    <span>純淨模式</span>
+                    <span>{t('reader.clean_mode_badge')}</span>
                   </span>
                 )}
 
@@ -2039,20 +2080,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 <button
                   onClick={() => setIsAIChatDrawerOpen(true)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-accent text-accent-contrast text-xs font-extrabold shadow-sm transition"
-                  title="開啟 AI 閱讀伴讀導師（深入問答、主旨解析與寫作句型）"
+                  title={t('reader.companion_tip')}
                 >
                   <Bot className="w-3.5 h-3.5" />
-                  <span>AI 伴讀</span>
+                  <span>{t('reader.companion_short')}</span>
                 </button>
 
                 {/* Expand Toolbar Button */}
                 <button
                   onClick={() => setIsTopBarCollapsed(false)}
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast text-xs font-extrabold shadow-md transition group"
-                  title="展開上方功能工具列"
+                  title={t('reader.expand_bar_tip')}
                 >
                   <Sparkles className="w-3.5 h-3.5 group-hover:rotate-12 transition-transform" />
-                  <span>展開功能欄</span>
+                  <span>{t('reader.expand_bar')}</span>
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -2063,14 +2104,11 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           <div className="w-full py-2.5 mb-6 sm:mb-8 border-b border-border-subtle -mx-4 px-4 sm:-mx-6 sm:px-6 bg-surface-subtle transition-all duration-200">
             <div className="flex flex-wrap items-center justify-between gap-2.5 relative z-10">
               <button
-                onClick={() => {
-                  handleStopTTS();
-                  setActiveArticleId(null);
-                }}
+                onClick={handleBackToShelf}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface text-ink-secondary border border-border-subtle hover:bg-surface-hover text-xs font-bold transition shadow-sm"
               >
                 <ChevronLeft className="w-4 h-4" />
-                <span>返回書架</span>
+                <span>{t('reader.back_shelf')}</span>
               </button>
 
               <div className="flex items-center gap-2 flex-wrap">
@@ -2080,7 +2118,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     onClick={handlePrevSpeechParagraph}
                     disabled={activeSpeechParagraph === null || activeSpeechParagraph === 0}
                     className="p-1.5 rounded-xl text-ink-secondary hover:bg-surface-hover disabled:opacity-30 transition"
-                    title="上一段"
+                    title={t('reader.tts_prev')}
                   >
                     <SkipBack className="w-3.5 h-3.5" />
                   </button>
@@ -2092,15 +2130,15 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         ? 'bg-warn text-warn-contrast animate-pulse'
                         : 'bg-accent hover:bg-accent-hover text-accent-contrast '
                     }`}
-                    title={isPlayingTTS ? '暫停朗讀' : '語音朗讀'}
+                    title={isPlayingTTS ? t('reader.tts_pause') : t('reader.tts_play')}
                   >
                     {isPlayingTTS ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                     <span className="hidden sm:inline">
                       {isPlayingTTS
                         ? activeSpeechParagraph !== null
-                          ? `朗讀中 (${activeSpeechParagraph + 1}/${paragraphs.length})`
-                          : '朗讀中'
-                        : '語音朗讀'}
+                          ? t('reader.tts_playing_progress', { cur: activeSpeechParagraph + 1, total: paragraphs.length })
+                          : t('reader.tts_playing')
+                        : t('reader.tts_play')}
                     </span>
                   </button>
 
@@ -2108,7 +2146,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <button
                       onClick={handleStopTTS}
                       className="p-1.5 rounded-xl text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition"
-                      title="停止朗讀"
+                      title={t('reader.tts_stop_full')}
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                     </button>
@@ -2118,7 +2156,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     onClick={handleNextSpeechParagraph}
                     disabled={activeSpeechParagraph === null || activeSpeechParagraph >= paragraphs.length - 1}
                     className="p-1.5 rounded-xl text-ink-secondary hover:bg-surface-hover disabled:opacity-30 transition"
-                    title="下一段"
+                    title={t('reader.tts_next')}
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                   </button>
@@ -2132,7 +2170,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       updateSettings({ speechRate: nextRate });
                     }}
                     className="px-2 py-1 rounded-xl text-ink-secondary hover:bg-surface-hover text-xs font-mono font-bold transition"
-                    title="點擊切換語速 (0.75x ~ 2.0x)"
+                    title={t('reader.tts_speed_tip')}
                   >
                     {readerSettings.speechRate || 1.0}x
                   </button>
@@ -2148,19 +2186,19 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   }`}
                   title={
                     readerSettings.cleanReadingMode
-                      ? '點擊退出純淨閱讀模式（恢復輔助按鈕與生詞標記）'
-                      : '一鍵開啟純淨閱讀模式（隱藏朗讀、文法拆解圖標與生詞高亮）'
+                      ? t('reader.clean_mode_tip_on')
+                      : t('reader.clean_mode_tip_off')
                   }
                 >
                   {readerSettings.cleanReadingMode ? (
                     <>
                       <EyeOff className="w-3.5 h-3.5" />
-                      <span>純淨模式：開</span>
+                      <span>{t('reader.clean_mode_on')}</span>
                     </>
                   ) : (
                     <>
                       <Eye className="w-3.5 h-3.5 text-ink-muted " />
-                      <span className="hidden sm:inline">純淨閱讀</span>
+                      <span className="hidden sm:inline">{t('reader.clean_mode')}</span>
                     </>
                   )}
                 </button>
@@ -2182,7 +2220,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       ? 'bg-accent-soft text-accent-text animate-pulse'
                       : 'bg-surface text-ink-secondary border border-border-subtle hover:bg-surface-hover '
                   }`}
-                  title="切換中英雙語對照閱讀"
+                  title={t('reader.bilingual_tip')}
                 >
                   {isTranslatingArticle ? (
                     <Sparkles className="w-3.5 h-3.5 animate-spin" />
@@ -2191,10 +2229,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   )}
                   <span className="hidden sm:inline">
                     {isTranslatingArticle
-                      ? 'AI 翻譯中...'
+                      ? t('reader.translating')
                       : readerSettings.showBilingual && currentArticle.translationZh
-                      ? '雙語開'
-                      : '雙語對照'}
+                      ? t('reader.bilingual_on')
+                      : t('reader.bilingual_btn')}
                   </span>
                 </button>
 
@@ -2206,20 +2244,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       ? 'bg-accent text-accent-contrast ring-2 ring-accent/40 '
                       : 'bg-accent-soft text-accent-text border border-[var(--vm-border-strong)] hover:bg-accent-soft '
                   }`}
-                  title="開啟 AI 閱讀伴讀導師（深入問答、主旨解析與寫作句型）"
+                  title={t('reader.companion_tip')}
                 >
                   <Bot className="w-3.5 h-3.5 text-accent-text " />
-                  <span>AI 伴讀導師</span>
+                  <span>{t('reader.companion')}</span>
                 </button>
 
                 {/* Article Vocab / Saved Words */}
                 <button
                   onClick={() => handleExtractKeywords(false)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface text-ink-secondary border border-border-subtle hover:bg-surface-hover text-xs font-bold transition shadow-sm relative"
-                  title="檢視本篇生詞庫與重點單字"
+                  title={t('reader.vocab_tip')}
                 >
                   <Bookmark className="w-3.5 h-3.5 text-warn" />
-                  <span>生詞庫</span>
+                  <span>{t('reader.vocab_list')}</span>
                   {currentArticle.savedWordTerms.length > 0 && (
                     <span className="px-1.5 py-0.5 bg-warn text-warn-contrast rounded-full text-[10px] font-black">
                       {currentArticle.savedWordTerms.length}
@@ -2240,7 +2278,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   }}
                   disabled={isGeneratingQuiz}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-success-soft text-success border border-[var(--vm-success-border)] hover:bg-success-soft text-xs font-bold transition shadow-sm"
-                  title="閱讀理解隨堂測驗"
+                  title={t('reader.quiz_tip')}
                 >
                   {isGeneratingQuiz ? (
                     <Sparkles className="w-3.5 h-3.5 animate-spin" />
@@ -2249,10 +2287,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   )}
                   <span className="hidden sm:inline">
                     {isGeneratingQuiz
-                      ? '生成題庫中...'
+                      ? t('reader.quiz_generating')
                       : currentArticle.quiz && currentArticle.quiz.length > 0
-                      ? '隨堂測驗'
-                      : 'AI 生成測驗'}
+                      ? t('reader.quiz')
+                      : t('reader.quiz_generate')}
                   </span>
                 </button>
 
@@ -2264,7 +2302,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       ? 'bg-accent-soft border-[var(--vm-border-strong)] text-accent-text '
                       : 'bg-surface text-ink-secondary border-border-subtle hover:bg-surface-hover '
                   }`}
-                  title="閱讀器字體、語音與顯示設定"
+                  title={t('reader.settings_tip')}
                 >
                   <Settings2 className="w-4 h-4" />
                 </button>
@@ -2276,10 +2314,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     setIsSettingsOpen(false);
                   }}
                   className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-surface-hover text-ink-muted hover:text-ink-secondary hover:bg-surface-hover text-xs font-bold transition shadow-sm"
-                  title="收起上方功能欄（讓閱讀介面最大化）"
+                  title={t('reader.collapse_bar_tip')}
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">收起功能欄</span>
+                  <span className="hidden sm:inline">{t('reader.collapse_bar')}</span>
                 </button>
               </div>
             </div>
@@ -2292,20 +2330,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div className="flex items-center gap-2">
                 <Settings2 className="w-4 h-4 text-accent-text" />
-                <h4 className="text-xs font-extrabold text-ink ">閱讀與朗讀個人化設定</h4>
+                <h4 className="text-xs font-extrabold text-ink ">{t('reader.settings_title')}</h4>
               </div>
               <button
                 onClick={() => setIsSettingsOpen(false)}
                 className="text-xs font-bold text-ink-muted hover:text-ink-secondary "
               >
-                收起 ✕
+                {t('reader.collapse_x')}
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Font size */}
               <div>
-                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">字體大小</label>
+                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.font_size')}</label>
                 <div className="flex gap-1">
                   {(['sm', 'base', 'lg', 'xl'] as const).map((s) => (
                     <button
@@ -2325,7 +2363,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
               {/* Font family */}
               <div>
-                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">閱讀字體</label>
+                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.font_family')}</label>
                 <div className="flex gap-1">
                   <button
                     onClick={() => updateSettings({ fontFamily: 'sans' })}
@@ -2335,7 +2373,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         : 'bg-surface-hover text-ink-secondary '
                     }`}
                   >
-                    無襯線
+                    {t('reader.font_sans')}
                   </button>
                   <button
                     onClick={() => updateSettings({ fontFamily: 'serif' })}
@@ -2345,14 +2383,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         : 'bg-surface-hover text-ink-secondary '
                     }`}
                   >
-                    經典襯線
+                    {t('reader.font_serif')}
                   </button>
                 </div>
               </div>
 
               {/* Speech Rate */}
               <div>
-                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">朗讀語速</label>
+                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.speech_rate')}</label>
                 <div className="flex gap-1">
                   {[0.75, 1.0, 1.25, 1.5].map((rate) => (
                     <button
@@ -2372,7 +2410,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
               {/* Highlight toggle */}
               <div>
-                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">生詞庫標記</label>
+                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.highlight_saved')}</label>
                 <button
                   onClick={() => updateSettings({ highlightSavedWords: !readerSettings.highlightSavedWords })}
                   className={`w-full py-1.5 rounded-lg text-xs font-bold transition ${
@@ -2381,7 +2419,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       : 'bg-surface-hover text-ink-muted '
                   }`}
                 >
-                  {readerSettings.highlightSavedWords ? '已開啟生詞底線標記' : '已關閉生詞標記'}
+                  {readerSettings.highlightSavedWords ? t('reader.highlight_saved_on') : t('reader.highlight_saved_off')}
                 </button>
               </div>
             </div>
@@ -2392,7 +2430,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-accent-text" />
                   <span className="text-[11px] font-extrabold text-ink-secondary ">
-                    閱讀輔助功能顯示開關 (自訂顯示或隱藏)
+                    {t('reader.assist_title')}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2408,7 +2446,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }
                     className="text-[10px] text-accent-text font-bold hover:underline"
                   >
-                    全部開啟
+                    {t('reader.assist_all_on')}
                   </button>
                   <span className="text-border-strong ">|</span>
                   <button
@@ -2423,7 +2461,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }
                     className="text-[10px] text-ink-muted hover:text-ink-secondary font-bold"
                   >
-                    全部隱藏 (純淨)
+                    {t('reader.assist_all_off')}
                   </button>
                 </div>
               </div>
@@ -2445,8 +2483,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div className="flex items-center gap-2">
                     <Volume2 className="w-3.5 h-3.5 text-accent-text" />
                     <div>
-                      <div className="text-xs font-bold">逐句朗讀微圖標</div>
-                      <div className="text-[10px] text-ink-muted">句尾 🔊 發音按鈕</div>
+                      <div className="text-xs font-bold">{t('reader.assist_sent_tts')}</div>
+                      <div className="text-[10px] text-ink-muted">{t('reader.assist_sent_tts_sub')}</div>
                     </div>
                   </div>
                   <span
@@ -2457,8 +2495,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }`}
                   >
                     {(readerSettings.showSentenceAudio ?? true) && !readerSettings.cleanReadingMode
-                      ? '顯示'
-                      : '已隱藏'}
+                      ? t('reader.status_shown')
+                      : t('reader.status_hidden')}
                   </span>
                 </button>
 
@@ -2478,8 +2516,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div className="flex items-center gap-2">
                     <Wand2 className="w-3.5 h-3.5 text-accent-text" />
                     <div>
-                      <div className="text-xs font-bold">逐句文法拆解</div>
-                      <div className="text-[10px] text-ink-muted">句尾 ✨ 文法按鈕</div>
+                      <div className="text-xs font-bold">{t('reader.assist_sent_grammar')}</div>
+                      <div className="text-[10px] text-ink-muted">{t('reader.assist_sent_grammar_sub')}</div>
                     </div>
                   </div>
                   <span
@@ -2490,8 +2528,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }`}
                   >
                     {(readerSettings.showSentenceGrammar ?? true) && !readerSettings.cleanReadingMode
-                      ? '顯示'
-                      : '已隱藏'}
+                      ? t('reader.status_shown')
+                      : t('reader.status_hidden')}
                   </span>
                 </button>
 
@@ -2511,8 +2549,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div className="flex items-center gap-2">
                     <BookmarkCheck className="w-3.5 h-3.5 text-warn" />
                     <div>
-                      <div className="text-xs font-bold">生詞庫標記高亮</div>
-                      <div className="text-[10px] text-ink-muted">底線與色彩醒目標記</div>
+                      <div className="text-xs font-bold">{t('reader.assist_highlight')}</div>
+                      <div className="text-[10px] text-ink-muted">{t('reader.assist_highlight_sub')}</div>
                     </div>
                   </div>
                   <span
@@ -2523,8 +2561,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }`}
                   >
                     {(readerSettings.highlightSavedWords ?? true) && !readerSettings.cleanReadingMode
-                      ? '顯示'
-                      : '已隱藏'}
+                      ? t('reader.status_shown')
+                      : t('reader.status_hidden')}
                   </span>
                 </button>
 
@@ -2544,8 +2582,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div className="flex items-center gap-2">
                     <Play className="w-3.5 h-3.5 text-success" />
                     <div>
-                      <div className="text-xs font-bold">段落底部朗讀列</div>
-                      <div className="text-[10px] text-ink-muted">段落「從此段朗讀」</div>
+                      <div className="text-xs font-bold">{t('reader.assist_para_ctrl')}</div>
+                      <div className="text-[10px] text-ink-muted">{t('reader.assist_para_ctrl_sub')}</div>
                     </div>
                   </div>
                   <span
@@ -2556,8 +2594,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }`}
                   >
                     {(readerSettings.showParagraphControls ?? true) && !readerSettings.cleanReadingMode
-                      ? '顯示'
-                      : '已隱藏'}
+                      ? t('reader.status_shown')
+                      : t('reader.status_hidden')}
                   </span>
                 </button>
               </div>
@@ -2570,7 +2608,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-[11px] font-bold text-ink-muted flex items-center gap-1">
                     <Volume2 className="w-3 h-3 text-accent-text" />
-                    <span>朗讀語音 (TTS 聲音選擇)</span>
+                    <span>{t('reader.speech_voice')}</span>
                   </label>
                   <button
                     onClick={() => {
@@ -2582,7 +2620,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     className="text-[10px] font-bold text-accent-text hover:underline flex items-center gap-1"
                   >
                     <Play className="w-2.5 h-2.5" />
-                    <span>試聽聲音</span>
+                    <span>{t('reader.speech_test')}</span>
                   </button>
                 </div>
                 <div className="relative">
@@ -2591,7 +2629,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     onChange={(e) => updateSettings({ voiceURI: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft appearance-none pr-8 cursor-pointer"
                   >
-                    <option value="">預設語音 (系統智能優選美式/英式自然語音)</option>
+                    <option value="">{t('reader.speech_default_voice')}</option>
                     {availableVoices.map((v) => (
                       <option key={v.voiceURI} value={v.voiceURI}>
                         {v.label}
@@ -2604,7 +2642,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
               {/* Show/Hide Tip Toggle */}
               <div>
-                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">介面提示引導</label>
+                <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.tip_guide_label')}</label>
                 <button
                   onClick={() => updateSettings({ hideLookupTip: !readerSettings.hideLookupTip })}
                   className={`w-full py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 ${
@@ -2614,7 +2652,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   }`}
                 >
                   <Sparkle className="w-3.5 h-3.5" />
-                  <span>{!readerSettings.hideLookupTip ? '頂部查詞操作提示條：顯示中' : '頂部查詞操作提示條：已隱藏'}</span>
+                  <span>{!readerSettings.hideLookupTip ? t('reader.tip_guide_on') : t('reader.tip_guide_off')}</span>
                 </button>
               </div>
             </div>
@@ -2632,12 +2670,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             </span>
             <span className="flex items-center gap-1 text-xs text-ink-muted font-medium">
               <Clock className="w-3 h-3" />
-              <span>約 {currentArticle.readTimeMinutes} 分鐘 ({currentArticle.wordCount} 字)</span>
+              <span>{t('reader.read_time', { mins: currentArticle.readTimeMinutes, words: currentArticle.wordCount })}</span>
             </span>
             {currentArticle.savedWordTerms.length > 0 && (
               <span className="flex items-center gap-1 text-xs text-warn font-bold bg-warn-soft px-2 py-0.5 rounded-full">
                 <BookmarkCheck className="w-3 h-3" />
-                <span>已收錄 {currentArticle.savedWordTerms.length} 個生詞</span>
+                <span>{t('reader.saved_words_detail', { count: currentArticle.savedWordTerms.length })}</span>
               </span>
             )}
           </div>
@@ -2654,14 +2692,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
           {currentArticle.author && (
             <div className="text-xs text-ink-muted">
-              文 / {currentArticle.author} · 來源：{currentArticle.source || 'VocabMin 精選'}
+              {t('reader.meta_author_src', { author: currentArticle.author, source: currentArticle.source || t('reader.meta_default_src') })}
             </div>
           )}
 
           {currentArticle.summary && (
             <div className="mt-4 p-3.5 rounded-xl bg-surface-hover border border-border-subtle text-xs text-ink-secondary leading-relaxed">
-              <span className="font-bold text-accent-text mr-1.5">💡 文章核心摘要：</span>
-              {currentArticle.summary}
+              <span className="font-bold text-accent-text mr-1.5">💡 {t('reader.summary_label')}</span>
+              {lang === 'en' && DEFAULT_ARTICLE_EN_META[currentArticle.id]?.summaryEn ? DEFAULT_ARTICLE_EN_META[currentArticle.id].summaryEn : currentArticle.summary}
             </div>
           )}
         </div>
@@ -2672,7 +2710,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             <div className="flex items-center gap-2">
               <Sparkle className="w-4 h-4 text-accent-text shrink-0" />
               <span>
-                💡 <strong>提示：</strong>手機與平板支援<strong>點擊單字直接查詞</strong>；電腦版支援<strong>反白搜尋</strong>與自由選取複製文字，兼具極致便利與純淨閱讀！
+                💡 {t('reader.tip_banner')}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -2691,12 +2729,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{currentArticle.isRead ? '已讀完' : '標記已讀'}</span>
+                <span>{currentArticle.isRead ? t('reader.read_done') : t('reader.mark_read')}</span>
               </button>
               <button
                 onClick={() => updateSettings({ hideLookupTip: true })}
                 className="p-1 rounded-lg text-ink-muted hover:text-ink-secondary hover:bg-accent-soft transition text-[11px] font-bold"
-                title="不再顯示此提示"
+                title={t('reader.tip_hide')}
               >
                 ✕
               </button>
@@ -2710,10 +2748,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             <div>
               <h4 className="text-xs font-bold text-accent-text flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-accent-text" />
-                <span>本文尚未建立繁體中文對照譯文</span>
+                <span>{t('reader.no_zh_title')}</span>
               </h4>
               <p className="text-[11px] text-accent-text/80 mt-0.5">
-                點擊讓 AI 自動將文章譯為逐段優美繁體中文，支援雙語對照閱讀。
+                {t('reader.no_zh_desc')}
               </p>
             </div>
             <button
@@ -2726,7 +2764,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               ) : (
                 <Languages className="w-3.5 h-3.5" />
               )}
-              <span>{isTranslatingArticle ? 'AI 正在翻譯全文中...' : '生成繁體中文對照'}</span>
+              <span>{isTranslatingArticle ? t('reader.gen_zh_loading') : t('reader.gen_zh_btn')}</span>
             </button>
           </div>
         )}
@@ -2772,14 +2810,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                           ? 'bg-warn text-warn-contrast animate-pulse'
                           : 'bg-surface text-ink-secondary border border-border-subtle hover:bg-accent-soft hover:text-accent-text '
                       }`}
-                      title={isCurrentlyPlayingThisPara ? '暫停朗讀此段' : '從此段開始往後朗讀全文'}
+                      title={isCurrentlyPlayingThisPara ? t('reader.para_tts_pause_tip') : t('reader.para_tts_play_tip')}
                     >
                       {isCurrentlyPlayingThisPara ? (
                         <Pause className="w-3 h-3" />
                       ) : (
                         <Play className="w-3 h-3 text-accent-text" />
                       )}
-                      <span>{isCurrentlyPlayingThisPara ? '朗讀中 (點擊暫停)' : '從此段朗讀 ▶'}</span>
+                      <span>{isCurrentlyPlayingThisPara ? t('reader.para_tts_playing') : t('reader.para_tts_play')}</span>
                     </button>
                   </div>
                 )}
@@ -2809,7 +2847,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               className="px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast font-bold text-xs flex items-center gap-2 shadow-md transition"
             >
               <Bookmark className="w-4 h-4" />
-              <span>查看本篇生詞庫 ({currentArticle.savedWordTerms.length})</span>
+              <span>{t('reader.footer_vocab_btn', { count: currentArticle.savedWordTerms.length })}</span>
             </button>
 
             {currentArticle.quiz && currentArticle.quiz.length > 0 && (
@@ -2822,7 +2860,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 className="px-4 py-2.5 rounded-xl bg-success-solid hover:opacity-90 text-success-contrast font-bold text-xs flex items-center gap-2 shadow-md transition"
               >
                 <Award className="w-4 h-4" />
-                <span>開始閱讀隨堂測驗</span>
+                <span>{t('reader.footer_quiz_btn')}</span>
               </button>
             )}
           </div>
@@ -2834,7 +2872,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             }}
             className="text-xs text-ink-muted hover:text-ink-secondary font-semibold"
           >
-            ← 返回文章列表
+            {t('reader.footer_back')}
           </button>
         </div>
 
@@ -2849,7 +2887,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               tabIndex={-1}
               role="dialog"
               aria-modal="true"
-              aria-label={`查詢單字 ${inspectedWord.term}`}
+              aria-label={t('reader.inspect_aria', { term: inspectedWord.term })}
               className="vm-modal-surface p-6 max-w-lg w-full animate-enter relative max-h-[90vh] overflow-y-auto focus:outline-none"
               onClick={(e) => e.stopPropagation()}
             >
@@ -2868,7 +2906,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         })
                       }
                       className="p-1.5 rounded-full bg-accent-soft text-accent-text hover:bg-accent-soft transition"
-                      title="發音朗讀"
+                      title={t('reader.speak_word')}
                     >
                       <Volume2 className="w-4 h-4" />
                     </button>
@@ -2894,12 +2932,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               {/* Definition Section */}
               <div className="mb-4">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs font-bold text-ink-muted">繁體中文釋義</span>
+                  <span className="text-xs font-bold text-ink-muted">{t('reader.def_label')}</span>
                   <button
                     onClick={() => setIsEditingDef(!isEditingDef)}
                     className="text-[11px] text-accent-text font-semibold hover:underline"
                   >
-                    {isEditingDef ? '取消自訂' : '自訂釋義'}
+                    {isEditingDef ? t('reader.edit_def_cancel') : t('reader.edit_def_start')}
                   </button>
                 </div>
 
@@ -2909,7 +2947,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     value={customDefEdit}
                     onChange={(e) => setCustomDefEdit(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-surface-subtle border border-border-subtle text-sm font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent-soft"
-                    placeholder="輸入自訂繁體中文解釋..."
+                    placeholder={t('reader.edit_def_ph')}
                   />
                 ) : (
                   <div className="text-base font-bold text-ink ">
@@ -2917,20 +2955,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       <div className="py-2 space-y-2">
                         <span className="inline-flex items-center gap-1.5 text-xs text-accent-text font-semibold animate-pulse">
                           <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                          AI 智能結合語境解析中（精準釋義、英英解釋與短例句）...
+                          {t('reader.inspect_loading')}
                         </span>
                         <div className="h-4 bg-accent-soft rounded-lg animate-pulse w-3/4"></div>
                       </div>
                     ) : (inspectedWord as any).needsAILookup ? (
                       /* Manual AI lookup button — no auto query, save quota */
                       <div className="py-1 space-y-2">
-                        <p className="text-sm text-ink-muted italic">尚未查詢此單字的 AI 解析</p>
+                        <p className="text-sm text-ink-muted italic">{t('reader.inspect_unfetched')}</p>
                         <button
                           onClick={() => handleAILookupForCurrentWord()}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast text-xs font-bold shadow transition active:scale-95"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          點擊使用 AI 查詢（精準釋義＋例句）
+                          {t('reader.inspect_fetch_btn')}
                         </button>
                       </div>
                     ) : (
@@ -2940,14 +2978,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         ) : (
                           <div className="space-y-1.5 py-1">
                             <p className="text-xs text-warn font-semibold flex items-center gap-1">
-                              ⚠️ 尚未獲取精準中文釋義（可點「自訂釋義」手動填寫或重新查詢）
+                              ⚠️ {t('reader.inspect_missing_def')}
                             </p>
                             <button
                               onClick={() => handleAILookupForCurrentWord()}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent hover:bg-accent-hover text-accent-contrast text-[11px] font-bold shadow-xs transition active:scale-95"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              <span>立即查詢權威繁體中文釋義</span>
+                              <span>{t('reader.inspect_retry_def')}</span>
                             </button>
                           </div>
                         )}
@@ -2962,12 +3000,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             <Sparkles className="w-2.5 h-2.5" />
                             {inspectedWord.sourceLabel ||
                               (cachedWordMap[inspectedWord.term.toLowerCase()]
-                                ? '⚡ 已存儲（免耗額度）'
-                                : 'AI 與權威詞典深度解析')}
+                                ? `⚡ ${t('reader.cached_no_quota')}`
+                                : t('reader.src_ai_dict'))}
                           </span>
                           {inspectedWord.cambridgeBlocked && (
                             <span className="text-[10px] text-warn font-medium">
-                              （劍橋官網連線受限，已自動使用備援解析）
+                              {t('reader.cambridge_blocked_note')}
                             </span>
                           )}
                         </div>
@@ -2983,13 +3021,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   </p>
                 ) : !inspectedWord.isLoading && !inspectedWord.needsAILookup && (
                   <div className="mt-2 flex items-center justify-between bg-surface-subtle p-2 rounded-xl border border-border-subtle ">
-                    <span className="text-[11px] text-ink-muted italic">尚未收錄英英釋義</span>
+                    <span className="text-[11px] text-ink-muted italic">{t('reader.no_def_en')}</span>
                     <button
                       onClick={() => handleAILookupForCurrentWord()}
                       className="text-[10px] text-accent-text font-bold hover:underline flex items-center gap-1"
                     >
                       <Sparkles className="w-2.5 h-2.5" />
-                      補全英英釋義
+                      {t('reader.fill_def_en')}
                     </button>
                   </div>
                 )}
@@ -3002,7 +3040,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <div className="flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-warn " />
                       <span className="text-[11px] font-extrabold text-warn ">
-                        🌟 精選複習例句 (易記短例句)
+                        🌟 {t('reader.example_title')}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -3015,7 +3053,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             })
                           }
                           className="p-1 rounded-md text-warn hover:bg-warn-soft dark:hover:bg-amber-900/50 transition"
-                          title="朗讀例句"
+                          title={t('reader.speak_ex')}
                         >
                           <Volume2 className="w-3.5 h-3.5" />
                         </button>
@@ -3024,7 +3062,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         onClick={() => setIsEditingEx(!isEditingEx)}
                         className="text-[10px] text-warn font-bold hover:underline"
                       >
-                        {isEditingEx ? '完成' : '編輯'}
+                        {isEditingEx ? t('reader.edit_done') : t('reader.edit_start')}
                       </button>
                     </div>
                   </div>
@@ -3037,7 +3075,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       value={customExEdit}
                       onChange={(e) => setCustomExEdit(e.target.value)}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-[var(--vm-warn-border)] text-xs font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-amber-500"
-                      placeholder="輸入自訂短例句..."
+                      placeholder={t('reader.edit_ex_ph')}
                     />
                   ) : (
                     <div>
@@ -3061,13 +3099,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     const wordTerm = inspectedWord.term;
                     setChatSelectedContext(wordTerm);
                     setIsAIChatDrawerOpen(true);
-                    handleSendArticleChat(`請針對文章《${currentArticle.title}》深度講解「${wordTerm}」在文中的語意、詞性搭配與寫作活用法。`);
+                    handleSendArticleChat(t('reader.ask_ai_word_prompt', { title: currentArticle.title, term: wordTerm }));
                     setInspectedWord(null);
                   }}
                   className="text-[11px] text-accent-text font-bold hover:underline flex items-center gap-1"
                 >
                   <Bot className="w-3 h-3" />
-                  <span>問 AI 伴讀此詞用法</span>
+                  <span>{t('reader.ask_ai_word_btn')}</span>
                 </button>
 
                 {!inspectedWord.existingWord && !inspectedWord.isLoading && !(inspectedWord as any).needsAILookup && (
@@ -3076,7 +3114,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     className="text-[11px] text-ink-muted hover:text-accent-text font-semibold hover:underline flex items-center gap-1"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>重新以 AI 查詢</span>
+                    <span>{t('reader.requery_ai_btn')}</span>
                   </button>
                 )}
               </div>
@@ -3088,7 +3126,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     onClick={() => setShowOriginalContext(!showOriginalContext)}
                     className="text-[10px] font-bold text-ink-muted hover:text-ink-secondary flex items-center gap-1 mb-1"
                   >
-                    <span>{showOriginalContext ? '▼ 收起文章原出處長句' : '▶ 查看文章原出處長句'}</span>
+                    <span>{showOriginalContext ? t('reader.hide_orig_ctx') : t('reader.show_orig_ctx')}</span>
                   </button>
                   {showOriginalContext && (
                     <div className="p-2.5 rounded-xl bg-surface-subtle border border-border-subtle animate-enter">
@@ -3107,7 +3145,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <div className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-success" />
                       <span className="text-xs font-bold text-success ">
-                        此單字已在您的單字庫中 (熟練度 Level {inspectedWord.existingWord.level})
+                        {t('reader.already_in_lib', { level: inspectedWord.existingWord.level })}
                       </span>
                     </div>
                   </div>
@@ -3117,7 +3155,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <div className="p-2.5 rounded-xl bg-surface-subtle border border-border-subtle ">
                       <div className="flex items-center justify-between mb-1.5">
                         <span className="text-[11px] font-bold text-ink-muted ">
-                          單字分類（選填）
+                          {t('reader.cat_optional')}
                         </span>
                         {!isAddingCategoryInReader && (
                           <button
@@ -3125,7 +3163,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             onClick={() => setIsAddingCategoryInReader(true)}
                             className="text-[11px] font-bold text-accent-text hover:underline"
                           >
-                            + 新增分類
+                            {t('reader.cat_add_btn')}
                           </button>
                         )}
                       </div>
@@ -3135,7 +3173,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             type="text"
                             value={newCategoryNameInReader}
                             onChange={(e) => setNewCategoryNameInReader(e.target.value)}
-                            placeholder="輸入新分類名稱..."
+                            placeholder={t('reader.cat_add_ph')}
                             className="flex-1 px-2.5 py-1.5 rounded-lg bg-surface border border-border-subtle text-xs focus:outline-none focus:ring-2 focus:ring-accent-soft"
                           />
                           <button
@@ -3151,7 +3189,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             }}
                             className="px-2.5 py-1.5 rounded-lg bg-accent text-accent-contrast text-xs font-bold"
                           >
-                            確定
+                            {t('reader.cat_confirm')}
                           </button>
                           <button
                             type="button"
@@ -3161,7 +3199,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             }}
                             className="px-2 py-1.5 rounded-lg bg-surface-hover text-ink-secondary text-xs font-semibold"
                           >
-                            取消
+                            {t('reader.cat_cancel')}
                           </button>
                         </div>
                       ) : (
@@ -3176,13 +3214,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                           }}
                           className="w-full px-2.5 py-1.5 rounded-lg bg-surface border border-border-subtle text-xs font-semibold text-ink-secondary focus:outline-none focus:ring-2 focus:ring-accent-soft"
                         >
-                          <option value="">未分類（預設）</option>
+                          <option value="">{t('reader.cat_uncat_default')}</option>
                           {availableCategories.map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>
                           ))}
-                          <option value="__ADD_NEW__">+ 新增自訂分類...</option>
+                          <option value="__ADD_NEW__">{t('reader.cat_add_option')}</option>
                         </select>
                       )}
                     </div>
@@ -3201,13 +3239,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       <Plus className="w-4 h-4" />
                       <span>
                         {inspectedWord.isLoading
-                          ? '正在查詢釋義中...'
+                          ? t('reader.save_btn_loading')
                           : isValidChineseDefClient(
                               isEditingDef ? customDefEdit : inspectedWord.def,
                               inspectedWord.term
                             )
-                          ? '一鍵收錄至單字庫 (收錄易記短例句)'
-                          : '請先查詢或填寫中文釋義後收錄'}
+                          ? t('reader.save_btn_ready')
+                          : t('reader.save_btn_disabled')}
                       </span>
                     </button>
                   </div>
@@ -3222,13 +3260,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     className="flex-1 py-2 rounded-xl bg-surface-hover hover:bg-surface-hover text-ink-secondary text-xs font-bold transition flex items-center justify-center gap-1.5"
                   >
                     <ExternalLink className="w-3.5 h-3.5 text-accent-text" />
-                    <span>劍橋字典深度解析</span>
+                    <span>{t('reader.cambridge_btn')}</span>
                   </button>
                   <button
                     onClick={() => setInspectedWord(null)}
                     className="px-4 py-2 rounded-xl bg-surface-hover text-ink-muted hover:bg-surface-hover text-xs font-semibold"
                   >
-                    關閉
+                    {t('common.close')}
                   </button>
                 </div>
               </div>
@@ -3247,7 +3285,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               tabIndex={-1}
               role="dialog"
               aria-modal="true"
-              aria-label="AI 句型結構與文法深度拆解"
+              aria-label={t('reader.grammar_title')}
               className="vm-modal-surface p-6 max-w-lg w-full animate-enter max-h-[85vh] overflow-y-auto focus:outline-none"
               onClick={(e) => e.stopPropagation()}
             >
@@ -3258,23 +3296,23 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   </div>
                   <div>
                     <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-                      <span>AI 句型結構與文法深度拆解</span>
+                      <span>{t('reader.grammar_title')}</span>
                     </h3>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <p className="text-[10px] text-ink-muted ">專為中高階學習者設計的語法解析</p>
+                      <p className="text-[10px] text-ink-muted ">{t('reader.grammar_sub')}</p>
                       {analyzedSentence.isLoading ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-soft text-accent-text border border-[var(--vm-border-strong)] animate-pulse">
                           <RotateCcw className="w-2.5 h-2.5 animate-spin" />
-                          AI 解析中
+                          {t('reader.grammar_analyzing')}
                         </span>
                       ) : analyzedSentence.fromCache ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-success-soft text-success border border-[var(--vm-success-border)] ">
-                          ⚡ 已存儲（免耗額度）
+                          ⚡ {t('reader.cached_no_quota')}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent-soft text-accent-text border border-[var(--vm-border-strong)] ">
                           <Check className="w-2.5 h-2.5" />
-                          已存入背景快取
+                          {t('reader.grammar_saved_cache')}
                         </span>
                       )}
                     </div>
@@ -3286,10 +3324,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       type="button"
                       onClick={() => handleAnalyzeSentence(analyzedSentence.sentence, true)}
                       className="p-1.5 rounded-xl text-ink-muted hover:text-accent-text hover:bg-accent-soft transition flex items-center gap-1 text-[11px] font-medium"
-                      title="略過快取，重新連線讓 AI 再次分析此句"
+                      title={t('reader.grammar_reanalyze_tip')}
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">重新分析</span>
+                      <span className="hidden sm:inline">{t('reader.grammar_reanalyze')}</span>
                     </button>
                   )}
                   <button
@@ -3304,14 +3342,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               {/* Original Sentence */}
               <div className="p-3.5 rounded-2xl bg-surface-subtle border border-border-subtle mb-4">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-bold text-ink-muted block">原句：</span>
+                  <span className="text-[10px] font-bold text-ink-muted block">{t('reader.grammar_orig_label')}</span>
                   <button
                     type="button"
                     onClick={() => handleSpeakSingleSentence(analyzedSentence.sentence, 'sentence-modal')}
                     className="flex items-center gap-1 text-[11px] text-accent-text hover:underline font-semibold"
                   >
                     <Volume2 className="w-3 h-3" />
-                    <span>朗讀本句</span>
+                    <span>{t('reader.grammar_speak_sent')}</span>
                   </button>
                 </div>
                 <p className="text-sm font-serif font-medium text-ink leading-relaxed">
@@ -3326,10 +3364,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     <RotateCcw className="w-5 h-5" />
                   </div>
                   <p className="text-xs font-semibold text-ink-secondary animate-pulse text-center">
-                    AI 語法導師正在深入解析句型結構與修飾成分...
+                    {t('reader.analysis_loading_trans')}
                   </p>
                   <p className="text-[11px] text-ink-muted text-center">
-                    分析完成後會自動存入背景快取，下次同一句可直接秒速查看！
+                    {t('reader.grammar_cache_hint')}
                   </p>
                 </div>
               ) : (
@@ -3337,7 +3375,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   {/* Translation */}
                   <div className="mb-4">
                     <span className="text-[11px] font-bold text-accent-text block mb-1">
-                      繁體中文精準意譯：
+                      {t('reader.grammar_trans_label')}
                     </span>
                     <p className="text-sm font-semibold text-ink leading-relaxed">
                       {analyzedSentence.translation}
@@ -3347,7 +3385,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   {/* Grammar Breakdown */}
                   <div className="mb-4">
                     <span className="text-[11px] font-bold text-accent-text block mb-1">
-                      句型文法結構剖析：
+                      {t('reader.grammar_struct_label')}
                     </span>
                     <div className="p-3.5 rounded-2xl bg-accent-soft border border-[var(--vm-border-strong)] text-xs text-ink-secondary leading-relaxed whitespace-pre-line">
                       {analyzedSentence.grammarBreakdown}
@@ -3357,7 +3395,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   {/* Vocabulary Notes */}
                   {analyzedSentence.vocabularyNotes && analyzedSentence.vocabularyNotes.length > 0 && (
                     <div className="mb-4">
-                      <span className="text-[11px] font-bold text-ink-muted block mb-1">句中亮點單字與片語：</span>
+                      <span className="text-[11px] font-bold text-ink-muted block mb-1">{t('reader.grammar_vocab_label')}</span>
                       <div className="grid grid-cols-2 gap-2">
                         {analyzedSentence.vocabularyNotes.map((item, idx) => (
                           <div
@@ -3378,7 +3416,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   {/* Learning Tip */}
                   {analyzedSentence.learningTip && (
                     <div className="p-3 rounded-xl bg-warn-soft border border-[var(--vm-warn-border)] text-xs text-warn mb-4">
-                      <span className="font-bold mr-1">💡 實戰活用訣竅：</span>
+                      <span className="font-bold mr-1">💡 {t('reader.grammar_tip_label')}</span>
                       {analyzedSentence.learningTip}
                     </div>
                   )}
@@ -3387,16 +3425,16 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div className="p-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-[11px] text-ink-muted flex items-center justify-between mb-4">
                     <span className="flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-accent-text shrink-0" />
-                      <span>已自動於背景快取存檔，後續查詢均不耗額度</span>
+                      <span>{t('reader.grammar_auto_cached')}</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => handleAnalyzeSentence(analyzedSentence.sentence, true)}
                       className="text-accent-text hover:text-accent-text font-semibold underline flex items-center gap-1 ml-2 shrink-0"
-                      title="強制重新向 AI 發送請求"
+                      title={t('reader.grammar_reask_tip')}
                     >
                       <RotateCcw className="w-3 h-3" />
-                      <span>重新詢問 AI</span>
+                      <span>{t('reader.grammar_reask')}</span>
                     </button>
                   </div>
                 </>
@@ -3408,7 +3446,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   onClick={() => setAnalyzedSentence(null)}
                   className="w-full py-2.5 rounded-xl bg-surface-hover text-ink-secondary text-xs font-bold hover:bg-surface-hover transition"
                 >
-                  關閉解析
+                  {t('reader.grammar_close')}
                 </button>
               </div>
             </div>
@@ -3426,7 +3464,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               tabIndex={-1}
               role="dialog"
               aria-modal="true"
-              aria-label="AI 閱讀伴讀導師"
+              aria-label={t('reader.companion')}
               className="vm-modal-surface vm-drawer-right w-full max-w-lg h-full shadow-xl p-5 sm:p-6 flex flex-col animate-slideLeft focus:outline-none"
               onClick={(e) => e.stopPropagation()}
             >
@@ -3439,14 +3477,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div>
                     <div className="flex items-center gap-1.5">
                       <h3 className="font-black text-ink text-base">
-                        AI 閱讀伴讀導師
+                        {t('reader.companion')}
                       </h3>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-accent-soft text-accent-text ">
-                        {currentArticle.level} 級導讀
+                        {t('reader.comp_level_badge', { level: currentArticle.level })}
                       </span>
                     </div>
                     <p className="text-[11px] text-ink-muted truncate max-w-[240px] sm:max-w-[300px]">
-                      針對《{currentArticle.title}》全文深度解讀
+                      {t('reader.comp_subtitle', { title: currentArticle.title })}
                     </p>
                   </div>
                 </div>
@@ -3458,21 +3496,21 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         {
                           id: `init-${Date.now()}`,
                           role: 'model',
-                          content: `嗨！我是本篇《**${currentArticle.title}**》的 **AI 伴讀導師** 🤖📖\n\n您可以點擊下方快捷問題，或在文章中反白任意句子向我提問！`,
+                          content: t('reader.companion_welcome_short', { title: currentArticle.title }),
                           timestamp: Date.now()
                         }
                       ]);
                       setChatSelectedContext(null);
                     }}
                     className="p-1.5 rounded-xl text-ink-muted hover:text-ink-secondary hover:bg-surface-hover transition"
-                    title="重置對話"
+                    title={t('reader.comp_reset_tip')}
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => setIsAIChatDrawerOpen(false)}
                     className="p-1.5 rounded-xl text-ink-muted hover:text-ink-secondary hover:bg-surface-hover transition"
-                    title="關閉伴讀"
+                    title={t('reader.comp_close_tip')}
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -3485,14 +3523,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {articleChatMessages.length <= 1 && (
                   <div className="space-y-2 mb-3">
                     <p className="text-xs font-bold text-ink-muted uppercase tracking-wider">
-                      ✨ 點擊快速探索本文：
+                      ✨ {t('reader.comp_quick_title')}
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {[
-                        { label: '📖 全文核心主旨解析', prompt: '請幫我總結這篇文章的主旨與核心論點，用清晰的繁體中文條列說明。' },
-                        { label: '🔍 文章架構與論證邏輯', prompt: '請分析這篇文章的段落結構與論述邏輯，各段落如何層層遞進？' },
-                        { label: '💡 提煉 3 個實用寫作句型', prompt: '請從這篇文章中挑選 3 個最實用、高階的英文寫作句型，拆解其文法並各附上 1 個應用造句。' },
-                        { label: '❓ 深度理解思考題', prompt: '請針對這篇文章的深層含義出 1 道有啟發性的思考問題，並附上參考思路。' }
+                        { label: `📖 ${t('reader.comp_q1_label')}`, prompt: t('reader.comp_q1_prompt') },
+                        { label: `🔍 ${t('reader.comp_q2_label')}`, prompt: t('reader.comp_q2_prompt') },
+                        { label: `💡 ${t('reader.comp_q3_label')}`, prompt: t('reader.comp_q3_prompt') },
+                        { label: `❓ ${t('reader.comp_q4_label')}`, prompt: t('reader.comp_q4_prompt') }
                       ].map((item, idx) => (
                         <button
                           key={idx}
@@ -3517,7 +3555,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     {/* User context badge if asked about selected text */}
                     {msg.highlightedSentence && msg.role === 'user' && (
                       <div className="mb-1 text-[11px] font-medium text-accent-text bg-accent-soft px-2.5 py-1 rounded-xl border border-[var(--vm-border-strong)] max-w-[85%] truncate">
-                        📌 引用文字: "{msg.highlightedSentence}"
+                        📌 {t('reader.comp_quote_label', { text: msg.highlightedSentence })}
                       </div>
                     )}
 
@@ -3538,7 +3576,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       {msg.suggestedWords && msg.suggestedWords.length > 0 && (
                         <div className="mt-3 pt-3 border-t border-border-subtle space-y-2">
                           <span className="text-[11px] font-extrabold text-accent-text block">
-                            💡 推薦可收錄的生詞或片語：
+                            💡 {t('reader.comp_rec_label')}
                           </span>
                           <div className="space-y-1.5">
                             {msg.suggestedWords.map((sw, swIdx) => {
@@ -3603,7 +3641,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                                         : 'bg-accent hover:bg-accent-hover text-accent-contrast shadow-xs'
                                     }`}
                                   >
-                                    {isExactInLib ? '已在單字庫' : hasOtherMeanings ? '+ 追加新釋義' : '+ 收錄'}
+                                    {isExactInLib ? t('reader.comp_in_lib') : hasOtherMeanings ? t('reader.comp_add_sense') : t('reader.comp_add_word')}
                                   </button>
                                 </div>
                               );
@@ -3625,10 +3663,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                               }
                             }}
                             className="text-[10px] text-danger hover:text-danger dark:hover:text-danger flex items-center gap-1 font-semibold bg-danger-soft px-2 py-0.5 rounded-lg border border-[var(--vm-danger-border)] transition active:scale-95"
-                            title="重新發送上一條問題"
+                            title={t('reader.comp_retry_tip')}
                           >
                             <RotateCcw className="w-3 h-3" />
-                            <span>點擊重試 🔄</span>
+                            <span>{t('reader.comp_retry_btn')}</span>
                           </button>
                         ) : (
                           <>
@@ -3640,21 +3678,21 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                                 })
                               }
                               className="text-[10px] text-ink-muted hover:text-accent-text flex items-center gap-0.5"
-                              title="語音朗讀"
+                              title={t('reader.comp_speak_tip')}
                             >
                               <Volume2 className="w-3 h-3" />
-                              <span>朗讀</span>
+                              <span>{t('reader.comp_speak')}</span>
                             </button>
                             <button
                               onClick={() => {
                                 navigator.clipboard.writeText(msg.content);
-                                showReaderToast('📋 已複製伴讀回覆內容');
+                                showReaderToast(`📋 ${t('reader.toast_copied')}`);
                               }}
                               className="text-[10px] text-ink-muted hover:text-accent-text flex items-center gap-0.5"
-                              title="複製內容"
+                              title={t('reader.comp_copy_tip')}
                             >
                               <Copy className="w-3 h-3" />
-                              <span>複製</span>
+                              <span>{t('reader.comp_copy')}</span>
                             </button>
                           </>
                         )}
@@ -3667,7 +3705,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {isChatSending && (
                   <AILoadingStatus
                     compact
-                    label="AI 伴讀導師正在研讀文章語境"
+                    label={t('reader.comp_loading')}
                     onCancel={() => {
                       chatAbortRef.current?.abort();
                       chatAbortRef.current = null;
@@ -3683,13 +3721,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {chatSelectedContext && (
                   <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-accent-soft border border-[var(--vm-border-strong)] text-xs text-accent-text ">
                     <div className="flex items-center gap-1.5 truncate">
-                      <span className="font-bold text-[11px] shrink-0">📌 引用選取文字：</span>
+                      <span className="font-bold text-[11px] shrink-0">📌 {t('reader.comp_ref_label')}</span>
                       <span className="truncate italic font-serif">"{chatSelectedContext}"</span>
                     </div>
                     <button
                       onClick={() => setChatSelectedContext(null)}
                       className="text-ink-muted hover:text-ink-secondary ml-2"
-                      title="清除引用"
+                      title={t('reader.comp_clear_ref')}
                     >
                       ✕
                     </button>
@@ -3709,8 +3747,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     onChange={(e) => setChatInputText(e.target.value)}
                     placeholder={
                       chatSelectedContext
-                        ? '輸入對此段選取文字的提問...'
-                        : '向 AI 伴讀提問文章內容、論點或難句...'
+                        ? t('reader.comp_input_ctx_ph')
+                        : t('reader.comp_input_ph')
                     }
                     disabled={isChatSending}
                     className="flex-1 px-4 py-2.5 rounded-2xl bg-surface-hover text-xs sm:text-sm font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent-soft border border-transparent focus:border-accent transition"
@@ -3719,7 +3757,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     type="submit"
                     disabled={isChatSending || (!chatInputText.trim() && !chatSelectedContext)}
                     className="p-2.5 rounded-2xl bg-accent text-accent-contrast shadow-md transition disabled:opacity-40 disabled:cursor-not-allowed"
-                    title="送出提問"
+                    title={t('reader.comp_send_tip')}
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -3740,7 +3778,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               tabIndex={-1}
               role="dialog"
               aria-modal="true"
-              aria-label="本篇文章重點與已收錄生詞"
+              aria-label={t('reader.vocab_drawer_title')}
               className="vm-modal-surface vm-drawer-right w-full max-w-md h-full shadow-xl p-6 flex flex-col animate-slideLeft focus:outline-none"
               onClick={(e) => e.stopPropagation()}
             >
@@ -3749,10 +3787,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <Bookmark className="w-5 h-5 text-warn" />
                   <div>
                     <h3 className="font-black text-ink text-base">
-                      本篇文章重點與已收錄生詞
+                      {t('reader.vocab_drawer_title')}
                     </h3>
                     <p className="text-[10px] text-ink-muted ">
-                      已收錄 {currentArticle.savedWordTerms.length} 個生詞 · 支援一鍵批次擴充
+                      {t('reader.vocab_drawer_sub', { count: currentArticle.savedWordTerms.length })}
                     </p>
                   </div>
                 </div>
@@ -3769,12 +3807,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 {/* 1. Saved Words Section */}
                 <div>
                   <h4 className="text-xs font-bold text-ink-muted uppercase tracking-wider mb-2">
-                    ⭐️ 本篇已收錄生詞 ({currentArticle.savedWordTerms.length})
+                    ⭐️ {t('reader.vocab_saved_section', { count: currentArticle.savedWordTerms.length })}
                   </h4>
 
                   {currentArticle.savedWordTerms.length === 0 ? (
                     <div className="p-4 rounded-2xl bg-surface-subtle border border-border-subtle text-center text-xs text-ink-muted">
-                      尚未從本篇文章收錄生詞。點擊文章中任何單字即可立即收錄！
+                      {t('reader.vocab_saved_empty')}
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -3787,7 +3825,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         className="w-full py-2.5 rounded-xl bg-warn text-warn-contrast font-extrabold text-xs flex items-center justify-center gap-2 shadow-md transition mb-2"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>🃏 翻牌抽考本篇生詞 ({currentArticle.savedWordTerms.length})</span>
+                        <span>🃏 {t('reader.vocab_flashcard_cta', { count: currentArticle.savedWordTerms.length })}</span>
                       </button>
 
                       {currentArticle.savedWordTerms.map((term) => {
@@ -3804,7 +3842,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                           (isValidChineseDefClient(kvObj?.def, term) ? kvObj?.def : '') ||
                           cachedObj?.defEn ||
                           kvObj?.defEn ||
-                          '點擊文章單字可重新查詢';
+                          t('reader.vocab_click_hint');
                         return (
                           <div
                             key={term}
@@ -3829,14 +3867,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                               <button
                                 onClick={() => tts.speak(term, { rate: readerSettings.speechRate || 1.0, voiceURI: readerSettings.voiceURI })}
                                 className="p-2 rounded-xl bg-warn-soft text-warn hover:scale-105 transition"
-                                title="發音朗讀"
+                                title={t('reader.speak_word')}
                               >
                                 <Volume2 className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 onClick={() => handleRemoveSavedWordTerm(term)}
                                 className="p-2 rounded-xl bg-surface-hover text-ink-muted hover:text-danger transition"
-                                title="從本篇生詞標記移除"
+                                title={t('reader.vocab_remove_mark')}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -3852,7 +3890,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <h4 className="text-xs font-bold text-ink-muted uppercase tracking-wider">
-                      ✨ 本文推薦核心關鍵詞 (CEFR)
+                      ✨ {t('reader.vocab_kw_section')}
                     </h4>
                     <div className="flex items-center gap-2.5">
                       {extractedKeywords.length > 0 && (
@@ -3861,17 +3899,17 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                             onClick={() => handleExtractKeywords(true)}
                             disabled={isExtractingVocab}
                             className="text-[11px] font-bold text-ink-muted hover:text-accent-text flex items-center gap-1 disabled:opacity-50"
-                            title="重新以 AI 提煉本篇關鍵詞"
+                            title={t('reader.vocab_reextract_tip')}
                           >
                             <RotateCcw className={`w-3 h-3 ${isExtractingVocab ? 'animate-spin' : ''}`} />
-                            <span>重新提煉</span>
+                            <span>{t('reader.vocab_reextract')}</span>
                           </button>
                           <button
                             onClick={() => handleBatchAddKeywords(extractedKeywords)}
                             className="text-[11px] font-bold text-accent-text hover:underline flex items-center gap-1"
                           >
                             <Plus className="w-3 h-3" />
-                            <span>一鍵全部收錄</span>
+                            <span>{t('reader.vocab_add_all')}</span>
                           </button>
                         </>
                       )}
@@ -3881,7 +3919,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   {isExtractingVocab ? (
                     <div className="p-6 text-center text-xs text-accent-text font-semibold animate-pulse">
                       <Sparkles className="w-5 h-5 animate-spin mx-auto mb-2" />
-                      AI 正為您深度掃描並提煉文章高頻生詞...
+                      {t('reader.vocab_extracting')}
                     </div>
                   ) : extractedKeywords.length === 0 ? (
                     <button
@@ -3889,7 +3927,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       className="w-full py-3 rounded-2xl border-2 border-dashed border-border-strong text-xs font-bold text-ink-muted hover:border-accent hover:text-accent-text transition flex items-center justify-center gap-1.5"
                     >
                       <Sparkles className="w-4 h-4 text-accent-text" />
-                      <span>點擊一鍵提煉全篇高價值生詞</span>
+                      <span>{t('reader.vocab_extract_btn')}</span>
                     </button>
                   ) : (
                     <div className="space-y-2">
@@ -3924,7 +3962,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                                   kw.def
                                 ) : (
                                   <span className="text-warn font-medium text-[11px]">
-                                    ⚠️ 暫缺繁中釋義
+                                    ⚠️ {t('reader.vocab_missing_def')}
                                   </span>
                                 )}
                               </p>
@@ -3941,14 +3979,14 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                                 <Volume2 className="w-3.5 h-3.5" />
                               </button>
                               {isAlreadySaved ? (
-                                <span className="p-2 text-success" title="已收錄">
+                                <span className="p-2 text-success" title={t('reader.vocab_saved_tip')}>
                                   <Check className="w-4 h-4" />
                                 </span>
                               ) : (
                                 <button
                                   onClick={() => handleBatchAddKeywords([kw])}
                                   className="p-2 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast transition"
-                                  title="收錄此單字"
+                                  title={t('reader.vocab_save_tip')}
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                 </button>
@@ -3967,7 +4005,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   onClick={() => setIsVocabDrawerOpen(false)}
                   className="w-full py-2.5 rounded-xl bg-surface-hover text-ink-secondary font-bold text-xs"
                 >
-                  關閉生詞庫
+                  {t('reader.vocab_close')}
                 </button>
               </div>
             </div>
@@ -3985,7 +4023,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               tabIndex={-1}
               role="dialog"
               aria-modal="true"
-              aria-label="閱讀理解與單字隨堂測驗"
+              aria-label={t('reader.quiz_title')}
               className="vm-modal-surface p-6 max-w-lg w-full animate-enter max-h-[90vh] overflow-y-auto focus:outline-none"
               onClick={(e) => e.stopPropagation()}
             >
@@ -3996,9 +4034,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   </div>
                   <div>
                     <h3 className="font-extrabold text-ink text-base">
-                      閱讀理解與單字隨堂測驗
+                      {t('reader.quiz_title')}
                     </h3>
-                    <p className="text-[10px] text-ink-muted ">共 {currentArticle.quiz.length} 題測驗</p>
+                    <p className="text-[10px] text-ink-muted ">{t('reader.quiz_count', { count: currentArticle.quiz.length })}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -4006,10 +4044,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     onClick={handleGenerateQuiz}
                     disabled={isGeneratingQuiz}
                     className="px-2.5 py-1 rounded-lg bg-accent-soft hover:bg-accent-soft text-accent-text text-[11px] font-bold flex items-center gap-1 transition disabled:opacity-50"
-                    title="由 AI 重新針對本文出一份新題目"
+                    title={t('reader.quiz_regen_tip')}
                   >
                     <RotateCcw className={`w-3 h-3 ${isGeneratingQuiz ? 'animate-spin' : ''}`} />
-                    <span>{isGeneratingQuiz ? '出題中...' : 'AI 重新出題'}</span>
+                    <span>{isGeneratingQuiz ? t('reader.quiz_regen_loading') : t('reader.quiz_regen_btn')}</span>
                   </button>
                   <button
                     onClick={() => setIsQuizOpen(false)}
@@ -4099,10 +4137,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                           }`}
                         >
                           <span className="font-bold mr-1">
-                            {isCorrect ? '✅ 答對了！' : '❌ 答錯了！'}
-                            {`（正確答案：${String.fromCharCode(65 + q.correctAnswerIndex)}）`} 解析：
+                            {isCorrect ? `✅ ${t('reader.quiz_correct')}` : `❌ ${t('reader.quiz_wrong')}`}
+                            {t('reader.quiz_ans_explain', { ans: String.fromCharCode(65 + q.correctAnswerIndex) })}
                           </span>
-                          {q.explanation}
+                          {lang === 'en' && DEFAULT_ARTICLE_EN_META[currentArticle.id]?.quizExplanationsEn?.[qIdx] ? DEFAULT_ARTICLE_EN_META[currentArticle.id].quizExplanationsEn[qIdx] : q.explanation}
                         </div>
                       )}
                     </div>
@@ -4129,7 +4167,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   disabled={Object.keys(quizAnswers).length < (currentArticle.quiz?.length || 0)}
                   className="w-full py-3 rounded-xl bg-success-solid hover:opacity-90 text-success-contrast font-extrabold text-sm transition disabled:opacity-50"
                 >
-                  提交測驗答案
+                  {t('reader.quiz_submit')}
                 </button>
               ) : (
                 <div className="flex gap-2">
@@ -4140,13 +4178,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-surface-hover text-ink-secondary font-bold text-xs hover:bg-surface-hover"
                   >
-                    重新測驗
+                    {t('reader.quiz_retry')}
                   </button>
                   <button
                     onClick={() => setIsQuizOpen(false)}
                     className="flex-1 py-2.5 rounded-xl bg-accent text-accent-contrast font-bold text-xs hover:bg-accent-hover"
                   >
-                    完成並關閉
+                    {t('reader.quiz_done')}
                   </button>
                 </div>
               )}
@@ -4169,7 +4207,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             libWord?.def ||
             (isValidChineseDefClient(cachedWord?.def, currentTerm) ? cachedWord?.def : '') ||
             (isValidChineseDefClient(kvWord?.def, currentTerm) ? kvWord?.def : '') ||
-            '尚未找到中文釋義（可能已從單字庫移除）';
+            t('reader.fc_missing');
           const flashDefEn = libWord?.defEn || cachedWord?.defEn || kvWord?.defEn;
           const flashEx = libWord?.ex || cachedWord?.ex || kvWord?.ex;
 
@@ -4183,7 +4221,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 tabIndex={-1}
                 role="dialog"
                 aria-modal="true"
-                aria-label="本篇生詞翻牌複習"
+                aria-label={t('reader.fc_title')}
                 className="vm-modal-surface p-6 max-w-md w-full animate-enter flex flex-col justify-between min-h-[380px] focus:outline-none"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -4192,7 +4230,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-warn" />
                     <span className="font-extrabold text-sm text-ink ">
-                      本篇生詞翻牌複習
+                      {t('reader.fc_title')}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -4237,7 +4275,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         </span>
                       )}
                       <p className="text-xs text-ink-muted pt-3">
-                        👉 點擊翻牌查看繁體中文釋義與例句
+                        👉 {t('reader.fc_tap_hint')}
                       </p>
                     </div>
                   ) : (
@@ -4283,13 +4321,13 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-surface-hover text-ink-secondary text-xs font-bold disabled:opacity-30 transition"
                   >
-                    ← 上一個
+                    {t('reader.fc_prev')}
                   </button>
                   <button
                     onClick={() => setIsFlashcardFlipped(!isFlashcardFlipped)}
                     className="px-4 py-2.5 rounded-xl bg-warn-soft text-warn text-xs font-bold"
                   >
-                    {isFlashcardFlipped ? '反轉回正面' : '翻牌'}
+                    {isFlashcardFlipped ? t('reader.fc_flip_back') : t('reader.fc_flip')}
                   </button>
                   <button
                     disabled={safeIndex === currentArticle.savedWordTerms.length - 1}
@@ -4301,7 +4339,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast text-xs font-bold disabled:opacity-30 transition shadow-sm"
                   >
-                    下一個 →
+                    {t('reader.fc_next')}
                   </button>
                 </div>
               </div>
@@ -4313,11 +4351,11 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 animate-enter">
             {isPlayingTTS && (
               <div className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-warn text-warn-contrast text-xs font-bold shadow-lg ">
-                <button onClick={handleTogglePlayTTS} title="暫停/播放">
+                <button onClick={handleTogglePlayTTS} title={t('reader.tts_pause_play')}>
                   <Pause className="w-3.5 h-3.5" />
                 </button>
-                <span>朗讀中</span>
-                <button onClick={handleStopTTS} className="ml-1 p-0.5" title="停止">
+                <span>{t('reader.tts_playing')}</span>
+                <button onClick={handleStopTTS} className="ml-1 p-0.5" title={t('reader.tts_stop')}>
                   <Square className="w-3 h-3 fill-current" />
                 </button>
               </div>
@@ -4327,10 +4365,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 setIsTopBarCollapsed(false);
               }}
               className="flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-accent hover:bg-accent-hover text-accent-contrast text-xs font-extrabold shadow-xl transition hover:scale-105 active:scale-95"
-              title="展開上方功能工具列"
+              title={t('reader.expand_bar_tip')}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>展開功能欄</span>
+              <span>{t('reader.expand_bar')}</span>
             </button>
           </div>
         )}
@@ -4356,11 +4394,11 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-2xl sm:text-3xl font-black text-ink tracking-tight">
-                沉浸式文章閱讀器
+              <h1 className="font-serif text-2xl sm:text-3xl font-medium text-ink tracking-[-0.015em]">
+                {t('reader.shelf_title')}
               </h1>
               <p className="text-xs sm:text-sm text-ink-muted font-medium">
-                點擊即時查詞、一鍵收錄生詞庫、AI 難句語法拆解與雙語對照閱讀
+                {t('reader.shelf_subtitle')}
               </p>
             </div>
           </div>
@@ -4373,7 +4411,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             className="px-3.5 py-2 rounded-xl bg-surface text-ink-secondary border border-border-subtle hover:bg-surface-hover text-xs font-bold flex items-center gap-1.5 transition shadow-sm"
           >
             <FileText className="w-3.5 h-3.5 text-accent-text" />
-            <span>自訂匯入文章</span>
+            <span>{t('reader.import_article')}</span>
           </button>
 
           <button
@@ -4381,7 +4419,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             className="vm-btn-primary px-3.5 py-2 text-xs"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>AI 專屬撰寫文章</span>
+            <span>{t('reader.generate_article')}</span>
           </button>
         </div>
       </div>
@@ -4395,7 +4433,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜尋文章標題、關鍵字或內文概念..."
+            placeholder={t('reader.search_ph')}
             className="w-full vm-input pl-10 pr-4 py-2.5 text-xs sm:text-sm"
           />
         </div>
@@ -4413,20 +4451,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               }`}
             >
               {cat === 'All'
-                ? '全部領域'
+                ? t('reader.cat_all')
                 : cat === 'Science'
-                ? '科普探索'
+                ? t('reader.cat_science')
                 : cat === 'Tech'
-                ? '前沿科技'
+                ? t('reader.cat_tech')
                 : cat === 'Story'
-                ? '人文故事'
+                ? t('reader.cat_story')
                 : cat === 'News'
-                ? '新聞時事'
+                ? t('reader.cat_news')
                 : cat === 'Daily'
-                ? '生活休閒'
+                ? t('reader.cat_daily')
                 : cat === 'Business'
-                ? '商業趨勢'
-                : '我的自訂'}
+                ? t('reader.cat_business')
+                : t('reader.cat_custom')}
             </button>
           ))}
 
@@ -4443,96 +4481,176 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   : 'bg-surface-hover text-ink-muted hover:bg-surface-hover'
               }`}
             >
-              {lvl === 'All' ? '全部難度' : lvl}
+              {lvl === 'All' ? t('reader.level_all') : lvl}
             </button>
           ))}
         </div>
       </div>
 
+      {/* Continue Reading Washi-Tape Bookmark Strip (A6) */}
+      {lastReadArticle && (
+        <div className="mb-6 vm-journal-card relative px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <WashiTape
+            variant="sage"
+            className="hidden sm:block absolute -top-2.5 left-8 w-20 h-5 -rotate-1"
+          />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-[11px] font-semibold tracking-wider uppercase text-ink-muted">
+              {t('reader.resume_eyebrow')}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <span className="font-serif text-base font-medium text-ink truncate max-w-full">
+                {lastReadArticle.title}
+              </span>
+              <span className="text-xs text-ink-muted shrink-0">
+                {lastReadArticle.level} · {t('reader.read_time_short', { mins: lastReadArticle.readTimeMinutes })}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => openArticleWithTimestamp(lastReadArticle.id)}
+            className="vm-btn-primary min-h-[44px] sm:min-h-[36px] px-4 text-xs whitespace-nowrap shrink-0"
+          >
+            <span>{t('reader.resume_cta')}</span>
+          </button>
+        </div>
+      )}
+
       {/* Articles Grid */}
-      {filteredArticles.length === 0 ? (
-        <div className="text-center py-16 vm-card p-8">
+      {articles.length === 0 ? (
+        <div className="text-center py-14 px-6 vm-quote-card space-y-4">
+          <BookOpen className="w-11 h-11 text-ink-muted mx-auto" />
+          <div className="space-y-1">
+            <h3 className="font-serif text-xl font-medium text-ink">
+              {t('reader.empty_shelf_title')}
+            </h3>
+            <p className="text-xs sm:text-sm text-ink-muted max-w-md mx-auto">
+              {t('reader.empty_shelf_desc')}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            {onRestoreDefaultArticles && (
+              <button
+                type="button"
+                onClick={onRestoreDefaultArticles}
+                className="vm-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-xs"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('reader.restore_samples')}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsImportModalOpen(true)}
+              className="vm-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-xs"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{t('reader.import_article')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsGenerateModalOpen(true)}
+              className="vm-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{t('reader.generate_article')}</span>
+            </button>
+          </div>
+        </div>
+      ) : filteredArticles.length === 0 ? (
+        <div className="text-center py-16 vm-quote-card p-8">
           <BookOpen className="w-12 h-12 text-border-strong mx-auto mb-3" />
-          <h3 className="text-base font-bold text-ink-secondary mb-1">
-            找不到符合篩選條件的文章
+          <h3 className="font-serif text-lg font-medium text-ink mb-1">
+            {t('reader.empty_filter_title')}
           </h3>
-          <p className="text-xs text-ink-muted mb-4">您可以清除搜尋條件，或點擊上方「自訂匯入」新增自己的文章！</p>
+          <p className="text-xs text-ink-muted mb-4">{t('reader.empty_filter_desc')}</p>
           <button
             onClick={() => {
               setSearchQuery('');
               setCategoryFilter('All');
               setLevelFilter('All');
             }}
-            className="px-4 py-2 rounded-xl bg-accent text-accent-contrast text-xs font-bold"
+            className="vm-btn-primary px-4 py-2 text-xs"
           >
-            重置篩選
+            {t('reader.reset_filters')}
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredArticles.map((art) => (
+          {filteredArticles.map((art) => {
+            const enMeta = DEFAULT_ARTICLE_EN_META[art.id];
+            const cardSummary =
+              lang === 'en' && enMeta?.summaryEn
+                ? enMeta.summaryEn
+                : art.summary || art.content.slice(0, 140) + '...';
+            return (
             <div
               key={art.id}
-              onClick={() => setActiveArticleId(art.id)}
-              className="group vm-card vm-card-interactive p-5 cursor-pointer flex flex-col justify-between"
+              onClick={() => openArticleWithTimestamp(art.id)}
+              className="group vm-journal-card vm-card-interactive p-5 cursor-pointer flex flex-col justify-between"
             >
               <div>
                 {/* Meta Header */}
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-accent-soft text-accent-text ">
+                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-accent-soft text-accent-text">
                       {art.level}
                     </span>
-                    <span className="text-[11px] font-semibold text-ink-muted">{art.category}</span>
+                    <span className="text-[11px] font-medium text-ink-muted">{art.category}</span>
                   </div>
 
                   <div className="flex items-center gap-1.5">
                     {art.isRead && (
-                      <span className="flex items-center gap-1 text-[11px] font-bold text-success bg-success-soft px-2 py-0.5 rounded-full">
+                      <span className="flex items-center gap-1 text-[11px] font-semibold text-success bg-success-soft px-2 py-0.5 rounded-full">
                         <CheckCircle2 className="w-3 h-3" />
-                        <span>已讀完</span>
+                        <span>{t('reader.read_done')}</span>
                       </span>
                     )}
-                    {art.isCustom && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const executeDelete = () => {
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const executeDelete = () => {
+                          if (onDeleteArticle) {
+                            onDeleteArticle(art.id);
+                          } else {
                             const updated = storage.deleteArticle(art.id, userUid);
                             setArticles(updated);
-                            onArticlesChange?.(updated);
                             storage.deleteCloudArticle(art.id, userUid).catch(console.error);
-                            showReaderToast(`已刪除文章《${art.title}》`);
-                          };
-                          if (onRequestConfirm) {
-                            onRequestConfirm({
-                              title: '刪除自訂文章',
-                              message: `確定要從書架刪除《${art.title}》嗎？刪除後將無法復原。`,
-                              type: 'danger',
-                              confirmText: '確認刪除',
-                              onConfirm: executeDelete
-                            });
-                          } else if (window.confirm(`確定要刪除「${art.title}」嗎？`)) {
-                            executeDelete();
+                            showReaderToast(t('reader.toast_deleted', { title: art.title }));
                           }
-                        }}
-                        className="p-1 rounded-lg text-border-strong hover:text-red-500 hover:bg-surface-hover transition"
-                        title="刪除此文章"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                        };
+                        const confirmMessage = t('reader.delete_confirm', { title: art.title });
+                        if (onRequestConfirm) {
+                          onRequestConfirm({
+                            title: t('reader.delete_title'),
+                            message: confirmMessage,
+                            type: 'danger',
+                            confirmText: t('reader.delete_btn'),
+                            onConfirm: executeDelete
+                          });
+                        } else if (window.confirm(confirmMessage)) {
+                          executeDelete();
+                        }
+                      }}
+                      className="min-w-[44px] min-h-[44px] sm:min-w-[30px] sm:min-h-[30px] -mr-2 sm:mr-0 flex items-center justify-center rounded-lg text-ink-muted hover:text-danger hover:bg-danger-soft sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition cursor-pointer"
+                      aria-label={t('reader.delete_aria', { title: art.title })}
+                      title={t('reader.delete_tooltip')}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
 
                 {/* Title */}
-                <h3 className="text-lg font-bold text-ink group-hover:text-accent-text dark:group-hover:text-accent-text transition-colors line-clamp-2 mb-1.5">
+                <h3 className="font-serif text-lg font-medium text-ink group-hover:text-accent-text transition-colors line-clamp-2 mb-1.5 leading-snug">
                   {art.title}
                 </h3>
 
                 {/* Subtitle / Summary */}
                 <p className="text-xs text-ink-muted line-clamp-3 mb-4 leading-relaxed">
-                  {art.summary || art.content.slice(0, 140) + '...'}
+                  {cardSummary}
                 </p>
               </div>
 
@@ -4540,22 +4658,23 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               <div className="pt-3 border-t border-border-subtle flex items-center justify-between text-xs text-ink-muted font-medium">
                 <span className="flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5" />
-                  <span>約 {art.readTimeMinutes} 分鐘 ({art.wordCount} 字)</span>
+                  <span>{t('reader.read_time', { mins: art.readTimeMinutes, words: art.wordCount })}</span>
                 </span>
 
                 {art.savedWordTerms.length > 0 ? (
-                  <span className="flex items-center gap-1 text-warn font-bold bg-warn-soft px-2 py-0.5 rounded-full text-[11px]">
+                  <span className="flex items-center gap-1 text-warn font-semibold bg-warn-soft px-2 py-0.5 rounded-full text-[11px]">
                     <BookmarkCheck className="w-3 h-3" />
-                    <span>已收錄 {art.savedWordTerms.length} 詞</span>
+                    <span>{t('reader.saved_words_badge', { count: art.savedWordTerms.length })}</span>
                   </span>
                 ) : (
-                  <span className="text-accent-text font-bold group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5">
-                    進入閱讀 →
+                  <span className="text-accent-text font-semibold group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5">
+                    {t('reader.enter_reading')}
                   </span>
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -4573,7 +4692,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             tabIndex={-1}
             role="dialog"
             aria-modal="true"
-            aria-label="自訂匯入英文文章"
+            aria-label={t('reader.import_modal_title')}
             className="vm-modal-surface p-6 max-w-xl w-full animate-enter max-h-[90vh] overflow-y-auto focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
@@ -4583,7 +4702,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   <FileText className="w-4 h-4" />
                 </div>
                 <h3 className="font-extrabold text-ink text-base">
-                  自訂匯入英文文章 / 閱讀素材
+                  {t('reader.import_modal_title')}
                 </h3>
               </div>
               <button
@@ -4603,7 +4722,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-accent-text flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-accent-text " />
-                    🌐 貼上網址或原始雜亂文本，交給 AI 智慧擷取與雙語排版
+                    🌐 {t('reader.import_ai_label')}
                   </span>
                 </div>
                 <div className="flex gap-2">
@@ -4611,7 +4730,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     type="url"
                     value={importUrl}
                     onChange={(e) => setImportUrl(e.target.value)}
-                    placeholder="https://... (可選，或直接在下方貼入原文後點擊 AI 整理)"
+                    placeholder={t('reader.import_url_ph')}
                     className="flex-1 px-3 py-2 rounded-xl bg-surface border border-[var(--vm-border-strong)] text-xs focus:outline-none focus:ring-2 focus:ring-accent-soft"
                   />
                   <button
@@ -4621,7 +4740,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                     className="px-3.5 py-2 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-60 text-accent-contrast font-bold text-xs shadow-sm transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
                     <Wand2 className={`w-3.5 h-3.5 ${isImportingByAI ? 'animate-spin' : ''}`} />
-                    <span>{isImportingByAI ? '擷取整理中...' : 'AI 智慧擷取'}</span>
+                    <span>{isImportingByAI ? t('reader.import_ai_loading') : t('reader.import_ai_btn')}</span>
                   </button>
                 </div>
               </div>
@@ -4649,66 +4768,66 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 <label htmlFor="article-file-upload-input" className="cursor-pointer block">
                   <FileText className="w-5 h-5 text-accent-text mx-auto mb-1 group-hover:scale-110 transition-transform" />
                   <span className="text-xs font-bold text-accent-text block">
-                    點此選擇檔案 (.txt / .md) 一鍵自動匯入
+                    {t('reader.import_file_title')}
                   </span>
                   <span className="text-[10px] text-ink-muted">
-                    自動辨識檔名為標題，並將內文自動排版
+                    {t('reader.import_file_sub')}
                   </span>
                 </label>
               </div>
 
               <div>
-                <label className="text-xs font-bold text-ink-muted block mb-1">文章標題 *</label>
+                <label className="text-xs font-bold text-ink-muted block mb-1">{t('reader.import_title_label')}</label>
                 <input
                   type="text"
                   value={importTitle}
                   onChange={(e) => setImportTitle(e.target.value)}
-                  placeholder="例如：The Benefits of Lifelong Learning"
+                  placeholder={t('reader.import_title_ph')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-sm focus:outline-none focus:ring-2 focus:ring-accent-soft font-semibold"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-ink-muted block mb-1">難度等級 (CEFR)</label>
+                  <label className="text-xs font-bold text-ink-muted block mb-1">{t('reader.import_level_label')}</label>
                   <select
                     value={importLevel}
                     onChange={(e) => setImportLevel(e.target.value as CEFRLevel)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-bold"
                   >
-                    <option value="A2">A2 初階</option>
-                    <option value="B1">B1 中階入門</option>
-                    <option value="B2">B2 中高階</option>
-                    <option value="C1">C1 進階</option>
-                    <option value="C2">C2 精通</option>
+                    <option value="A2">{t('reader.import_lvl_a2')}</option>
+                    <option value="B1">{t('reader.import_lvl_b1')}</option>
+                    <option value="B2">{t('reader.import_lvl_b2')}</option>
+                    <option value="C1">{t('reader.import_lvl_c1')}</option>
+                    <option value="C2">{t('reader.import_lvl_c2')}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-ink-muted block mb-1">分類領域</label>
+                  <label className="text-xs font-bold text-ink-muted block mb-1">{t('reader.import_cat_label')}</label>
                   <select
                     value={importCategory}
                     onChange={(e) => setImportCategory(e.target.value as ArticleCategory)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-bold"
                   >
-                    <option value="Custom">自訂內容</option>
-                    <option value="Tech">前沿科技</option>
-                    <option value="Science">科普探索</option>
-                    <option value="Story">人文故事</option>
-                    <option value="News">新聞時事</option>
-                    <option value="Business">商業趨勢</option>
-                    <option value="Daily">生活日常</option>
+                    <option value="Custom">{t('reader.import_cat_custom_opt')}</option>
+                    <option value="Tech">{t('reader.cat_tech')}</option>
+                    <option value="Science">{t('reader.cat_science')}</option>
+                    <option value="Story">{t('reader.cat_story')}</option>
+                    <option value="News">{t('reader.cat_news')}</option>
+                    <option value="Business">{t('reader.cat_business')}</option>
+                    <option value="Daily">{t('reader.cat_daily')}</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label className="text-xs font-bold text-ink-muted block mb-1">
-                  英文內文 (請使用空行分隔段落) *
+                  {t('reader.import_content_label')}
                 </label>
                 <textarea
                   value={importContent}
                   onChange={(e) => setImportContent(e.target.value)}
-                  placeholder="在此直接貼上英文新聞、短篇故事、歷屆英文閱讀試題或部落格文章..."
+                  placeholder={t('reader.import_content_ph')}
                   rows={6}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-mono focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 ></textarea>
@@ -4716,12 +4835,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
               <div>
                 <label className="text-xs font-bold text-ink-muted block mb-1">
-                  繁體中文譯文 (可選，支援雙語對照閱讀)
+                  {t('reader.import_zh_label')}
                 </label>
                 <textarea
                   value={importTranslation}
                   onChange={(e) => setImportTranslation(e.target.value)}
-                  placeholder="可選填繁體中文段落翻譯，閱讀時可一鍵切換雙語對照..."
+                  placeholder={t('reader.import_zh_ph')}
                   rows={4}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 ></textarea>
@@ -4732,7 +4851,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   onClick={handleSaveImportArticle}
                   className="flex-1 py-3 rounded-xl bg-accent hover:bg-accent-hover text-accent-contrast font-extrabold text-sm transition shadow-md"
                 >
-                  確認建立並開始閱讀
+                  {t('reader.import_submit')}
                 </button>
                 <button
                   onClick={() => {
@@ -4741,7 +4860,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   }}
                   className="px-5 py-3 rounded-xl bg-surface-hover text-ink-secondary font-bold text-xs"
                 >
-                  取消
+                  {t('common.cancel')}
                 </button>
               </div>
             </div>
@@ -4760,7 +4879,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             tabIndex={-1}
             role="dialog"
             aria-modal="true"
-            aria-label="AI 專屬量身撰寫文章"
+            aria-label={t('reader.gen_modal_title')}
             className="vm-modal-surface p-6 max-w-lg w-full animate-enter focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
@@ -4771,9 +4890,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                 </div>
                 <div>
                   <h3 className="font-extrabold text-ink text-base">
-                    AI 專屬量身撰寫文章
+                    {t('reader.gen_modal_title')}
                   </h3>
-                  <p className="text-[10px] text-ink-muted ">客製主題、難度與融入當前難字</p>
+                  <p className="text-[10px] text-ink-muted ">{t('reader.gen_modal_sub')}</p>
                 </div>
               </div>
               <button
@@ -4786,23 +4905,23 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
             <div className="space-y-4">
               <div>
-                <label className="text-xs font-bold text-ink-muted block mb-1">文章主題或關鍵概念</label>
+                <label className="text-xs font-bold text-ink-muted block mb-1">{t('reader.gen_topic_label')}</label>
                 <input
                   type="text"
                   value={genTopic}
                   onChange={(e) => setGenTopic(e.target.value)}
-                  placeholder="例如：咖啡沖煮科學、量子電腦簡介、商務談判心理學..."
+                  placeholder={t('reader.gen_topic_ph')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-accent-soft"
                 />
 
                 {/* Quick Topic Chips */}
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   {[
-                    '人工智慧與未來工作',
-                    '深度專注與時間管理',
-                    '太空探險與火星基地',
-                    '日常生活趣味心理學',
-                    '全球綠色能源轉型'
+                    t('reader.gen_preset_1'),
+                    t('reader.gen_preset_2'),
+                    t('reader.gen_preset_3'),
+                    t('reader.gen_preset_4'),
+                    t('reader.gen_preset_5')
                   ].map((chip) => (
                     <button
                       key={chip}
@@ -4818,31 +4937,31 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-ink-muted block mb-1">閱讀目標等級</label>
+                  <label className="text-xs font-bold text-ink-muted block mb-1">{t('reader.gen_level_label')}</label>
                   <select
                     value={genLevel}
                     onChange={(e) => setGenLevel(e.target.value as CEFRLevel)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-bold"
                   >
-                    <option value="A2">A2 初階日常</option>
-                    <option value="B1">B1 中階流利</option>
-                    <option value="B2">B2 中高階學術</option>
-                    <option value="C1">C1 高階深度</option>
+                    <option value="A2">{t('reader.gen_lvl_a2')}</option>
+                    <option value="B1">{t('reader.gen_lvl_b1')}</option>
+                    <option value="B2">{t('reader.gen_lvl_b2')}</option>
+                    <option value="C1">{t('reader.gen_lvl_c1')}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-ink-muted block mb-1">主題類別</label>
+                  <label className="text-xs font-bold text-ink-muted block mb-1">{t('reader.gen_cat_label')}</label>
                   <select
                     value={genCategory}
                     onChange={(e) => setGenCategory(e.target.value as ArticleCategory)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-border-subtle text-xs font-bold"
                   >
-                    <option value="Science">科普宇宙</option>
-                    <option value="Tech">前沿科技</option>
-                    <option value="Story">人文哲思</option>
-                    <option value="News">新聞時事</option>
-                    <option value="Business">商業趨勢</option>
-                    <option value="Daily">生活休閒</option>
+                    <option value="Science">{t('reader.cat_science')}</option>
+                    <option value="Tech">{t('reader.cat_tech')}</option>
+                    <option value="Story">{t('reader.cat_story')}</option>
+                    <option value="News">{t('reader.cat_news')}</option>
+                    <option value="Business">{t('reader.cat_business')}</option>
+                    <option value="Daily">{t('reader.cat_daily')}</option>
                   </select>
                 </div>
               </div>
@@ -4858,10 +4977,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   />
                   <div>
                     <span className="text-xs font-bold text-accent-text block">
-                      自動融入我目前尚未精通的單字 (SRS 記憶連動)
+                      {t('reader.gen_srs_title')}
                     </span>
                     <span className="text-[10px] text-accent-text/80 ">
-                      AI 會將您單字庫中的不熟生詞巧妙嵌入故事句境，實戰加深記憶！
+                      {t('reader.gen_srs_desc')}
                     </span>
                   </div>
                 </label>
@@ -4876,12 +4995,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   {isGeneratingArticle ? (
                     <>
                       <Sparkles className="w-4 h-4 animate-spin" />
-                      <span>AI 正在撰寫文章與測驗題中...</span>
+                      <span>{t('reader.gen_loading')}</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>立即生成專屬文章</span>
+                      <span>{t('reader.gen_submit')}</span>
                     </>
                   )}
                 </button>
@@ -4890,7 +5009,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                   disabled={isGeneratingArticle}
                   className="px-5 py-3 rounded-xl bg-surface-hover text-ink-secondary font-bold text-xs"
                 >
-                  取消
+                  {t('common.cancel')}
                 </button>
               </div>
             </div>
