@@ -19,11 +19,21 @@ import { speakWithSettings } from '../services/tts';
 import { calculateNextReview } from '../services/srs';
 import { getWordDisplayDef, checkPolysemyAnswerMatch } from '../utils/wordLang';
 import { buildStructuredQuizOptions, projectStructuredOptions, StructuredOptionRef } from '../utils/studyOptions';
-import { storage } from '../services/storage';
+import { storage, getLocalDateString } from '../services/storage';
 import { generateClozeData, isClozeAnswerCorrect } from '../utils/cloze';
 import { buildCategoryMetas } from '../utils/categoryHelpers';
+import { getDailyPageDecor } from '../utils/dailyTheme';
 import { useI18n } from '../i18n';
-import { Badge, EmptyState, Switch, WashiTape } from './ui';
+import {
+  Badge,
+  EmptyState,
+  Switch,
+  WashiTape,
+  BrushUnderline,
+  BotanicalSprig,
+  DailyMarginalia,
+  CurvedArrow
+} from './ui';
 import confetti from 'canvas-confetti';
 
 export interface ActiveStudyQuestion {
@@ -101,6 +111,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   onOpenAI
 }) => {
   const { t, lang } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'study'), []);
   const uid = storage.getCurrentUser()?.uid;
   const autoAdvanceKey = uid ? `vocabmin_auto_advance_${uid}` : 'vocabmin_auto_advance_guest';
 
@@ -377,49 +388,75 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   if (phase === 'setup') {
     if (words.length === 0) {
       return (
-        <div className="w-full max-w-2xl mx-auto space-y-5 py-2 sm:py-4">
-          <div className="flex items-center gap-3">
+        <div className="w-full max-w-2xl mx-auto space-y-6 py-2 sm:py-4">
+          <div className="flex items-start gap-3">
             <button
               type="button"
               onClick={onBack}
               aria-label={t('common.back')}
-              className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] -ml-2"
+              className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] -ml-2 shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div>
-              <h1 className="font-serif text-2xl sm:text-3xl font-medium text-ink">{t('study.title')}</h1>
-              <p className="text-xs text-ink-muted">{t('study.subtitle')}</p>
+            <div className="min-w-0">
+              <div className="inline-flex items-start gap-1.5 flex-wrap">
+                <h1 className="relative inline-block font-serif text-2xl sm:text-3xl font-medium text-ink">
+                  <span>{t('study.title')}</span>
+                  <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+                </h1>
+                <BotanicalSprig
+                  variant="small"
+                  className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
+                />
+              </div>
+              <p className="text-xs text-ink-muted mt-1.5">{t('study.subtitle')}</p>
             </div>
           </div>
 
-          <div className="vm-quote-card p-6 sm:p-8">
-            <EmptyState
-              icon={<Layers className="w-5 h-5" />}
-              title={t('study.empty_library')}
-              action={
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
-                  {onOpenAdd && (
-                    <button
-                      type="button"
-                      onClick={onOpenAdd}
-                      className="vm-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-sm"
-                    >
-                      <Plus className="w-4 h-4 shrink-0" />
-                      <span>{t('home.empty_cta')}</span>
-                    </button>
-                  )}
+          <div className="vm-quote-card relative pt-9 pb-7 px-6 sm:px-8 overflow-visible">
+            <WashiTape
+              variant={dailyDecor.washiVariant}
+              className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 sm:h-6 ${dailyDecor.washiRotateClass} z-10`}
+            />
+            <BotanicalSprig
+              variant="branch"
+              className="pointer-events-none select-none absolute right-2 bottom-2 w-12 h-16 sm:w-14 sm:h-20 opacity-45"
+            />
+            <div className="relative z-[1] flex flex-col items-center text-center space-y-3">
+              <DailyMarginalia
+                id={dailyDecor.doodleId}
+                className="w-16 h-14 sm:w-20 sm:h-16 mx-auto"
+              />
+              <h2 className="text-sm sm:text-base font-semibold text-ink max-w-md">
+                {t('study.empty_library')}
+              </h2>
+              <div className="inline-flex items-center gap-1.5 text-ink-secondary">
+                <span className="font-hand text-lg sm:text-xl leading-snug">
+                  {t('study.empty_note')}
+                </span>
+                <CurvedArrow className="w-6 h-3.5 shrink-0 opacity-75" />
+              </div>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2 w-full sm:w-auto">
+                {onOpenAdd && (
                   <button
                     type="button"
-                    onClick={onOpenReader || onBack}
-                    className="vm-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-sm"
+                    onClick={onOpenAdd}
+                    className="vm-btn-primary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-sm"
                   >
-                    <BookOpen className="w-4 h-4 shrink-0" />
-                    <span>{onOpenReader ? t('home.go_reader') : t('common.back')}</span>
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>{t('home.empty_cta')}</span>
                   </button>
-                </div>
-              }
-            />
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenReader || onBack}
+                  className="vm-btn-secondary w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 text-sm"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span>{onOpenReader ? t('home.go_reader') : t('common.back')}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       );
@@ -433,23 +470,42 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
     ];
 
     return (
-      <div className="w-full max-w-2xl mx-auto space-y-5 py-2 sm:py-4">
-        <div className="flex items-center gap-3">
+      <div className="w-full max-w-2xl mx-auto space-y-6 py-2 sm:py-4">
+        <div className="flex items-start gap-3">
           <button
             type="button"
             onClick={onBack}
             aria-label={t('common.back')}
-            className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] -ml-2"
+            className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] -ml-2 shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-medium text-ink">{t('study.title')}</h1>
-            <p className="text-xs text-ink-muted">{t('study.subtitle')}</p>
+          <div className="min-w-0">
+            <div className="inline-flex items-start gap-1.5 flex-wrap">
+              <h1 className="relative inline-block font-serif text-2xl sm:text-3xl font-medium text-ink">
+                <span>{t('study.title')}</span>
+                <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+              </h1>
+              <BotanicalSprig
+                variant="small"
+                className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
+              />
+            </div>
+            <p className="text-xs text-ink-muted mt-1.5">{t('study.subtitle')}</p>
           </div>
         </div>
 
-        <div className="vm-journal-card p-5 sm:p-6 space-y-5">
+        <div className="vm-journal-card relative pt-7 p-5 sm:p-6 space-y-5 overflow-visible">
+          <WashiTape
+            variant={dailyDecor.washiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 sm:h-6 ${dailyDecor.washiRotateClass} z-10`}
+          />
+          <div className="flex items-center justify-end gap-1.5 -mt-2 -mb-2 text-ink-muted">
+            <span className="font-hand text-base sm:text-lg leading-none">
+              {t('study.setup_note')}
+            </span>
+            <CurvedArrow className="w-5 h-3 shrink-0 opacity-70" />
+          </div>
           {/* Mode selector */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {modeOptions.map((m) => (
@@ -597,8 +653,8 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
       <div className="w-full max-w-lg mx-auto py-4 space-y-5">
         <div className="vm-journal-card relative p-6 text-center space-y-5">
           <WashiTape
-            variant="terracotta"
-            className="hidden sm:block absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 h-5 -rotate-2"
+            variant={dailyDecor.altWashiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 h-5 ${dailyDecor.altWashiRotateClass} z-10`}
           />
           <div className="w-12 h-12 rounded-xl bg-success-soft text-success flex items-center justify-center mx-auto">
             <CheckCircle2 className="w-6 h-6" />

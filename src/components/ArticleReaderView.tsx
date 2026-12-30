@@ -14,7 +14,7 @@ import {
   ArticleGrammarPoint,
   AppSettings
 } from '../types';
-import { storage, getAllWordCategories } from '../services/storage';
+import { storage, getAllWordCategories, getLocalDateString } from '../services/storage';
 import { tts, FormattedVoiceOption } from '../services/tts';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { useDialogA11y } from '../utils/useDialogA11y';
@@ -59,7 +59,8 @@ import {
 import confetti from 'canvas-confetti';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { AILoadingStatus } from './AILoadingStatus';
-import { WashiTape } from './ui';
+import { WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia, CurvedArrow } from './ui';
+import { getDailyPageDecor } from '../utils/dailyTheme';
 import { useI18n } from '../i18n';
 import { DEFAULT_ARTICLE_EN_META } from '../utils/defaultArticles';
 
@@ -206,6 +207,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
   // State: Articles List & Active Article
   const { t, lang } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'reader'), []);
   const [articles, setArticles] = useState<Article[]>(() => externalArticles || storage.getLocalArticles(userUid));
   const [activeArticleId, setActiveArticleId] = useState<string | null>(initialArticleId || null);
   const prevInitialArticleIdRef = useRef<string | null | undefined>(initialArticleId);
@@ -4394,10 +4396,17 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="font-serif text-2xl sm:text-3xl font-medium text-ink tracking-[-0.015em]">
-                {t('reader.shelf_title')}
-              </h1>
-              <p className="text-xs sm:text-sm text-ink-muted font-medium">
+              <div className="flex items-start gap-1.5 flex-wrap">
+                <h1 className="relative inline-block font-serif text-2xl sm:text-3xl font-medium text-ink tracking-[-0.015em]">
+                  <span>{t('reader.shelf_title')}</span>
+                  <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+                </h1>
+                <BotanicalSprig
+                  variant="small"
+                  className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
+                />
+              </div>
+              <p className="text-xs sm:text-sm text-ink-muted font-medium mt-1.5">
                 {t('reader.shelf_subtitle')}
               </p>
             </div>
@@ -4435,6 +4444,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t('reader.search_ph')}
             className="w-full vm-input pl-10 pr-4 py-2.5 text-xs sm:text-sm"
+          />
+        </div>
+
+        {/* Handwritten Shelf Note & Daily Doodle */}
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-1.5 min-w-0 text-ink-secondary">
+            <span className="font-hand text-[17px] sm:text-[19px] leading-tight truncate">
+              {t('reader.shelf_note')}
+            </span>
+            <CurvedArrow className="w-6 h-3.5 shrink-0 opacity-75" />
+          </div>
+          <DailyMarginalia
+            id={dailyDecor.doodleId}
+            className="w-9 h-8 sm:w-11 sm:h-9 shrink-0 opacity-85"
           />
         </div>
 
@@ -4491,8 +4514,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       {lastReadArticle && (
         <div className="mb-6 vm-journal-card relative px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <WashiTape
-            variant="sage"
-            className="hidden sm:block absolute -top-2.5 left-8 w-20 h-5 -rotate-1"
+            variant={dailyDecor.altWashiVariant}
+            className={`absolute -top-2.5 left-8 w-20 h-5 ${dailyDecor.altWashiRotateClass} z-10`}
           />
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="text-[11px] font-semibold tracking-wider uppercase text-ink-muted">
@@ -4519,8 +4542,15 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
       {/* Articles Grid */}
       {articles.length === 0 ? (
-        <div className="text-center py-14 px-6 vm-quote-card space-y-4">
-          <BookOpen className="w-11 h-11 text-ink-muted mx-auto" />
+        <div className="relative text-center pt-14 pb-12 px-6 vm-quote-card space-y-4 overflow-visible">
+          <WashiTape
+            variant={dailyDecor.washiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 ${dailyDecor.washiRotateClass} z-10`}
+          />
+          <DailyMarginalia
+            id={dailyDecor.doodleId}
+            className="w-16 h-14 mx-auto"
+          />
           <div className="space-y-1">
             <h3 className="font-serif text-xl font-medium text-ink">
               {t('reader.empty_shelf_title')}
@@ -4559,8 +4589,15 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           </div>
         </div>
       ) : filteredArticles.length === 0 ? (
-        <div className="text-center py-16 vm-quote-card p-8">
-          <BookOpen className="w-12 h-12 text-border-strong mx-auto mb-3" />
+        <div className="relative text-center pt-14 pb-12 vm-quote-card px-8 overflow-visible">
+          <WashiTape
+            variant={dailyDecor.washiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 ${dailyDecor.washiRotateClass} z-10`}
+          />
+          <DailyMarginalia
+            id={dailyDecor.doodleId}
+            className="w-16 h-14 mx-auto mb-2"
+          />
           <h3 className="font-serif text-lg font-medium text-ink mb-1">
             {t('reader.empty_filter_title')}
           </h3>
@@ -4577,8 +4614,8 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredArticles.map((art) => {
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 pt-2">
+          {filteredArticles.map((art, idx) => {
             const enMeta = DEFAULT_ARTICLE_EN_META[art.id];
             const cardSummary =
               lang === 'en' && enMeta?.summaryEn
@@ -4588,8 +4625,20 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
             <div
               key={art.id}
               onClick={() => openArticleWithTimestamp(art.id)}
-              className="group vm-journal-card vm-card-interactive p-5 cursor-pointer flex flex-col justify-between"
+              className="group relative vm-journal-card vm-card-interactive p-5 cursor-pointer flex flex-col justify-between overflow-visible"
             >
+              {idx === 0 && (
+                <WashiTape
+                  variant={dailyDecor.washiVariant}
+                  className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 h-5 ${dailyDecor.washiRotateClass} z-10`}
+                />
+              )}
+              {idx === 2 && (
+                <WashiTape
+                  variant={dailyDecor.altWashiVariant}
+                  className={`absolute -top-2.5 left-8 w-16 h-4 ${dailyDecor.altWashiRotateClass} z-10`}
+                />
+              )}
               <div>
                 {/* Meta Header */}
                 <div className="flex items-center justify-between mb-3">

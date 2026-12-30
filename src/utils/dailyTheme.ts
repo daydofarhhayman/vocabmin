@@ -19,6 +19,14 @@ export interface DailyHomeTheme {
   noteIndex: number;
 }
 
+export interface DailyPageDecor {
+  washiVariant: WashiVariant;
+  altWashiVariant: WashiVariant;
+  washiRotateClass: string;
+  altWashiRotateClass: string;
+  doodleId: DailyDoodleId;
+}
+
 export const DAILY_DOODLE_IDS: readonly DailyDoodleId[] = [
   'coffee',
   'fountainPen',
@@ -184,5 +192,32 @@ export function getDailyHomeTheme(dateStr: string): DailyHomeTheme {
     washiVariant: WASHI_VARIANTS[h3 % WASHI_VARIANTS.length],
     washiRotateClass: WASHI_ROTATE_CLASSES[h4 % WASHI_ROTATE_CLASSES.length],
     noteIndex: h5 % DAILY_HANDWRITTEN_NOTES.length
+  };
+}
+
+/**
+ * Deterministic daily page-level journal decor rotation.
+ * Guarantees two distinct washi tape colors & rotation angles per page/day.
+ */
+export function getDailyPageDecor(dateStr: string, pageKey: string): DailyPageDecor {
+  const hw = hashDateString(`pw:${pageKey}:${dateStr}`);
+  const hwAlt = hashDateString(`pwa:${pageKey}:${dateStr}`);
+  const hr = hashDateString(`pr:${pageKey}:${dateStr}`);
+  const hrAlt = hashDateString(`pra:${pageKey}:${dateStr}`);
+  const hd = hashDateString(`pd:${pageKey}:${dateStr}`);
+
+  const wIdx = hw % WASHI_VARIANTS.length;
+  const altWIdx = (wIdx + 1 + (hwAlt % (WASHI_VARIANTS.length - 1))) % WASHI_VARIANTS.length;
+
+  const rIdx = hr % WASHI_ROTATE_CLASSES.length;
+  const altRIdx =
+    (rIdx + 1 + (hrAlt % (WASHI_ROTATE_CLASSES.length - 1))) % WASHI_ROTATE_CLASSES.length;
+
+  return {
+    washiVariant: WASHI_VARIANTS[wIdx],
+    altWashiVariant: WASHI_VARIANTS[altWIdx],
+    washiRotateClass: WASHI_ROTATE_CLASSES[rIdx],
+    altWashiRotateClass: WASHI_ROTATE_CLASSES[altRIdx],
+    doodleId: DAILY_DOODLE_IDS[hd % DAILY_DOODLE_IDS.length]
   };
 }

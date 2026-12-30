@@ -22,17 +22,26 @@ import { Word, WordGroup, AppSettings } from '../types';
 import { useDialogA11y } from '../utils/useDialogA11y';
 import { speakWithSettings } from '../services/tts';
 import { getWordDisplayDef, getWordSecondaryDef } from '../utils/wordLang';
-import { storage } from '../services/storage';
+import { storage, getLocalDateString } from '../services/storage';
 import { useI18n } from '../i18n';
 import {
   buildCategoryMetas,
   getCategoryColor,
   executeSafeCategoryMerge
 } from '../utils/categoryHelpers';
+import { getDailyPageDecor } from '../utils/dailyTheme';
 import { CategoryCombobox } from './CategoryCombobox';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { WordDetailModal } from './WordDetailModal';
-import { Badge, EmptyState } from './ui';
+import {
+  Badge,
+  EmptyState,
+  WashiTape,
+  BrushUnderline,
+  BotanicalSprig,
+  DailyMarginalia,
+  CurvedArrow
+} from './ui';
 
 interface WordListViewProps {
   words: Word[];
@@ -95,6 +104,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
   onOpenCategoryManager
 }) => {
   const { t, lang } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'wordlist'), []);
   const uid = storage.getCurrentUser()?.uid;
   const sortKeyStorage = uid ? `vocabmin_list_sort_${uid}` : 'vocabmin_list_sort_guest';
 
@@ -525,10 +535,21 @@ export const WordListView: React.FC<WordListViewProps> = ({
               <span className="text-xs text-ink-muted tabular-nums">{filteredGroups.length}</span>
               <ChevronDown className="w-4 h-4 shrink-0 text-ink-muted" />
             </button>
+            <BotanicalSprig
+              variant="small"
+              className="lg:hidden w-8 h-6 shrink-0 opacity-90"
+            />
 
-            <h1 className="hidden lg:flex items-center gap-2 font-serif text-2xl font-medium tracking-[-0.015em] text-ink truncate">
-              <span className="truncate">{activeCategoryLabel}</span>
-              <span className="font-sans text-sm font-normal text-ink-muted tabular-nums">{filteredGroups.length}</span>
+            <h1 className="hidden lg:flex items-center gap-2 font-serif text-2xl font-medium tracking-[-0.015em] text-ink min-w-0">
+              <span className="relative inline-block truncate pb-0.5">
+                <span className="truncate">{activeCategoryLabel}</span>
+                <BrushUnderline className="absolute left-0 -bottom-1 w-full h-3" />
+              </span>
+              <BotanicalSprig
+                variant="small"
+                className="w-9 h-7 -mt-0.5 shrink-0 opacity-90"
+              />
+              <span className="font-sans text-sm font-normal text-ink-muted tabular-nums shrink-0">{filteredGroups.length}</span>
             </h1>
           </div>
 
@@ -590,7 +611,14 @@ export const WordListView: React.FC<WordListViewProps> = ({
 
         {/* Search & Filters — hidden when library is empty (A4) */}
         {words.length > 0 && (
-        <div className="space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+        <div className="space-y-2">
+          <div className="flex items-center justify-end gap-1.5 px-0.5 text-ink-muted">
+            <span className="font-hand text-base sm:text-lg leading-none">
+              {t('list.collection_note')}
+            </span>
+            <CurvedArrow className="w-5 h-3 shrink-0 opacity-70" />
+          </div>
+          <div className="space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {/* Row 1 on mobile: search + multi-select */}
           <div className="flex items-center gap-2 sm:flex-1 sm:min-w-[200px]">
             <div className="relative flex-1 min-w-0">
@@ -783,16 +811,40 @@ export const WordListView: React.FC<WordListViewProps> = ({
             {isBatchMode ? t('list.batch_exit') : t('list.batch_select')}
           </button>
         </div>
+        </div>
         )}
 
         {/* Content */}
         {words.length === 0 ? (
-          <div className="vm-quote-card p-6 sm:p-8">
-            <EmptyState
-              icon={<Layers className="w-5 h-5" />}
-              title={t('list.empty_title')}
-              description={t('list.empty_desc')}
-              action={
+          <div className="vm-quote-card relative pt-9 pb-7 px-6 sm:px-8 mt-2 text-center space-y-4 overflow-visible">
+            <WashiTape
+              variant={dailyDecor.washiVariant}
+              className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 sm:h-6 ${dailyDecor.washiRotateClass} z-10`}
+            />
+            <BotanicalSprig
+              variant="branch"
+              className="pointer-events-none select-none absolute right-2 bottom-2 w-12 h-16 sm:w-14 sm:h-20 opacity-45"
+            />
+            <div className="relative z-[1] flex flex-col items-center space-y-3">
+              <DailyMarginalia
+                id={dailyDecor.doodleId}
+                className="w-16 h-14 sm:w-20 sm:h-16 mx-auto"
+              />
+              <div className="space-y-1.5 max-w-md mx-auto">
+                <h2 className="font-serif text-xl sm:text-2xl font-medium text-ink">
+                  {t('list.empty_title')}
+                </h2>
+                <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                  {t('list.empty_desc')}
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-ink-secondary">
+                <span className="font-hand text-lg sm:text-xl leading-snug">
+                  {t('list.empty_note')}
+                </span>
+                <CurvedArrow className="w-6 h-3.5 shrink-0 opacity-75" />
+              </div>
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={() => onOpenAdd()}
@@ -801,8 +853,8 @@ export const WordListView: React.FC<WordListViewProps> = ({
                   <Plus className="w-4 h-4" />
                   <span>{t('home.empty_cta')}</span>
                 </button>
-              }
-            />
+              </div>
+            </div>
           </div>
         ) : filteredGroups.length === 0 ? (
           <EmptyState
@@ -826,7 +878,12 @@ export const WordListView: React.FC<WordListViewProps> = ({
           />
         ) : settings.listViewMode === 'list' ? (
           /* Warm Paper Table View */
-          <div className="vm-journal-card overflow-x-auto vm-scrollbar">
+          <div className="relative pt-1">
+            <WashiTape
+              variant={dailyDecor.washiVariant}
+              className={`absolute -top-2 right-6 w-16 h-4 ${dailyDecor.washiRotateClass} z-10`}
+            />
+            <div className="vm-journal-card overflow-x-auto vm-scrollbar">
             <div className="hidden md:grid grid-cols-[minmax(0,1.2fr)_minmax(0,2fr)_minmax(110px,150px)_auto_auto] gap-3 px-4 py-2 border-b border-border-subtle text-[11px] font-semibold uppercase tracking-wider text-ink-muted bg-surface-subtle/60 rounded-t-xl">
               <div className="flex items-center gap-2">
                 {isBatchMode && (
@@ -947,9 +1004,10 @@ export const WordListView: React.FC<WordListViewProps> = ({
               })}
             </div>
           </div>
+          </div>
         ) : (
           /* Clean Notion Card Grid */
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 pt-1">
             {filteredGroups.map((g, idx) => {
               const primary = getWordDisplayDef(g.entries[0], lang);
               const secondary = getWordSecondaryDef(g.entries[0], lang);
@@ -961,10 +1019,16 @@ export const WordListView: React.FC<WordListViewProps> = ({
                     if (isBatchMode) toggleSelectTerm(g.term, idx, e.shiftKey);
                     else setDetailGroupTerm(g.term);
                   }}
-                  className={`vm-journal-card vm-card-interactive p-4 flex flex-col gap-2.5 cursor-pointer ${
+                  className={`relative vm-journal-card vm-card-interactive p-4 flex flex-col gap-2.5 cursor-pointer ${
                     selected ? 'border-accent bg-accent-soft/30' : ''
                   }`}
                 >
+                  {idx === 0 && (
+                    <WashiTape
+                      variant={dailyDecor.washiVariant}
+                      className={`absolute -top-2 left-1/2 -translate-x-1/2 w-16 h-4 ${dailyDecor.washiRotateClass} z-10`}
+                    />
+                  )}
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2 min-w-0">
                       {isBatchMode && (

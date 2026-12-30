@@ -114,6 +114,11 @@ export const coreZh = {
   'settings.tab_keys_short': '金鑰',
 
   'settings.sec_appearance': '外觀與語言',
+  'settings.sidebar_note': '調成最順手的書桌樣子',
+  'settings.note_general': '紙色與字體，隨心情切換',
+  'settings.note_learning': '找到最舒服的複習節奏',
+  'settings.note_sync': '安心保存每一頁筆記',
+  'settings.note_keys': '只留在這台裝置裡',
   'settings.dark_mode': '深色模式',
   'settings.dark_mode_desc': '切換低疲勞深夜暖棕書房深色主題',
   'settings.language': '介面語言',
@@ -438,6 +443,11 @@ export const coreEn: Record<keyof typeof coreZh, string> = {
   'settings.tab_keys_short': 'Keys',
 
   'settings.sec_appearance': 'Appearance & Language',
+  'settings.sidebar_note': 'Make this desk yours',
+  'settings.note_general': 'Paper & ink to suit your mood',
+  'settings.note_learning': 'Set your own steady pace',
+  'settings.note_sync': 'Keep every page safe',
+  'settings.note_keys': 'Stored locally on this device',
   'settings.dark_mode': 'Dark mode',
   'settings.dark_mode_desc': 'Switch to a late-night warm walnut study theme',
   'settings.language': 'Interface language',

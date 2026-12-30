@@ -1,6 +1,7 @@
 export const aiStudioZh = {
   'aiStudio.hero_title': 'AI 語言學習工作台',
   'aiStudio.hero_subtitle': '專為繁體中文學習者打造的六大 AI 輔助模組 — 問答、單字剖析、寫作潤飾、生詞工坊、特訓與整理',
+  'aiStudio.hero_note': '有疑問就隨手記下，一起拆解',
   'aiStudio.words_count': '{count} 字',
   'aiStudio.uncat_count': '· {count} 未分類',
   'aiStudio.tab_tutor': '智慧家教',
@@ -164,6 +165,7 @@ export const aiStudioZh = {
 export const aiStudioEn: Record<keyof typeof aiStudioZh, string> = {
   'aiStudio.hero_title': 'AI Learning Studio',
   'aiStudio.hero_subtitle': 'Six focused AI tools — tutoring, word X-ray, writing clinic, vocab workshop, quiz coach, and library organizer',
+  'aiStudio.hero_note': 'Ask freely — unpack every nuance',
   'aiStudio.words_count': '{count} words',
   'aiStudio.uncat_count': '· {count} inbox',
   'aiStudio.tab_tutor': 'AI Tutor',

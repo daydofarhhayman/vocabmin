@@ -1959,3 +1959,45 @@ test('Phase 3 (U5): dailyTheme is deterministic within a day and rotates across 
   assert.ok(seenDoodles.size >= 4, 'Expected doodle rotation variety across 21 days');
   assert.ok(seenTapes.size >= 3, 'Expected washi tape color variety across 21 days');
 });
+
+test('getDailyPageDecor is deterministic, avoids duplicate tape colors, and rotates across days and pages', async () => {
+  const {
+    DAILY_DOODLE_IDS,
+    WASHI_ROTATE_CLASSES,
+    WASHI_VARIANTS,
+    getDailyPageDecor
+  } = await import('../src/utils/dailyTheme');
+
+  const d1 = getDailyPageDecor('2026-12-30', 'study');
+  const d2 = getDailyPageDecor('2026-12-30', 'study');
+  assert.deepEqual(d1, d2);
+  assert.notEqual(d1.washiVariant, d1.altWashiVariant);
+  assert.notEqual(d1.washiRotateClass, d1.altWashiRotateClass);
+
+  const seenTapes = new Set<string>();
+  const seenDoodles = new Set<string>();
+  for (let day = 1; day <= 21; day++) {
+    const ds = `2026-12-${String(day).padStart(2, '0')}`;
+    const p = getDailyPageDecor(ds, 'reader');
+    assert.ok(WASHI_VARIANTS.includes(p.washiVariant));
+    assert.ok(WASHI_VARIANTS.includes(p.altWashiVariant));
+    assert.notEqual(p.washiVariant, p.altWashiVariant);
+    assert.ok(WASHI_ROTATE_CLASSES.includes(p.washiRotateClass));
+    assert.ok(WASHI_ROTATE_CLASSES.includes(p.altWashiRotateClass));
+    assert.notEqual(p.washiRotateClass, p.altWashiRotateClass);
+    assert.ok(DAILY_DOODLE_IDS.includes(p.doodleId));
+    seenTapes.add(p.washiVariant);
+    seenDoodles.add(p.doodleId);
+  }
+  assert.ok(seenTapes.size >= 3, 'Expected page washi color variety across 21 days');
+  assert.ok(seenDoodles.size >= 4, 'Expected page doodle variety across 21 days');
+
+  const pageKeys = ['study', 'reader', 'wordlist', 'ai', 'settings', 'addWord', 'progress'];
+  const distinctSignatures = new Set(
+    pageKeys.map((k) => {
+      const dec = getDailyPageDecor('2026-12-30', k);
+      return `${dec.washiVariant}|${dec.altWashiVariant}|${dec.doodleId}|${dec.washiRotateClass}`;
+    })
+  );
+  assert.ok(distinctSignatures.size >= 4, 'Expected variation across distinct pageKeys');
+});

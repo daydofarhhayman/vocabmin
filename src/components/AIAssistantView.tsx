@@ -30,14 +30,15 @@ import {
 } from 'lucide-react';
 import { Word, POS, AppSettings, Article, ViewTab, DailyStats } from '../types';
 import { tts } from '../services/tts';
-import { storage, getAllWordCategories } from '../services/storage';
+import { storage, getAllWordCategories, getLocalDateString } from '../services/storage';
 import { normalizePos } from '../utils/pos';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { buildAIStudyContextStats } from '../utils/aiContext';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { AILoadingStatus } from './AILoadingStatus';
 import { useI18n } from '../i18n';
-import { WashiTape } from './ui';
+import { WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia } from './ui';
+import { getDailyPageDecor } from '../utils/dailyTheme';
 
 interface AIAssistantViewProps {
   userUid?: string | null;
@@ -174,6 +175,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   onRecordQuizActivity
 }) => {
   const { t, lang } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'ai'), []);
   const tutorAbortRef = useRef<AbortController | null>(null);
   const xrayAbortRef = useRef<AbortController | null>(null);
   const clinicAbortRef = useRef<AbortController | null>(null);
@@ -275,8 +277,10 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   }, [messages, tutorStorageKey]);
 
   useEffect(() => {
-    if (activeTab === 'tutor') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const isInitialWelcomeOnly =
+      messages.length === 1 && messages[0].id === DEFAULT_TUTOR_WELCOME_ID && !isTutorLoading;
+    if (activeTab === 'tutor' && !isInitialWelcomeOnly) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [messages, isTutorLoading, activeTab]);
 
@@ -854,12 +858,12 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-16 md:pb-12 pt-1 sm:pt-2 animate-enter">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 pb-16 md:pb-12 pt-4 sm:pt-4 animate-enter">
       {/* Studio Hero Header & Mode Switcher — compact single-row strip on mobile (新A) */}
-      <div className="vm-journal-card relative p-3 sm:p-5 mb-3 sm:mb-5">
+      <div className="vm-journal-card relative p-3 sm:p-5 mb-3 sm:mb-5 overflow-visible">
         <WashiTape
-          variant="terracotta"
-          className="hidden sm:block absolute -top-2.5 right-10 w-20 h-5 rotate-2"
+          variant={dailyDecor.washiVariant}
+          className={`absolute -top-2.5 right-6 sm:right-10 w-16 sm:w-20 h-4.5 sm:h-5 ${dailyDecor.washiRotateClass} z-10`}
         />
         <div className="flex items-center justify-between gap-3 mb-3 sm:mb-4">
           <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
@@ -873,16 +877,24 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
               className="w-8 h-8 sm:w-11 sm:h-11 rounded-xl shrink-0"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-serif text-base sm:text-xl font-semibold text-ink truncate">
-                  {t('aiStudio.hero_title')}
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <h1 className="relative inline-block font-serif text-base sm:text-xl font-semibold text-ink max-w-full pb-1">
+                  <span className="truncate">{t('aiStudio.hero_title')}</span>
+                  <BrushUnderline className="absolute left-0 -bottom-0.5 w-full h-2.5" />
                 </h1>
+                <BotanicalSprig
+                  variant="small"
+                  className="w-7 h-5 sm:w-9 sm:h-7 -mt-0.5 shrink-0 opacity-90"
+                />
                 <span className="hidden sm:inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md bg-accent-soft text-accent-text border border-[var(--vm-border-strong)] shrink-0">
                   Gemini AI
                 </span>
               </div>
-              <p className="hidden md:block text-xs sm:text-sm text-ink-muted mt-0.5">
-                {t('aiStudio.hero_subtitle')}
+              <p className="text-xs sm:text-sm text-ink-muted mt-0.5 leading-snug">
+                <span className="hidden md:inline">{t('aiStudio.hero_subtitle')}</span>
+                <span className="inline-block font-hand text-[15px] sm:text-[17px] text-ink-secondary md:ml-2 leading-tight">
+                  {t('aiStudio.hero_note')}
+                </span>
               </p>
             </div>
           </div>
@@ -931,7 +943,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
         </div>
 
         {/* Desktop: 6-Mode Warm Paper Index Cards */}
-        <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
           {STUDIO_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -939,12 +951,18 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex flex-col items-start p-3 rounded-xl border text-left transition cursor-pointer ${
+                className={`relative flex flex-col items-start p-3 rounded-xl border text-left transition cursor-pointer overflow-visible ${
                   isActive
                     ? 'bg-accent-soft text-ink border-accent'
                     : 'bg-surface-subtle text-ink-secondary border-border-subtle hover:bg-surface-hover'
                 }`}
               >
+                {isActive && (
+                  <WashiTape
+                    variant={dailyDecor.altWashiVariant}
+                    className={`absolute -top-2 left-1/2 -translate-x-1/2 w-14 h-4 ${dailyDecor.altWashiRotateClass} z-10`}
+                  />
+                )}
                 <div className="flex items-center justify-between w-full mb-1">
                   <div
                     className={`p-1.5 rounded-lg ${
@@ -1029,7 +1047,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                   }`}
                 >
                   <div
-                    className={`min-w-0 max-w-full break-words overflow-x-hidden px-4 py-3.5 text-sm leading-relaxed ${
+                    className={`relative min-w-0 max-w-full break-words overflow-x-hidden px-4 py-3.5 text-sm leading-relaxed ${
                       msg.role === 'user'
                         ? 'vm-bubble-user'
                         : msg.isError
@@ -1037,6 +1055,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                         : 'vm-bubble-ai'
                     }`}
                   >
+                    {isWelcome && (
+                      <div className="float-right ml-2 mb-1 pointer-events-none select-none opacity-85">
+                        <DailyMarginalia
+                          id={dailyDecor.doodleId}
+                          className="w-11 h-9 sm:w-12 sm:h-10"
+                        />
+                      </div>
+                    )}
                     {msg.role === 'user' ? (
                       <p className="whitespace-pre-wrap">{displayContent}</p>
                     ) : (

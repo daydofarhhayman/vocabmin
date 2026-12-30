@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { POS, Word } from '../types';
 import { normalizePos } from '../utils/pos';
-import { storage } from '../services/storage';
+import { storage, getLocalDateString } from '../services/storage';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { useDialogA11y } from '../utils/useDialogA11y';
 import { useI18n } from '../i18n';
@@ -28,7 +28,18 @@ import {
 } from '../utils/categoryHelpers';
 import { CategoryCombobox } from './CategoryCombobox';
 import { AILoadingStatus } from './AILoadingStatus';
-import { Badge, DictSourceBadge, DictSourceMeta, AutoResizeTextarea } from './ui';
+import {
+  Badge,
+  DictSourceBadge,
+  DictSourceMeta,
+  AutoResizeTextarea,
+  WashiTape,
+  BrushUnderline,
+  BotanicalSprig,
+  DailyMarginalia,
+  CurvedArrow
+} from './ui';
+import { getDailyPageDecor } from '../utils/dailyTheme';
 
 interface AddWordModalProps {
   isOpen: boolean;
@@ -79,6 +90,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
   userUid
 }) => {
   const { t, lang } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'addWord'), []);
   const effectiveUid = userUid ?? storage.getCurrentUser()?.uid;
   const dialogRef = useRef<HTMLDivElement>(null);
   const termInputRef = useRef<HTMLInputElement>(null);
@@ -494,39 +506,51 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
         aria-modal="true"
         aria-label={t('add.title')}
         onClick={(e) => e.stopPropagation()}
-        className="vm-modal-surface max-w-2xl w-full max-h-[92dvh] flex flex-col rounded-b-none rounded-t-2xl sm:rounded-xl pb-safe sm:pb-0 focus:outline-none"
+        className="relative vm-modal-surface max-w-2xl w-full max-h-[92dvh] flex flex-col rounded-b-none rounded-t-2xl sm:rounded-xl pb-safe sm:pb-0 focus:outline-none"
       >
+        <WashiTape
+          variant={dailyDecor.washiVariant}
+          className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 ${dailyDecor.washiRotateClass} z-20`}
+        />
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-border-subtle shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <h2 className="font-serif text-xl font-medium text-ink shrink-0">{t('add.title')}</h2>
-            <div className="inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
-              <button
-                type="button"
-                onClick={() => setTab('single')}
-                className={`px-2.5 min-h-[32px] sm:min-h-[28px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
-                  tab === 'single' ? 'bg-surface text-ink border border-border-subtle shadow-xs' : 'text-ink-muted hover:text-ink border border-transparent'
-                }`}
-              >
-                {t('add.tab_single')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('batch')}
-                className={`px-2.5 min-h-[32px] sm:min-h-[28px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
-                  tab === 'batch' ? 'bg-surface text-ink border border-border-subtle shadow-xs' : 'text-ink-muted hover:text-ink border border-transparent'
-                }`}
-              >
-                {t('add.tab_batch')}
-              </button>
-            </div>
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 px-5 pt-4 sm:pt-3.5 pb-3.5 border-b border-border-subtle shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <h2 className="relative inline-block font-serif text-xl font-medium text-ink pb-0.5 shrink-0">
+              <span>{t('add.title')}</span>
+              <BrushUnderline className="absolute left-0 -bottom-0.5 w-full h-2.5" />
+            </h2>
+            <BotanicalSprig
+              variant="small"
+              className="w-7 h-5 sm:w-8 sm:h-6 -mt-0.5 shrink-0 opacity-90"
+            />
+          </div>
+
+          <div className="order-3 sm:order-2 w-full sm:w-auto sm:mr-auto sm:ml-2 inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
+            <button
+              type="button"
+              onClick={() => setTab('single')}
+              className={`flex-1 sm:flex-initial px-2.5 min-h-[34px] sm:min-h-[28px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                tab === 'single' ? 'bg-surface text-ink border border-border-subtle shadow-xs' : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              {t('add.tab_single')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('batch')}
+              className={`flex-1 sm:flex-initial px-2.5 min-h-[34px] sm:min-h-[28px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                tab === 'batch' ? 'bg-surface text-ink border border-border-subtle shadow-xs' : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              {t('add.tab_batch')}
+            </button>
           </div>
 
           <button
             type="button"
             onClick={requestClose}
             aria-label={t('common.close')}
-            className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 shrink-0"
+            className="order-2 sm:order-3 vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -791,6 +815,21 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 <span>{t('add.add_sense')}</span>
               </button>
+
+              {senses.length === 0 && !isLookingUp && (
+                <div className="flex items-center justify-between gap-2 px-1 pt-1 border-t border-dashed border-border-subtle/80">
+                  <div className="flex items-center gap-1.5 min-w-0 text-ink-muted">
+                    <span className="font-hand text-[17px] sm:text-[18px] leading-snug">
+                      {t('add.single_note')}
+                    </span>
+                    <CurvedArrow className="w-6 h-3.5 shrink-0 opacity-70" />
+                  </div>
+                  <DailyMarginalia
+                    id={dailyDecor.doodleId}
+                    className="w-10 h-9 sm:w-11 sm:h-10 shrink-0 opacity-85"
+                  />
+                </div>
+              )}
             </>
           ) : (
             /* ── Batch / TV Draft Tab ── */
@@ -810,13 +849,29 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                     )}
                   </div>
 
-                  <textarea
-                    rows={8}
-                    value={batchText}
-                    onChange={(e) => setBatchText(e.target.value)}
-                    placeholder={t('add.batch_placeholder')}
-                    className="vm-input w-full p-3.5 text-sm font-mono leading-relaxed resize-y"
-                  />
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="font-hand text-[18px] text-ink-secondary leading-snug">
+                      {t('add.batch_note')}
+                    </span>
+                    <DailyMarginalia
+                      id={dailyDecor.doodleId}
+                      className="w-9 h-8 shrink-0 opacity-85"
+                    />
+                  </div>
+
+                  <div className="relative pt-1">
+                    <WashiTape
+                      variant={dailyDecor.altWashiVariant}
+                      className={`absolute -top-1.5 right-4 w-14 h-3.5 ${dailyDecor.altWashiRotateClass} z-10`}
+                    />
+                    <textarea
+                      rows={8}
+                      value={batchText}
+                      onChange={(e) => setBatchText(e.target.value)}
+                      placeholder={t('add.batch_placeholder')}
+                      className="vm-input w-full p-3.5 text-sm font-mono leading-relaxed resize-y"
+                    />
+                  </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <span className="text-xs text-ink-muted inline-flex items-center gap-1">

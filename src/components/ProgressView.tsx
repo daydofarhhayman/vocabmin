@@ -11,10 +11,12 @@ import {
   BookmarkCheck
 } from 'lucide-react';
 import { Article, DailyStats, Word } from '../types';
+import { getLocalDateString } from '../services/storage';
 import { useI18n } from '../i18n';
 import { computeProgressOverview, getActivityTrend } from '../utils/progressStats';
 import { getCategoryColor } from '../utils/categoryHelpers';
-import { SproutIcon, WashiTape } from './ui';
+import { getDailyPageDecor } from '../utils/dailyTheme';
+import { SproutIcon, WashiTape, BrushUnderline, BotanicalSprig } from './ui';
 
 interface ProgressViewProps {
   words: Word[];
@@ -40,6 +42,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   onStudyCategory
 }) => {
   const { t } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'progress'), []);
   const [rangeDays, setRangeDays] = useState<14 | 30>(14);
   const [selectedDayIdx, setSelectedDayIdx] = useState<number | null>(null);
 
@@ -80,16 +83,27 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     return (
       <div className="w-full max-w-4xl mx-auto space-y-6 py-2 sm:py-4 animate-enter">
         <header className="space-y-1">
-          <h1 className="font-serif text-3xl sm:text-[36px] font-medium text-ink leading-tight tracking-[-0.015em]">
-            {t('progress.title')}
-          </h1>
-          <p className="text-sm text-ink-secondary">{t('progress.subtitle')}</p>
+          <div className="inline-flex items-start gap-1.5 flex-wrap">
+            <h1 className="relative inline-block font-serif text-3xl sm:text-[36px] font-medium text-ink leading-tight tracking-[-0.015em]">
+              <span>{t('progress.title')}</span>
+              <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+            </h1>
+            <BotanicalSprig
+              variant="small"
+              className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
+            />
+          </div>
+          <p className="text-sm text-ink-secondary mt-1.5">{t('progress.subtitle')}</p>
         </header>
 
-        <section className="vm-quote-card relative px-6 sm:px-10 py-12 text-center space-y-5">
+        <section className="vm-quote-card relative px-6 sm:px-10 py-12 text-center space-y-5 overflow-visible">
           <WashiTape
-            variant="sage"
-            className="hidden sm:block absolute -top-2.5 left-1/2 -translate-x-1/2 w-24 h-6 -rotate-2"
+            variant={dailyDecor.washiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 sm:h-6 ${dailyDecor.washiRotateClass} z-10`}
+          />
+          <BotanicalSprig
+            variant="branch"
+            className="pointer-events-none select-none absolute right-2.5 bottom-2.5 w-12 h-16 sm:w-14 sm:h-20 opacity-45"
           />
 
           <div className="w-14 h-14 rounded-2xl bg-surface-subtle border border-border-subtle flex items-center justify-center mx-auto">
@@ -136,10 +150,17 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       {/* Header */}
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="font-serif text-3xl sm:text-[36px] font-medium text-ink leading-tight tracking-[-0.015em]">
-            {t('progress.title')}
-          </h1>
-          <p className="text-sm text-ink-secondary">{t('progress.subtitle')}</p>
+          <div className="inline-flex items-start gap-1.5 flex-wrap">
+            <h1 className="relative inline-block font-serif text-3xl sm:text-[36px] font-medium text-ink leading-tight tracking-[-0.015em]">
+              <span>{t('progress.title')}</span>
+              <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+            </h1>
+            <BotanicalSprig
+              variant="small"
+              className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
+            />
+          </div>
+          <p className="text-sm text-ink-secondary mt-1.5">{t('progress.subtitle')}</p>
         </div>
 
         {overview.dueToday > 0 && (
@@ -158,8 +179,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 pt-1">
         <div className="vm-journal-card relative p-4 sm:p-5 space-y-1.5">
           <WashiTape
-            variant="terracotta"
-            className="hidden sm:block absolute -top-2.5 left-5 w-16 h-5 -rotate-2"
+            variant={dailyDecor.washiVariant}
+            className={`absolute -top-2.5 left-5 w-16 h-5 ${dailyDecor.washiRotateClass} z-10`}
           />
           <div className="flex items-center gap-1.5 text-xs font-medium text-ink-muted">
             <BookmarkCheck className="w-3.5 h-3.5 text-accent-text shrink-0" />

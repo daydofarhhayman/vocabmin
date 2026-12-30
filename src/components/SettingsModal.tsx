@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   X,
   Sliders,
@@ -30,7 +30,9 @@ import { useI18n } from '../i18n';
 import { CHANGELOG, APP_VERSION } from '../data/changelog';
 import { WARM_ACCENTS, resolveWarmAccent } from '../utils/accent';
 import { tts, speakWithSettings, FormattedVoiceOption } from '../services/tts';
-import { Switch, Badge } from './ui';
+import { Switch, Badge, WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia } from './ui';
+import { getLocalDateString } from '../services/storage';
+import { getDailyPageDecor } from '../utils/dailyTheme';
 import { ConfirmModal } from './ConfirmModal';
 
 type SettingsTab = 'general' | 'learning' | 'sync' | 'keys';
@@ -79,6 +81,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isSyncing
 }) => {
   const { t, lang } = useI18n();
+  const dailyDecor = useMemo(() => getDailyPageDecor(getLocalDateString(), 'settings'), []);
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [draftNickname, setDraftNickname] = useState(settings.appNickname ?? 'VocabMin');
   const [isEditingGemini, setIsEditingGemini] = useState(false);
@@ -168,12 +171,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           aria-modal="true"
           aria-label={t('settings.title')}
           onClick={(e) => e.stopPropagation()}
-          className="vm-modal-surface max-w-3xl w-full h-[90dvh] sm:h-[620px] sm:max-h-[90dvh] flex flex-col sm:flex-row overflow-hidden rounded-b-none rounded-t-2xl sm:rounded-xl pb-safe sm:pb-0 focus:outline-none"
+          className="relative max-w-3xl w-full h-[90dvh] sm:h-[620px] sm:max-h-[90dvh] focus:outline-none"
         >
+          <WashiTape
+            variant={dailyDecor.washiVariant}
+            className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 ${dailyDecor.washiRotateClass} z-20`}
+          />
+          <div className="vm-modal-surface w-full h-full flex flex-col sm:flex-row overflow-hidden rounded-b-none rounded-t-2xl sm:rounded-xl pb-safe sm:pb-0">
           {/* Sidebar (Desktop) / Top Tab Strip (Mobile) */}
           <aside className="sm:w-52 shrink-0 bg-surface-subtle border-b sm:border-b-0 sm:border-r border-border-subtle flex flex-col">
             <div className="flex items-center justify-between px-4 py-3.5 sm:py-4">
-              <h2 className="font-serif text-lg font-medium text-ink">{t('settings.title')}</h2>
+              <div className="inline-flex items-center gap-1.5 min-w-0">
+                <h2 className="relative inline-block font-serif text-lg font-medium text-ink pb-0.5">
+                  <span>{t('settings.title')}</span>
+                  <BrushUnderline className="absolute left-0 -bottom-0.5 w-full h-2.5" />
+                </h2>
+                <BotanicalSprig
+                  variant="small"
+                  className="w-7 h-5 -mt-0.5 shrink-0 opacity-90"
+                />
+              </div>
               <button
                 type="button"
                 aria-label={t('common.close')}
@@ -204,6 +221,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })}
             </nav>
+            <div className="hidden sm:flex flex-col items-center gap-1 mt-auto px-4 pb-5 pt-3 text-center pointer-events-none select-none">
+              <DailyMarginalia id={dailyDecor.doodleId} className="w-12 h-10 opacity-85" />
+              <span className="font-hand text-[16px] text-ink-muted leading-snug">
+                {t('settings.sidebar_note')}
+              </span>
+            </div>
           </aside>
 
           {/* Main Content Pane */}
@@ -261,6 +284,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <span>{t('nav.login')}</span>
                       </button>
                     )}
+                  </div>
+
+                  {/* Appearance section header with handwritten note */}
+                  <div className="flex items-center justify-between gap-2">
+                    <SectionHeader
+                      icon={<Palette className="w-3.5 h-3.5" />}
+                      title={t('settings.sec_appearance')}
+                      note={t('settings.note_general')}
+                    />
+                    <DailyMarginalia
+                      id={dailyDecor.doodleId}
+                      className="sm:hidden w-9 h-8 shrink-0 opacity-85"
+                    />
                   </div>
 
                   {/* Dark Mode */}
@@ -386,7 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-6">
                   {/* Review & Quiz */}
                   <section className="space-y-4">
-                    <SectionHeader icon={<Sliders className="w-3.5 h-3.5" />} title={t('settings.sec_review')} />
+                    <SectionHeader icon={<Sliders className="w-3.5 h-3.5" />} title={t('settings.sec_review')} note={t('settings.note_learning')} />
 
                     <SettingRow
                       title={t('settings.review_limit')}
@@ -580,7 +616,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="space-y-6">
                   {/* Account */}
                   <section className="space-y-3">
-                    <SectionHeader icon={<CloudCheck className="w-3.5 h-3.5" />} title={t('settings.sec_account')} />
+                    <SectionHeader icon={<CloudCheck className="w-3.5 h-3.5" />} title={t('settings.sec_account')} note={t('settings.note_sync')} />
                     <div className="p-4 rounded-xl bg-surface-subtle border border-border-subtle space-y-3">
                       {user ? (
                         user.isAnonymous ? (
@@ -844,6 +880,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* ── TAB 4: Local API Keys ── */}
               {activeTab === 'keys' && (
                 <div className="space-y-5">
+                  <SectionHeader
+                    icon={<KeyRound className="w-3.5 h-3.5" />}
+                    title={t('settings.sec_keys')}
+                    note={t('settings.note_keys')}
+                  />
                   <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-ink-secondary leading-relaxed">
                     {t('settings.keys_privacy_note')}
                   </div>
@@ -1011,6 +1052,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
           </div>
+          </div>
         </div>
       </div>
 
@@ -1041,11 +1083,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
 };
 
-const SectionHeader: React.FC<{ icon: React.ReactNode; title: string }> = ({ icon, title }) => (
-  <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
-    {icon}
-    <span>{title}</span>
-  </h4>
+const SectionHeader: React.FC<{ icon: React.ReactNode; title: string; note?: string }> = ({
+  icon,
+  title,
+  note
+}) => (
+  <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+    <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted flex items-center gap-1.5 shrink-0">
+      {icon}
+      <span>{title}</span>
+    </h4>
+    {note && (
+      <span className="font-hand text-[16px] text-ink-muted leading-none truncate">
+        {note}
+      </span>
+    )}
+  </div>
 );
 
 const SettingRow: React.FC<{
