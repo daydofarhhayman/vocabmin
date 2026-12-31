@@ -76,34 +76,8 @@
   --vm-shadow-sm: 0 1px 2px rgba(62, 42, 24, 0.06);
   --vm-shadow-md: 0 4px 12px rgba(62, 42, 24, 0.09), 0 0 0 1px rgba(62, 42, 24, 0.05);
   --vm-shadow-card: 0 8px 24px rgba(72, 48, 26, 0.09), 0 1px 3px rgba(72, 48, 26, 0.06);
-  --vm-shadow-menu:
-    0 0 0 1px rgba(62, 42, 24, 0.06),
-    0 1px 1px -0.5px rgba(54, 34, 18, 0.05),
-    0 3px 3px -1.5px rgba(54, 34, 18, 0.05),
-    0 6px 6px -3px rgba(54, 34, 18, 0.05),
-    0 12px 12px -6px rgba(54, 34, 18, 0.05),
-    0 24px 24px -12px rgba(54, 34, 18, 0.06);
-  --vm-shadow-lg:
-    0 0 0 1px rgba(62, 42, 24, 0.08),
-    0 2px 2px -1px rgba(45, 30, 18, 0.06),
-    0 4px 4px -2px rgba(45, 30, 18, 0.06),
-    0 8px 8px -4px rgba(45, 30, 18, 0.07),
-    0 16px 16px -8px rgba(45, 30, 18, 0.08),
-    0 28px 32px -12px rgba(45, 30, 18, 0.12);
+  --vm-shadow-lg: 0 14px 36px rgba(45, 30, 18, 0.16), 0 0 0 1px rgba(62, 42, 24, 0.08);
   --vm-ring: 0 0 0 3px var(--vm-accent-soft);
-
-  /* Warm Modal Backdrops */
-  --vm-backdrop: rgba(45, 32, 20, 0.42);
-  --vm-backdrop-soft: rgba(45, 32, 20, 0.24);
-  --vm-backdrop-strong: rgba(45, 32, 20, 0.52);
-
-  /* Switch Track & Thumb (Light — recessed slot catches warm light) */
-  --vm-switch-off-bg: #D3C3AA;
-  --vm-switch-off-border: rgba(112, 86, 58, 0.28);
-  --vm-switch-off-shadow: inset 0 1.5px 3px rgba(62, 42, 24, 0.16), 0 1px 0 rgba(255, 251, 245, 0.72);
-  --vm-switch-on-shadow: inset 0 1px 1px rgba(255, 251, 245, 0.24), inset 0 -1px 2px rgba(62, 32, 16, 0.14);
-  --vm-switch-thumb: #FFFBF5;
-  --vm-switch-thumb-shadow: 0 1px 2.5px rgba(54, 34, 18, 0.28), 0 0 0 0.5px rgba(62, 42, 24, 0.10);
 
   /* Paper Grain (canvas layer ONLY — zero noise on reading surfaces) */
   --vm-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.042'/%3E%3C/svg%3E");
@@ -187,34 +161,8 @@
   --vm-shadow-sm: 0 1px 2px rgba(10, 7, 4, 0.38);
   --vm-shadow-md: 0 6px 18px rgba(10, 7, 4, 0.48), 0 0 0 1px rgba(239, 230, 216, 0.08);
   --vm-shadow-card: 0 10px 28px rgba(8, 5, 3, 0.48), 0 1px 3px rgba(8, 5, 3, 0.35);
-  --vm-shadow-menu:
-    0 0 0 1px rgba(239, 230, 216, 0.10),
-    0 1px 2px rgba(8, 5, 3, 0.24),
-    0 3px 4px -1px rgba(8, 5, 3, 0.22),
-    0 6px 8px -2px rgba(8, 5, 3, 0.22),
-    0 12px 16px -4px rgba(8, 5, 3, 0.24),
-    0 24px 32px -8px rgba(8, 5, 3, 0.28);
-  --vm-shadow-lg:
-    0 0 0 1px rgba(239, 230, 216, 0.12),
-    0 2px 3px rgba(8, 5, 3, 0.28),
-    0 5px 7px -1px rgba(8, 5, 3, 0.26),
-    0 10px 14px -3px rgba(8, 5, 3, 0.28),
-    0 18px 26px -6px rgba(8, 5, 3, 0.34),
-    0 30px 44px -10px rgba(8, 5, 3, 0.44);
+  --vm-shadow-lg: 0 16px 40px rgba(8, 5, 3, 0.68), 0 0 0 1px rgba(239, 230, 216, 0.10);
   --vm-ring: 0 0 0 3px var(--vm-accent-soft);
-
-  /* Warm Modal Backdrops (Dark) */
-  --vm-backdrop: rgba(14, 10, 7, 0.62);
-  --vm-backdrop-soft: rgba(14, 10, 7, 0.40);
-  --vm-backdrop-strong: rgba(14, 10, 7, 0.72);
-
-  /* Switch Track & Thumb (Dark — clearly darker than #26201A panel, rim catches warm light) */
-  --vm-switch-off-bg: #17130F;
-  --vm-switch-off-border: rgba(235, 220, 198, 0.22);
-  --vm-switch-off-shadow: inset 0 1.5px 3px rgba(8, 5, 3, 0.58), 0 1px 0 rgba(235, 220, 198, 0.10);
-  --vm-switch-on-shadow: inset 0 1px 1px rgba(255, 251, 245, 0.22), inset 0 -1px 2px rgba(10, 7, 4, 0.22);
-  --vm-switch-thumb: #EFE6D8;
-  --vm-switch-thumb-shadow: 0 1px 3px rgba(8, 5, 3, 0.55), 0 0 0 0.5px rgba(239, 230, 216, 0.18);
 
   --vm-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
 }
@@ -722,154 +670,6 @@
   .pt-safe {
     padding-top: env(safe-area-inset-top, 0px);
   }
-
-  /* Warm Modal Backdrops (#1) */
-  .vm-backdrop {
-    background-color: var(--vm-backdrop);
-  }
-  .vm-backdrop-soft {
-    background-color: var(--vm-backdrop-soft);
-  }
-  .vm-backdrop-strong {
-    background-color: var(--vm-backdrop-strong);
-  }
-
-  /* Concentric Border Radii (#2): outer = inner + padding */
-  .vm-concentric {
-    border-radius: calc(var(--vm-r-inner, 8px) + var(--vm-pad, 4px));
-    padding: var(--vm-pad, 4px);
-  }
-  .vm-concentric-inner {
-    border-radius: var(--vm-r-inner, 8px);
-  }
-
-  /* Recessed Warm Switch (#6) */
-  .vm-switch-track {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    height: 24px;
-    width: 44px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    border: 1px solid var(--vm-switch-off-border);
-    background-color: var(--vm-switch-off-bg);
-    box-shadow: var(--vm-switch-off-shadow);
-    transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
-    cursor: pointer;
-  }
-  .vm-switch-track::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 50%;
-    height: 44px;
-    transform: translateY(-50%);
-  }
-  .vm-switch-track[aria-checked="true"] {
-    background-color: var(--vm-accent);
-    border-color: rgba(120, 52, 22, 0.20);
-    box-shadow: var(--vm-switch-on-shadow);
-  }
-  .dark .vm-switch-track[aria-checked="true"] {
-    border-color: rgba(255, 245, 235, 0.16);
-  }
-  .vm-switch-thumb {
-    display: inline-block;
-    height: 16px;
-    width: 16px;
-    border-radius: 9999px;
-    background-color: var(--vm-switch-thumb);
-    box-shadow: var(--vm-switch-thumb-shadow);
-    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
-    will-change: transform;
-  }
-
-  /* Touch Target Expansion (#12): visual stays compact, hit area reaches 44px */
-  .vm-hit-44 {
-    position: relative;
-  }
-  .vm-hit-44::after {
-    content: "";
-    position: absolute;
-    inset: 50%;
-    width: max(44px, 100%);
-    height: max(44px, 100%);
-    transform: translate(-50%, -50%);
-  }
-  .vm-hit-44-y {
-    position: relative;
-  }
-  .vm-hit-44-y::after {
-    content: "";
-    position: absolute;
-    left: -2px;
-    right: -2px;
-    top: 50%;
-    height: max(44px, 100%);
-    transform: translateY(-50%);
-  }
-
-  /* Segmented Control Sliding Indicator (#7) */
-  .vm-segmented-thumb {
-    position: absolute;
-    top: 0;
-    left: 0;
-    pointer-events: none;
-    border-radius: var(--vm-r-inner, 6px);
-    background-color: var(--vm-surface-elevated);
-    border: 1px solid var(--vm-border);
-    box-shadow: var(--vm-shadow-sm);
-    transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      height 220ms cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform, width, height;
-  }
-  .vm-segmented-thumb-accent {
-    background-color: var(--vm-accent-soft);
-    border-color: var(--vm-accent);
-    box-shadow: 0 1px 2px rgba(62, 42, 24, 0.08);
-  }
-  .vm-segmented-thumb-no-anim {
-    transition: none;
-  }
-
-  /* Hold-to-confirm Fill (#13): fill slow (1.2s linear), retract fast (0.2s) */
-  .vm-hold-fill {
-    position: absolute;
-    inset: 0;
-    transform-origin: left center;
-    transform: scaleX(0);
-    background-color: var(--vm-danger-soft);
-    pointer-events: none;
-    transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
-  }
-  .vm-hold-fill.is-holding {
-    transform: scaleX(1);
-    transition: transform var(--vm-hold-duration, 1200ms) linear;
-  }
-  .dark .vm-hold-fill {
-    background-color: rgba(229, 130, 122, 0.28);
-  }
-}
-
-/* Progressive enhancement for continuous curvature corners (#3) */
-@supports (corner-shape: squircle) {
-  .vm-journal-card,
-  .vm-card,
-  .vm-card-elevated,
-  .vm-modal-surface:not(.vm-drawer-right),
-  .vm-btn-primary,
-  .vm-btn-secondary,
-  .vm-btn-danger,
-  .vm-input,
-  .vm-bubble-ai,
-  .vm-bubble-user,
-  .vm-brand-icon {
-    corner-shape: squircle;
-  }
 }
 
 /* Subtle restrained animations */
@@ -898,7 +698,7 @@
   animation: vm-shake 180ms ease-in-out;
 }
 
-/* Card flip compatibility helpers for StudyHub & ArticleReader (#14) */
+/* Card flip compatibility helpers for StudyHub */
 .perspective-1000 {
   perspective: 1000px;
 }
@@ -906,28 +706,10 @@
   transform-style: preserve-3d;
 }
 .backface-hidden {
-  -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
 }
 .rotate-y-180 {
   transform: rotateY(180deg);
-}
-.vm-flip-grid {
-  display: grid;
-}
-.vm-flip-inner {
-  transform-style: preserve-3d;
-  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-.vm-flip-inner.is-flipped {
-  transform: rotateY(180deg);
-}
-.vm-flip-face {
-  grid-area: 1 / 1;
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
-  min-width: 0;
 }
 
 /* Strict reduced-motion support */
@@ -937,21 +719,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-  .vm-flip-inner {
-    transform: none !important;
-  }
-  .vm-flip-inner.is-flipped {
-    transform: none !important;
-  }
-  .vm-flip-face-back {
-    transform: none !important;
-    display: none;
-  }
-  .vm-flip-inner.is-flipped .vm-flip-face-front {
-    display: none;
-  }
-  .vm-flip-inner.is-flipped .vm-flip-face-back {
-    display: flex;
   }
 }

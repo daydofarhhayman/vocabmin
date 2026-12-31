@@ -37,8 +37,7 @@ import {
   BrushUnderline,
   BotanicalSprig,
   DailyMarginalia,
-  CurvedArrow,
-  SegmentedControl
+  CurvedArrow
 } from './ui';
 import { getDailyPageDecor } from '../utils/dailyTheme';
 
@@ -497,7 +496,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 vm-backdrop animate-enter"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
       onClick={requestClose}
     >
       <div
@@ -526,23 +525,32 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
             />
           </div>
 
-          <SegmentedControl
-            ariaLabel={t('add.title')}
-            value={tab}
-            fullWidth
-            className="order-3 sm:order-2 w-full sm:w-auto sm:mr-auto sm:ml-2"
-            options={[
-              { value: 'single', label: t('add.tab_single') },
-              { value: 'batch', label: t('add.tab_batch') }
-            ]}
-            onChange={(v) => setTab(v as 'single' | 'batch')}
-          />
+          <div className="order-3 sm:order-2 w-full sm:w-auto sm:mr-auto sm:ml-2 inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
+            <button
+              type="button"
+              onClick={() => setTab('single')}
+              className={`flex-1 sm:flex-initial px-2.5 min-h-[34px] sm:min-h-[28px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                tab === 'single' ? 'bg-surface text-ink border border-border-subtle shadow-xs' : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              {t('add.tab_single')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('batch')}
+              className={`flex-1 sm:flex-initial px-2.5 min-h-[34px] sm:min-h-[28px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                tab === 'batch' ? 'bg-surface text-ink border border-border-subtle shadow-xs' : 'text-ink-muted hover:text-ink border border-transparent'
+              }`}
+            >
+              {t('add.tab_batch')}
+            </button>
+          </div>
 
           <button
             type="button"
             onClick={requestClose}
             aria-label={t('common.close')}
-            className="order-2 sm:order-3 vm-btn-ghost vm-hit-44 min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 shrink-0"
+            className="order-2 sm:order-3 vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -746,7 +754,7 @@ export const AddWordModal: React.FC<AddWordModalProps> = ({
                             type="button"
                             onClick={() => setSenses((prev) => prev.filter((_, i) => i !== idx))}
                             aria-label={t('common.delete')}
-                            className="vm-btn-ghost vm-hit-44 hover:text-danger min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] shrink-0"
+                            className="vm-btn-ghost hover:text-danger min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] shrink-0"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

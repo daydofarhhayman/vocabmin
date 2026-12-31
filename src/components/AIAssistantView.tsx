@@ -37,7 +37,7 @@ import { buildAIStudyContextStats } from '../utils/aiContext';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { AILoadingStatus } from './AILoadingStatus';
 import { useI18n } from '../i18n';
-import { WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia, SegmentedControl, HoldButton } from './ui';
+import { WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia } from './ui';
 import { getDailyPageDecor } from '../utils/dailyTheme';
 
 interface AIAssistantViewProps {
@@ -1008,15 +1008,14 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 {t('aiStudio.tutor_bar')}
               </span>
             </div>
-            <HoldButton
-              onComplete={() => setMessages([DEFAULT_TUTOR_WELCOME])}
-              ariaLabel={t('aiStudio.tutor_clear')}
-              title={t('aiStudio.tutor_clear_title')}
+            <button
+              onClick={() => setMessages([DEFAULT_TUTOR_WELCOME])}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold text-ink-muted hover:text-danger hover:bg-danger-soft transition-colors shrink-0 whitespace-nowrap"
+              title={t('aiStudio.tutor_clear_title')}
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>{t('aiStudio.tutor_clear')}</span>
-            </HoldButton>
+            </button>
           </div>
 
           {/* Messages Stream */}
@@ -1573,19 +1572,28 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
                 </p>
               </div>
 
-              <SegmentedControl
-                ariaLabel={t('aiStudio.clinic_title')}
-                value={clinicGoal}
-                size="md"
-                className="self-start"
-                options={[
-                  { value: 'general', label: t('aiStudio.clinic_goal_general') },
-                  { value: 'business', label: t('aiStudio.clinic_goal_business') },
-                  { value: 'academic', label: t('aiStudio.clinic_goal_academic') },
-                  { value: 'casual', label: t('aiStudio.clinic_goal_casual') }
-                ]}
-                onChange={(v) => setClinicGoal(v as 'general' | 'business' | 'academic' | 'casual')}
-              />
+              <div className="flex items-center gap-1.5 bg-surface-hover p-1 rounded-xl self-start">
+                {(
+                  [
+                    { id: 'general', label: t('aiStudio.clinic_goal_general') },
+                    { id: 'business', label: t('aiStudio.clinic_goal_business') },
+                    { id: 'academic', label: t('aiStudio.clinic_goal_academic') },
+                    { id: 'casual', label: t('aiStudio.clinic_goal_casual') }
+                  ] as const
+                ).map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setClinicGoal(g.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      clinicGoal === g.id
+                        ? 'bg-surface text-accent-text shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <textarea

@@ -89,7 +89,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
       {isOpen && (
         <>
           <div
-            className="fixed inset-0 z-[59] vm-backdrop-soft animate-enter"
+            className="fixed inset-0 z-[59] bg-black/25 animate-enter"
             onClick={() => setIsOpen(false)}
           />
           <div

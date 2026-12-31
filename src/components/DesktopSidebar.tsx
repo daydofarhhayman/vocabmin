@@ -214,7 +214,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             width={36}
             height={36}
             decoding="async"
-            className="vm-brand-icon w-9 h-9 rounded-xl shrink-0 shadow-sm"
+            className="w-9 h-9 rounded-xl shrink-0 shadow-sm"
           />
           <span className="font-serif text-[26px] font-semibold tracking-[-0.02em] leading-none truncate">
             {isDefaultBrand ? (
@@ -263,14 +263,14 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             <span className="text-[10.5px] font-semibold tracking-[0.08em] text-ink-muted uppercase">
               {t('nav.my_categories')}
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               {onOpenCategoryManager && (
                 <button
                   type="button"
                   onClick={onOpenCategoryManager}
                   aria-label={t('cat.manage')}
                   title={t('cat.manage')}
-                  className="vm-hit-44-y w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+                  className="w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
                 >
                   <FolderCog className="w-3.5 h-3.5" />
                 </button>
@@ -280,7 +280,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                 onClick={() => onOpenAdd()}
                 aria-label={t('nav.add_word')}
                 title={t('nav.add_word')}
-                className="vm-hit-44-y w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+                className="w-6 h-6 rounded-md text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -511,13 +511,13 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => onUpdateSettings({ darkMode: !settings.darkMode })}
               aria-label={settings.darkMode ? t('nav.light_mode') : t('nav.dark_mode')}
               title={settings.darkMode ? t('nav.light_mode') : t('nav.dark_mode')}
-              className="vm-hit-44-y w-7 h-7 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+              className="w-7 h-7 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
             >
               {settings.darkMode ? (
                 <Sun className="w-3.5 h-3.5" />
@@ -530,7 +530,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               onClick={onOpenSettings}
               aria-label={t('nav.settings')}
               title={t('nav.settings')}
-              className="vm-hit-44-y w-7 h-7 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+              className="w-7 h-7 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
@@ -540,7 +540,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                 onClick={onLogout}
                 aria-label={t('nav.logout')}
                 title={t('nav.logout')}
-                className="vm-hit-44-y w-7 h-7 rounded-lg text-ink-muted hover:text-danger hover:bg-danger-soft flex items-center justify-center transition cursor-pointer"
+                className="w-7 h-7 rounded-lg text-ink-muted hover:text-danger hover:bg-danger-soft flex items-center justify-center transition cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -550,7 +550,7 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
                 onClick={onLogin}
                 aria-label={t('nav.login')}
                 title={t('nav.login')}
-                className="vm-hit-44-y w-7 h-7 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+                className="w-7 h-7 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5" />
               </button>

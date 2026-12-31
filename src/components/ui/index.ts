@@ -1,16 +1,6 @@
 export { Button } from './Button';
 export type { ButtonProps, ButtonVariant, ButtonSize } from './Button';
 export { Switch } from './Switch';
-export { SegmentedControl } from './SegmentedControl';
-export type {
-  SegmentedControlProps,
-  SegmentedOption,
-  SegmentedControlSize,
-  SegmentedControlLayout,
-  SegmentedControlVariant
-} from './SegmentedControl';
-export { HoldButton } from './HoldButton';
-export type { HoldButtonProps } from './HoldButton';
 export { Badge } from './Badge';
 export type { BadgeTone } from './Badge';
 export { EmptyState } from './EmptyState';

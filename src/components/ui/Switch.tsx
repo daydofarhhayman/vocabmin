@@ -24,11 +24,15 @@ export const Switch: React.FC<SwitchProps> = ({
       aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => !disabled && onChange(!checked)}
-      className="vm-switch-track disabled:opacity-45 disabled:cursor-not-allowed"
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+        checked
+          ? 'bg-accent border-transparent'
+          : 'bg-surface-active border-border-strong'
+      }`}
     >
       <span
-        className={`vm-switch-thumb ${
-          checked ? 'translate-x-[23px]' : 'translate-x-[3px]'
+        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
         }`}
       />
     </button>

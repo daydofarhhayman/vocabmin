@@ -9,7 +9,6 @@ import {
   MAX_CUSTOM_CATEGORIES,
   CategoryMeta
 } from '../utils/categoryHelpers';
-import { computeFloatingMenuPosition } from '../utils/floatingPosition';
 
 export interface CategoryComboboxProps {
   value: string;
@@ -64,27 +63,21 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const next = computeFloatingMenuPosition({
-      anchor: rect,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      menuWidth: 264,
-      align,
-      gap: 6,
-      padding: 8,
-      topSafeInset: 24,
-      bottomSafeInset: 16,
-      minSpaceBeforeFlip: 180,
-      preferredMaxHeight: 260,
-      minMaxHeight: 120,
-      chromeHeight: 52
-    });
+    const popW = Math.min(264, window.innerWidth - 16);
+    const spaceBelow = window.innerHeight - rect.bottom - 16;
+    const spaceAbove = rect.top - 24;
+    // Prefer opening downward; only flip up if below is very tight AND above has noticeably more room
+    const flipUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const availableH = flipUp ? spaceAbove : spaceBelow;
+    const maxH = Math.min(260, Math.max(120, availableH - 52));
+    let left = align === 'right' ? rect.right - popW : rect.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - popW - 8));
     setPos({
-      top: next.top,
-      left: next.left,
-      width: next.width,
-      flipUp: next.flipUp,
-      maxH: next.maxHeight
+      top: flipUp ? rect.top - 6 : rect.bottom + 6,
+      left,
+      width: popW,
+      flipUp,
+      maxH
     });
   }, [align]);
 
@@ -219,7 +212,7 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
               key={cat}
               type="button"
               onClick={() => handleSelect(cat)}
-              className={`w-full flex items-center justify-between gap-2 px-3 sm:px-2.5 min-h-[44px] sm:min-h-[32px] rounded-[10px] sm:rounded-lg text-sm sm:text-xs text-left transition cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 px-3 sm:px-2.5 min-h-[44px] sm:min-h-[32px] rounded-lg text-sm sm:text-xs text-left transition cursor-pointer ${
                 idx === activeIdx || selected
                   ? 'bg-surface-hover text-ink'
                   : 'text-ink-secondary hover:bg-surface-hover/70'
@@ -250,7 +243,7 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
           <button
             type="button"
             onClick={handleCreate}
-            className={`w-full flex items-center gap-2 px-3 sm:px-2.5 min-h-[44px] sm:min-h-[32px] rounded-[10px] sm:rounded-lg text-sm sm:text-xs font-medium text-accent-text transition cursor-pointer mt-0.5 ${
+            className={`w-full flex items-center gap-2 px-3 sm:px-2.5 min-h-[44px] sm:min-h-[32px] rounded-lg text-sm sm:text-xs font-medium text-accent-text transition cursor-pointer mt-0.5 ${
               activeIdx === filtered.length ? 'bg-accent-soft' : 'hover:bg-accent-soft/70'
             }`}
           >
@@ -276,7 +269,7 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
         ? createPortal(
             <div
               data-vm-popover-open="true"
-              className="fixed inset-0 z-[120] flex items-end vm-backdrop-strong animate-enter"
+              className="fixed inset-0 z-[120] flex items-end bg-black/50 animate-enter"
               onClick={(e) => {
                 e.stopPropagation();
                 setOpen(false);
@@ -288,7 +281,7 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
                 aria-modal="true"
                 aria-label={ariaLabel || t('cat.choose_category')}
                 onClick={(e) => e.stopPropagation()}
-                style={{ boxShadow: 'var(--vm-shadow-menu)' }}
+                style={{ boxShadow: 'var(--vm-shadow-lg)' }}
                 className="w-full max-h-[75dvh] rounded-t-2xl bg-surface-elevated border-t border-border-strong flex flex-col pb-safe overflow-hidden"
               >
                 <div className="flex items-center justify-between px-4 py-3 border-b border-border-subtle shrink-0">
@@ -320,7 +313,7 @@ export const CategoryCombobox: React.FC<CategoryComboboxProps> = ({
                 ...(pos.flipUp
                   ? { bottom: `${window.innerHeight - pos.top}px` }
                   : { top: `${pos.top}px` }),
-                boxShadow: 'var(--vm-shadow-menu)',
+                boxShadow: 'var(--vm-shadow-lg)',
                 zIndex: 120
               }}
               className="rounded-xl bg-surface-elevated border border-border-strong overflow-hidden animate-enter flex flex-col"

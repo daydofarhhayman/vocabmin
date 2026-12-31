@@ -324,10 +324,7 @@ export const coreZh = {
   'confirm.delete_def_title': '刪除此釋義',
   'confirm.delete_def_msg': '確定要刪除「{term}」的這一筆釋義嗎？',
   'confirm.clear_all_title': '清空全部單字',
-  'confirm.clear_all_msg': '確定要清空單字庫中的全部單字與進度嗎？建議先匯出 JSON 備份。',
-  'hold.hint': '長按 1.2 秒清除',
-  'hold.confirm_again': '再按一次確認',
-  'hold.aria_hint': '長按 1.2 秒確認，或以鍵盤連按兩下確認'
+  'confirm.clear_all_msg': '確定要清空單字庫中的全部單字與進度嗎？建議先匯出 JSON 備份。'
 };
 
 export const coreEn: Record<keyof typeof coreZh, string> = {
@@ -656,8 +653,5 @@ export const coreEn: Record<keyof typeof coreZh, string> = {
   'confirm.delete_def_title': 'Delete definition',
   'confirm.delete_def_msg': 'Delete this definition of "{term}"?',
   'confirm.clear_all_title': 'Clear all words',
-  'confirm.clear_all_msg': 'Remove all words and progress from your library? Exporting a JSON backup first is recommended.',
-  'hold.hint': 'Hold 1.2s to clear',
-  'hold.confirm_again': 'Press again to confirm',
-  'hold.aria_hint': 'Hold 1.2s to confirm, or press twice with keyboard'
+  'confirm.clear_all_msg': 'Remove all words and progress from your library? Exporting a JSON backup first is recommended.'
 };

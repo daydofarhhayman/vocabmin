@@ -154,7 +154,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   type="button"
                   onClick={onClearError}
                   aria-label={t('auth.close_error')}
-                  className="vm-hit-44 min-w-[32px] min-h-[32px] -mr-1.5 -mt-1.5 flex items-center justify-center rounded hover:bg-danger/15 cursor-pointer"
+                  className="min-w-[32px] min-h-[32px] -mr-1.5 -mt-1.5 flex items-center justify-center rounded hover:bg-black/10 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

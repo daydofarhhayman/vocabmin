@@ -34,7 +34,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { buildAIStudyContextStats } from '../utils/aiContext';
 import { fetchWithTimeout, isAbortError } from '../utils/aiFetch';
 import { AILoadingStatus } from './AILoadingStatus';
-import { WashiTape, HoldButton } from './ui';
+import { WashiTape } from './ui';
 import { useI18n } from '../i18n';
 
 export interface AITutorPanelProps {
@@ -489,16 +489,16 @@ export const AITutorPanel: React.FC<AITutorPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <HoldButton
-            iconOnly
-            onComplete={handleClear}
-            ariaLabel={isDocked ? t('ai.new_chat') : t('ai.fab_clear')}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleClear}
+            aria-label={isDocked ? t('ai.new_chat') : t('ai.fab_clear')}
             title={isDocked ? t('ai.new_chat') : t('ai.fab_clear')}
-            className="vm-btn-ghost vm-hit-44-y min-w-[34px] min-h-[34px]"
+            className="vm-btn-ghost min-w-[34px] min-h-[34px]"
           >
             {isDocked ? <PenSquare className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
-          </HoldButton>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -507,7 +507,7 @@ export const AITutorPanel: React.FC<AITutorPanelProps> = ({
             }}
             aria-label={t('ai.fab_expand')}
             title={t('ai.fab_expand')}
-            className="vm-btn-ghost vm-hit-44-y min-w-[34px] min-h-[34px]"
+            className="vm-btn-ghost min-w-[34px] min-h-[34px]"
           >
             <Maximize2 className="w-4 h-4" />
           </button>
@@ -755,7 +755,7 @@ export const AITutorPanel: React.FC<AITutorPanelProps> = ({
                     onClick={onOpenAdd}
                     aria-label={t('nav.add_word')}
                     title={t('nav.add_word')}
-                    className="vm-hit-44 w-7 h-7 rounded-full text-ink-secondary hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
+                    className="w-7 h-7 rounded-full text-ink-secondary hover:text-ink hover:bg-surface-hover flex items-center justify-center transition cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                   </button>

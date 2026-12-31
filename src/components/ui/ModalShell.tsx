@@ -36,7 +36,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
     <div
       className={`fixed inset-0 ${zIndexClass} flex ${
         mobileSheet ? 'items-end sm:items-center' : 'items-center'
-      } justify-center sm:p-4 ${mobileSheet ? 'p-0' : 'p-4'} vm-backdrop animate-enter`}
+      } justify-center sm:p-4 ${mobileSheet ? 'p-0' : 'p-4'} bg-black/45 animate-enter`}
       onClick={onClose}
     >
       <div
@@ -59,7 +59,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
             type="button"
             onClick={onClose}
             aria-label={closeLabel}
-            className="vm-btn-ghost vm-hit-44 min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 -mt-1.5 shrink-0"
+            className="vm-btn-ghost min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] -mr-2 -mt-1.5 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>

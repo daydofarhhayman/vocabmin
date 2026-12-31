@@ -133,7 +133,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 vm-backdrop animate-enter"
+        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
         onClick={onClose}
       >
         <div
