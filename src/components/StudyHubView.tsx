@@ -402,14 +402,14 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               <div className="inline-flex items-start gap-1.5 flex-wrap">
                 <h1 className="relative inline-block font-serif text-2xl sm:text-3xl font-medium text-ink">
                   <span>{t('study.title')}</span>
-                  <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+                  <BrushUnderline className="absolute left-0 -bottom-2.5 w-full h-2.5" />
                 </h1>
                 <BotanicalSprig
                   variant="small"
                   className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
                 />
               </div>
-              <p className="text-xs text-ink-muted mt-1.5">{t('study.subtitle')}</p>
+              <p className="text-xs text-ink-muted mt-2.5">{t('study.subtitle')}</p>
             </div>
           </div>
 
@@ -484,14 +484,14 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             <div className="inline-flex items-start gap-1.5 flex-wrap">
               <h1 className="relative inline-block font-serif text-2xl sm:text-3xl font-medium text-ink">
                 <span>{t('study.title')}</span>
-                <BrushUnderline className="absolute left-0 -bottom-1.5 w-full h-3" />
+                <BrushUnderline className="absolute left-0 -bottom-2.5 w-full h-2.5" />
               </h1>
               <BotanicalSprig
                 variant="small"
                 className="w-9 h-7 sm:w-10 sm:h-8 -mt-0.5 shrink-0 opacity-90"
               />
             </div>
-            <p className="text-xs text-ink-muted mt-1.5">{t('study.subtitle')}</p>
+            <p className="text-xs text-ink-muted mt-2.5">{t('study.subtitle')}</p>
           </div>
         </div>
 
@@ -501,7 +501,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 sm:h-6 ${dailyDecor.washiRotateClass} z-10`}
           />
           <div className="flex items-center justify-end gap-1.5 text-ink-muted">
-            <span className="font-hand text-base sm:text-lg leading-none">
+            <span className="font-hand text-base sm:text-lg leading-snug">
               {t('study.setup_note')}
             </span>
             <CurvedArrow className="w-5 h-3 shrink-0 opacity-70" />
@@ -533,7 +533,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             <select
               value={scope}
               onChange={(e) => setScope(e.target.value)}
-              className="vm-input w-full px-3 min-h-[44px] sm:min-h-[38px] text-sm cursor-pointer"
+              className="vm-input w-full pl-3 pr-8 min-h-[44px] sm:min-h-[38px] text-sm cursor-pointer"
             >
               <option value="all">{t('study.cat_all')} ({words.length})</option>
               <option value={STARRED_SCOPE}>{t('study.cat_starred')}</option>
@@ -584,7 +584,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               <select
                 value={limit}
                 onChange={(e) => handleLimitChange(Number(e.target.value))}
-                className="vm-input px-2.5 min-h-[40px] sm:min-h-[34px] text-xs cursor-pointer"
+                className="vm-input pl-2.5 pr-8 min-h-[40px] sm:min-h-[34px] text-xs cursor-pointer"
               >
                 {[10, 20, 30, 50, 100].map((n) => (
                   <option key={n} value={n}>{t('settings.limit_count', { count: n })}</option>
@@ -599,7 +599,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2 sm:col-span-2">
-              <div>
+              <div className="min-w-0">
                 <span className="text-xs font-medium text-ink-secondary">{t('study.auto_advance')}</span>
                 <span className="text-[11px] text-ink-muted ml-2">({t('study.auto_advance_note')})</span>
               </div>
@@ -661,8 +661,8 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
           </div>
           <div className="space-y-1">
             <h2 className="font-serif text-2xl font-medium text-ink">{t('study.summary_title')}</h2>
-            <p className="text-xs text-ink-muted">{scopeLabel}</p>
-            <p className="font-hand text-lg text-ink-secondary">{t('nav.keep_going')}</p>
+            <p className="text-xs text-ink-muted break-words">{scopeLabel}</p>
+            <p className="font-hand text-lg text-ink-secondary leading-snug">{t('nav.keep_going')}</p>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
@@ -685,9 +685,9 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleStartSession(wrongWords)}
-                className="vm-btn-primary min-h-[48px] sm:min-h-[40px] text-sm"
+                className="vm-btn-primary px-4 py-2 text-center min-h-[48px] sm:min-h-[40px] text-sm"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="w-4 h-4 shrink-0" />
                 <span>{t('study.retry_wrong', { count: wrongWords.length })}</span>
               </button>
             )}
@@ -695,7 +695,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateToListCategory(scope)}
-                className="vm-btn-secondary min-h-[44px] sm:min-h-[38px] text-sm"
+                className="vm-btn-secondary px-4 py-2 text-center break-words leading-snug min-h-[44px] sm:min-h-[38px] text-sm"
               >
                 {t('study.back_to_cat', { cat: scopeLabel })}
               </button>
@@ -703,7 +703,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             <button
               type="button"
               onClick={() => setPhase('setup')}
-              className="vm-btn-ghost min-h-[44px] sm:min-h-[36px] text-sm"
+              className="vm-btn-ghost px-4 py-2 text-center min-h-[44px] sm:min-h-[36px] text-sm"
             >
               {t('study.back_to_setup')}
             </button>
@@ -722,21 +722,21 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
   return (
     <div className="w-full max-w-2xl mx-auto space-y-4 py-2">
       {/* Top Progress Bar */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-1.5 sm:gap-3">
         <button
           type="button"
           onClick={() => setPhase('setup')}
-          className="vm-btn-ghost min-h-[40px] sm:min-h-[32px] px-2 text-xs"
+          className="vm-btn-ghost shrink-0 whitespace-nowrap min-h-[40px] sm:min-h-[32px] px-2 text-xs"
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
           <span>{t('study.exit')}</span>
         </button>
 
-        <span className="text-xs font-medium text-ink-muted tabular-nums">
+        <span className="text-xs font-medium text-ink-muted tabular-nums shrink-0 whitespace-nowrap">
           {t('study.progress', { cur: currentIdx + 1, total: questions.length })}
         </span>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {(settings.showTimerInReview ?? true) && (
             <span className="text-xs font-mono tabular-nums text-ink-muted px-2 py-0.5 rounded bg-surface-subtle border border-border-subtle">
               {elapsedSec}s
@@ -766,10 +766,12 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
       <div className="vm-journal-card p-5 sm:p-7 space-y-6">
         {/* Prompt Header */}
         <div className="text-center space-y-2">
-          <div className="flex items-center justify-center gap-2">
-            <Badge tone="neutral">{currentQ.word.pos}</Badge>
+          <div className="flex flex-wrap items-center justify-center gap-2 max-w-full">
+            <Badge tone="neutral" className="shrink-0">{currentQ.word.pos}</Badge>
             {currentQ.word.category && currentQ.word.category !== '未分類' && (
-              <Badge tone="accent">{currentQ.word.category}</Badge>
+              <Badge tone="accent" className="max-w-full min-w-0">
+                <span className="truncate">{currentQ.word.category}</span>
+              </Badge>
             )}
           </div>
 
@@ -784,37 +786,37 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 <span>{t('study.play_audio')}</span>
               </button>
               {answered && (
-                <h2 className="font-serif text-2xl font-semibold tracking-[-0.015em] text-ink mt-3">{currentQ.word.term}</h2>
+                <h2 className="font-serif text-2xl font-semibold tracking-[-0.015em] text-ink mt-3 max-w-full break-words [overflow-wrap:anywhere] leading-snug">{currentQ.word.term}</h2>
               )}
             </div>
           ) : mode === 'cloze' ? (
             <div className="space-y-2">
-              <p className="text-base font-medium text-ink leading-relaxed">
+              <p className="text-base font-medium text-ink leading-relaxed break-words [overflow-wrap:anywhere]">
                 {currentDefDisplay}
               </p>
               {currentQ.clozeSentence && (
-                <p className="text-sm text-ink-secondary leading-relaxed">
+                <p className="text-sm text-ink-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
                   {currentQ.clozeSentence}
                 </p>
               )}
             </div>
           ) : (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-center gap-2">
-                <h2 className="font-serif text-3xl font-semibold tracking-[-0.015em] text-ink break-words">
+              <div className="flex items-center justify-center gap-1.5 sm:gap-2 max-w-full">
+                <h2 className="font-serif text-2xl sm:text-3xl font-semibold tracking-[-0.015em] text-ink min-w-0 max-w-full break-words [overflow-wrap:anywhere] leading-snug">
                   {currentQ.word.term}
                 </h2>
                 <button
                   type="button"
                   onClick={() => speakWithSettings(currentQ.word.term, settings)}
                   aria-label={t('study.play_audio')}
-                  className="vm-btn-ghost min-w-[44px] min-h-[44px]"
+                  className="vm-btn-ghost shrink-0 min-w-[44px] min-h-[44px]"
                 >
                   <Volume2 className="w-4 h-4" />
                 </button>
               </div>
               {currentQ.word.phonetic && (
-                <p className="text-sm font-mono text-ink-muted">{currentQ.word.phonetic}</p>
+                <p className="text-sm font-mono text-ink-muted break-words [overflow-wrap:anywhere]">{currentQ.word.phonetic}</p>
               )}
             </div>
           )}
@@ -834,37 +836,37 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
             ) : (
               <div className="space-y-4 animate-enter">
                 <div className="p-4 rounded-xl bg-surface-subtle border border-border-subtle space-y-2 text-center">
-                  <p className="text-base font-semibold text-ink">{currentDefDisplay}</p>
+                  <p className="text-base font-semibold text-ink break-words [overflow-wrap:anywhere]">{currentDefDisplay}</p>
                   {currentQ.word.ex && (
-                    <p className="text-xs text-ink-secondary leading-relaxed">{currentQ.word.ex}</p>
+                    <p className="text-xs text-ink-secondary leading-relaxed break-words [overflow-wrap:anywhere]">{currentQ.word.ex}</p>
                   )}
                 </div>
                 <div className="grid grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => { applyAnswer(false, 1); handleNext(); }}
-                    className="vm-btn-danger min-h-[48px] text-xs"
+                    className="vm-btn-danger px-1 min-h-[48px] text-xs"
                   >
                     {t('study.rate_again')}
                   </button>
                   <button
                     type="button"
                     onClick={() => { applyAnswer(true, 3); handleNext(); }}
-                    className="vm-btn-secondary min-h-[48px] text-xs"
+                    className="vm-btn-secondary px-1 min-h-[48px] text-xs"
                   >
                     {t('study.rate_hard')}
                   </button>
                   <button
                     type="button"
                     onClick={() => { applyAnswer(true, 4); handleNext(); }}
-                    className="vm-btn-secondary min-h-[48px] text-xs border-accent/50 text-accent-text"
+                    className="vm-btn-secondary px-1 min-h-[48px] text-xs border-accent/50 text-accent-text"
                   >
                     {t('study.rate_good')}
                   </button>
                   <button
                     type="button"
                     onClick={() => { applyAnswer(true, 5); handleNext(); }}
-                    className="vm-btn-primary min-h-[48px] text-xs"
+                    className="vm-btn-primary px-1 min-h-[48px] text-xs"
                   >
                     {t('study.rate_easy')}
                   </button>
@@ -911,7 +913,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                   onClick={() => handleSelectOption(idx)}
                   className={`w-full min-h-[48px] px-4 py-3 rounded-xl border text-left text-sm flex items-center justify-between gap-3 transition cursor-pointer disabled:cursor-default ${style}`}
                 >
-                  <span className="break-words leading-snug">{optText}</span>
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-snug">{optText}</span>
                   {answered && isRight && <CheckCircle2 className="w-4 h-4 shrink-0" />}
                   {answered && isPicked && !isCorrect && <XCircle className="w-4 h-4 shrink-0" />}
                 </button>
@@ -936,19 +938,19 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
                 <Badge tone="neutral">{speedTag(elapsedSec)}</Badge>
               )}
               {alsoValidDef && (
-                <span className="text-xs opacity-90">{t('study.also_valid', { def: alsoValidDef })}</span>
+                <span className="text-xs opacity-90 break-words [overflow-wrap:anywhere]">{t('study.also_valid', { def: alsoValidDef })}</span>
               )}
             </div>
 
             {!isCorrect && (
-              <p className="text-xs sm:text-sm text-ink-secondary">
+              <p className="text-xs sm:text-sm text-ink-secondary break-words [overflow-wrap:anywhere]">
                 {mode === 'cloze' ? `${currentQ.word.term} — ` : ''}
                 {t('study.correct_answer', { def: currentDefDisplay })}
               </p>
             )}
 
             {currentQ.word.ex && (
-              <blockquote className="pl-3 border-l-2 border-border-strong text-xs sm:text-sm text-ink-secondary leading-relaxed">
+              <blockquote className="pl-3 border-l-2 border-border-strong text-xs sm:text-sm text-ink-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
                 {currentQ.word.ex}
               </blockquote>
             )}

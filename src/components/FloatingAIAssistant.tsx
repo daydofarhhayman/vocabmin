@@ -74,7 +74,9 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className={`fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 flex items-center justify-center w-12 h-12 rounded-full bg-surface-elevated border border-border-strong text-ink hover:bg-surface-hover transition cursor-pointer ${
+          className={`fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 ${
+            currentTab === 'review' || currentTab === 'quiz' ? 'hidden lg:flex' : 'flex'
+          } items-center justify-center w-12 h-12 rounded-full bg-surface-elevated border border-border-strong text-ink hover:bg-surface-hover transition cursor-pointer ${
             hideDesktopDockedTrigger ? 'xl:hidden' : ''
           } ${isScrolling ? 'opacity-55 lg:opacity-100' : 'opacity-100'}`}
           style={{ boxShadow: 'var(--vm-shadow-md)' }}
