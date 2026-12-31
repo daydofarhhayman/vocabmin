@@ -2601,7 +2601,7 @@ export default function App() {
           role="status"
           aria-live="polite"
           className="fixed top-16 left-1/2 -translate-x-1/2 lg:top-auto lg:left-auto lg:translate-x-0 lg:bottom-24 lg:right-6 z-[85] max-w-[92vw] sm:max-w-md bg-surface-elevated border border-border-strong text-ink px-4 py-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-2 animate-enter pointer-events-none"
-          style={{ boxShadow: 'var(--vm-shadow-md)' }}
+          style={{ boxShadow: 'var(--vm-shadow-menu)' }}
         >
           <span className="truncate">{toastMsg}</span>
         </div>

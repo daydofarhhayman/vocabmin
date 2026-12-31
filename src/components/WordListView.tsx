@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -30,6 +30,7 @@ import {
   executeSafeCategoryMerge
 } from '../utils/categoryHelpers';
 import { getDailyPageDecor } from '../utils/dailyTheme';
+import { computeFloatingMenuPosition } from '../utils/floatingPosition';
 import { CategoryCombobox } from './CategoryCombobox';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { WordDetailModal } from './WordDetailModal';
@@ -38,6 +39,7 @@ import {
   EmptyState,
   WashiTape,
   BrushUnderline,
+  SegmentedControl,
   BotanicalSprig,
   DailyMarginalia,
   CurvedArrow
@@ -137,6 +139,70 @@ export const WordListView: React.FC<WordListViewProps> = ({
   const [hideEmptyCats, setHideEmptyCats] = useState(true);
   const [mobileCatSheetOpen, setMobileCatSheetOpen] = useState(false);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const mobileFilterBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileFilterPopoverRef = useRef<HTMLDivElement>(null);
+  const [mobileFilterPos, setMobileFilterPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    flipUp: boolean;
+    maxHeight: number;
+  } | null>(null);
+
+  const updateMobileFilterPos = useCallback(() => {
+    const el = mobileFilterBtnRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const next = computeFloatingMenuPosition({
+      anchor: rect,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      menuWidth: 256,
+      align: 'left',
+      gap: 6,
+      padding: 12,
+      topSafeInset: 16,
+      bottomSafeInset: 72,
+      minSpaceBeforeFlip: 210,
+      preferredMaxHeight: 320,
+      minMaxHeight: 160
+    });
+    setMobileFilterPos(next);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileFilterOpen) {
+      setMobileFilterPos(null);
+      return;
+    }
+    updateMobileFilterPos();
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        mobileFilterBtnRef.current?.contains(target) ||
+        mobileFilterPopoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setMobileFilterOpen(false);
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileFilterOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEsc);
+    window.addEventListener('scroll', updateMobileFilterPos, true);
+    window.addEventListener('resize', updateMobileFilterPos);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEsc);
+      window.removeEventListener('scroll', updateMobileFilterPos, true);
+      window.removeEventListener('resize', updateMobileFilterPos);
+    };
+  }, [mobileFilterOpen, updateMobileFilterPos]);
   const mobileSheetRef = useRef<HTMLDivElement>(null);
   const mobileFilterRef = useRef<HTMLDivElement>(null);
   useDialogA11y(mobileCatSheetOpen, () => setMobileCatSheetOpen(false), mobileSheetRef);
@@ -426,7 +492,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
             }}
             aria-label={t('cat.manage')}
             title={t('cat.manage')}
-            className="vm-btn-ghost min-w-[28px] min-h-[28px]"
+            className="vm-btn-ghost vm-hit-44 min-w-[28px] min-h-[28px]"
           >
             <FolderCog className="w-3.5 h-3.5" />
           </button>
@@ -613,7 +679,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
         {words.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-end gap-1.5 px-0.5 text-ink-muted">
-            <span className="font-hand text-base sm:text-lg leading-none">
+            <span className="font-hand text-base sm:text-lg leading-snug">
               {t('list.collection_note')}
             </span>
             <CurvedArrow className="w-5 h-3 shrink-0 opacity-70" />
@@ -651,6 +717,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
           <div className="flex sm:hidden items-center gap-2">
             <div ref={mobileFilterRef} className="relative">
               <button
+                ref={mobileFilterBtnRef}
                 type="button"
                 aria-expanded={mobileFilterOpen}
                 onClick={() => setMobileFilterOpen((v) => !v)}
@@ -667,58 +734,72 @@ export const WordListView: React.FC<WordListViewProps> = ({
                 )}
               </button>
 
-              {mobileFilterOpen && (
-                <div
-                  data-vm-popover-open="true"
-                  className="absolute left-0 top-full mt-1.5 w-64 p-3 rounded-xl bg-surface-elevated border border-border-strong z-30 space-y-3 animate-enter"
-                  style={{ boxShadow: 'var(--vm-shadow-lg)' }}
-                >
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-ink-muted">{t('list.pos_all')}</label>
-                    <select
-                      aria-label={t('list.pos_all')}
-                      value={posFilter}
-                      onChange={(e) => setPosFilter(e.target.value)}
-                      className="vm-input w-full px-2.5 text-xs cursor-pointer"
-                    >
-                      <option value="all">{t('list.pos_all')}</option>
-                      {['n.', 'v.', 'adj.', 'adv.', 'phr.', 'other'].map((p) => (
-                        <option key={p} value={p}>{p}</option>
-                      ))}
-                    </select>
-                  </div>
+              {mobileFilterOpen &&
+                mobileFilterPos &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={mobileFilterPopoverRef}
+                    data-vm-popover-open="true"
+                    className="p-3 rounded-xl bg-surface-elevated border border-border-strong z-[90] space-y-3 animate-enter overflow-y-auto vm-scrollbar"
+                    style={{
+                      position: 'fixed',
+                      left: `${mobileFilterPos.left}px`,
+                      width: `${mobileFilterPos.width}px`,
+                      maxHeight: `${mobileFilterPos.maxHeight}px`,
+                      ...(mobileFilterPos.flipUp
+                        ? { bottom: `${window.innerHeight - mobileFilterPos.top}px` }
+                        : { top: `${mobileFilterPos.top}px` }),
+                      boxShadow: 'var(--vm-shadow-menu)'
+                    }}
+                  >
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-ink-muted">{t('list.pos_all')}</label>
+                      <select
+                        aria-label={t('list.pos_all')}
+                        value={posFilter}
+                        onChange={(e) => setPosFilter(e.target.value)}
+                        className="vm-input w-full px-2.5 text-xs cursor-pointer"
+                      >
+                        <option value="all">{t('list.pos_all')}</option>
+                        {['n.', 'v.', 'adj.', 'adv.', 'phr.', 'other'].map((p) => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-ink-muted">{t('list.level_all')}</label>
-                    <select
-                      aria-label={t('list.level_all')}
-                      value={levelFilter}
-                      onChange={(e) => setLevelFilter(e.target.value)}
-                      className="vm-input w-full px-2.5 text-xs cursor-pointer"
-                    >
-                      <option value="all">{t('list.level_all')}</option>
-                      <option value="0">{t('level.0')}</option>
-                      <option value="1">{t('level.1')}</option>
-                      <option value="2">{t('level.2')}</option>
-                      <option value="3">{t('level.3')}</option>
-                    </select>
-                  </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-ink-muted">{t('list.level_all')}</label>
+                      <select
+                        aria-label={t('list.level_all')}
+                        value={levelFilter}
+                        onChange={(e) => setLevelFilter(e.target.value)}
+                        className="vm-input w-full px-2.5 text-xs cursor-pointer"
+                      >
+                        <option value="all">{t('list.level_all')}</option>
+                        <option value="0">{t('level.0')}</option>
+                        <option value="1">{t('level.1')}</option>
+                        <option value="2">{t('level.2')}</option>
+                        <option value="3">{t('level.3')}</option>
+                      </select>
+                    </div>
 
-                  {activeFilterCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPosFilter('all');
-                        setLevelFilter('all');
-                        setMobileFilterOpen(false);
-                      }}
-                      className="vm-btn-ghost w-full min-h-[36px] text-xs text-accent-text"
-                    >
-                      {t('list.filters_clear')}
-                    </button>
-                  )}
-                </div>
-              )}
+                    {activeFilterCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPosFilter('all');
+                          setLevelFilter('all');
+                          setMobileFilterOpen(false);
+                        }}
+                        className="vm-btn-ghost w-full min-h-[36px] text-xs text-accent-text"
+                      >
+                        {t('list.filters_clear')}
+                      </button>
+                    )}
+                  </div>,
+                  document.body
+                )}
             </div>
 
             <select
@@ -772,30 +853,26 @@ export const WordListView: React.FC<WordListViewProps> = ({
             <option value="levelDesc">{t('list.sort_level_desc')}</option>
           </select>
 
-          <div className="hidden sm:inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ listViewMode: 'grid' })}
-              aria-label={t('list.view_grid')}
-              title={t('list.view_grid')}
-              className={`min-w-[30px] min-h-[30px] flex items-center justify-center rounded-[6px] transition cursor-pointer ${
-                settings.listViewMode === 'grid' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ listViewMode: 'list' })}
-              aria-label={t('list.view_list')}
-              title={t('list.view_list')}
-              className={`min-w-[30px] min-h-[30px] flex items-center justify-center rounded-[6px] transition cursor-pointer ${
-                settings.listViewMode === 'list' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              <ListIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <SegmentedControl
+            ariaLabel={t('list.view_grid')}
+            value={settings.listViewMode === 'list' ? 'list' : 'grid'}
+            className="hidden sm:inline-flex shrink-0"
+            options={[
+              {
+                value: 'grid',
+                label: <LayoutGrid className="w-3.5 h-3.5" />,
+                ariaLabel: t('list.view_grid'),
+                title: t('list.view_grid')
+              },
+              {
+                value: 'list',
+                label: <ListIcon className="w-3.5 h-3.5" />,
+                ariaLabel: t('list.view_list'),
+                title: t('list.view_list')
+              }
+            ]}
+            onChange={(v) => onUpdateSettings({ listViewMode: v as 'grid' | 'list' })}
+          />
 
           <button
             type="button"
@@ -1118,8 +1195,12 @@ export const WordListView: React.FC<WordListViewProps> = ({
       {/* Floating Batch Action Bar (hides Floating AI automatically via onBatchBarChange!) */}
       {isBatchMode && selectedTerms.size > 0 && (
         <div
-          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[94vw] px-3.5 py-2.5 rounded-xl bg-surface-elevated border border-border-strong flex flex-wrap items-center gap-2.5 animate-enter"
-          style={{ boxShadow: 'var(--vm-shadow-lg)' }}
+          className="vm-concentric fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[94vw] px-3 bg-surface-elevated border border-border-strong flex flex-wrap items-center gap-2.5 animate-enter"
+          style={{
+            '--vm-r-inner': '8px',
+            '--vm-pad': '8px',
+            boxShadow: 'var(--vm-shadow-menu)'
+          } as React.CSSProperties}
         >
           <span className="text-xs font-semibold text-ink tabular-nums px-1">
             {t('list.batch_selected', { count: selectedTerms.size })}
@@ -1144,7 +1225,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
                   setIsBatchMode(false);
                 })
               }
-              className="vm-btn-danger min-h-[40px] sm:min-h-[34px] px-3 text-xs"
+              className="vm-btn-danger vm-concentric-inner min-h-[40px] sm:min-h-[34px] px-3 text-xs"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>{t('common.delete')}</span>
@@ -1158,7 +1239,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[100] lg:hidden flex items-end bg-black/55 animate-enter"
+            className="fixed inset-0 z-[100] lg:hidden flex items-end vm-backdrop-strong animate-enter"
             onClick={() => setMobileCatSheetOpen(false)}
           >
             <div
@@ -1169,7 +1250,7 @@ export const WordListView: React.FC<WordListViewProps> = ({
               aria-label={t('cat.choose_category')}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-h-[80dvh] rounded-t-2xl bg-surface-elevated border-t border-border-strong flex flex-col pb-safe focus:outline-none"
-              style={{ boxShadow: 'var(--vm-shadow-lg)' }}
+              style={{ boxShadow: 'var(--vm-shadow-menu)' }}
             >
               <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-subtle">
                 <span className="text-sm font-semibold text-ink">{t('cat.choose_category')}</span>

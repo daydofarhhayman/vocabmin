@@ -16,7 +16,7 @@ import { useI18n } from '../i18n';
 import { computeProgressOverview, getActivityTrend } from '../utils/progressStats';
 import { getCategoryColor } from '../utils/categoryHelpers';
 import { getDailyPageDecor } from '../utils/dailyTheme';
-import { SproutIcon, WashiTape, BrushUnderline, BotanicalSprig } from './ui';
+import { SproutIcon, WashiTape, BrushUnderline, BotanicalSprig, SegmentedControl } from './ui';
 
 interface ProgressViewProps {
   words: Word[];
@@ -261,25 +261,19 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             </p>
           </div>
 
-          <div className="inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle shrink-0">
-            {([14, 30] as const).map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => {
-                  setRangeDays(d);
-                  setSelectedDayIdx(null);
-                }}
-                className={`px-3 min-h-[36px] sm:min-h-[30px] rounded-md text-xs font-medium transition cursor-pointer ${
-                  rangeDays === d
-                    ? 'bg-surface-elevated text-ink shadow-xs font-semibold'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                {d === 14 ? t('progress.trend_14') : t('progress.trend_30')}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel={t('progress.trend_title')}
+            value={String(rangeDays) as '14' | '30'}
+            className="shrink-0"
+            options={[
+              { value: '14', label: t('progress.trend_14') },
+              { value: '30', label: t('progress.trend_30') }
+            ]}
+            onChange={(v) => {
+              setRangeDays(v === '14' ? 14 : 30);
+              setSelectedDayIdx(null);
+            }}
+          />
         </div>
 
         {/* Inline SVG Stacked Bar Chart */}

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
   Search,
   Plus,
@@ -31,6 +31,7 @@ import {
   DAILY_NOTEBOOK_QUOTES,
   getDailyHomeTheme
 } from '../utils/dailyTheme';
+import { computeFloatingMenuPosition } from '../utils/floatingPosition';
 import {
   Badge,
   EmptyState,
@@ -90,6 +91,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [createdStarterCat, setCreatedStarterCat] = useState<string | null>(null);
   const [quoteOffset, setQuoteOffset] = useState(0);
   const [todayDateStr, setTodayDateStr] = useState(() => getLocalDateString());
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+  const [searchDropdownPos, setSearchDropdownPos] = useState<{ flipUp: boolean; maxHeight: number }>({
+    flipUp: false,
+    maxHeight: 280
+  });
+
+  const updateSearchDropdownPos = useCallback(() => {
+    const el = searchWrapRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const bottomInset = window.innerWidth < 1024 ? 72 : 16;
+    const next = computeFloatingMenuPosition({
+      anchor: rect,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      menuWidth: rect.width,
+      bottomSafeInset: bottomInset,
+      minSpaceBeforeFlip: 180,
+      preferredMaxHeight: 320,
+      minMaxHeight: 140
+    });
+    setSearchDropdownPos({ flipUp: next.flipUp, maxHeight: next.maxHeight });
+  }, []);
+
+  useEffect(() => {
+    if (!query.trim()) return;
+    updateSearchDropdownPos();
+    window.addEventListener('scroll', updateSearchDropdownPos, true);
+    window.addEventListener('resize', updateSearchDropdownPos);
+    return () => {
+      window.removeEventListener('scroll', updateSearchDropdownPos, true);
+      window.removeEventListener('resize', updateSearchDropdownPos);
+    };
+  }, [query, updateSearchDropdownPos]);
 
   React.useEffect(() => {
     const syncDate = () => {
@@ -377,10 +412,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* ── Search Bar with Embedded Terracotta Look up Button + Try Chips ── */}
       <section className="space-y-2.5">
-        <div className="relative">
+        <div ref={searchWrapRef} className="relative">
           <form
             onSubmit={handleSearchSubmit}
-            className="flex items-center gap-2 rounded-2xl bg-surface-elevated border border-border-strong/65 p-1.5 pl-4 shadow-sm focus-within:border-accent transition"
+            style={{ '--vm-r-inner': '10px', '--vm-pad': '6px' } as React.CSSProperties}
+            className="vm-concentric flex items-center gap-2 bg-surface-elevated border border-border-strong/65 pl-4 shadow-sm focus-within:border-accent transition"
           >
             <Search className="w-4 h-4 text-ink-muted shrink-0 pointer-events-none" />
             <input
@@ -398,7 +434,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </kbd>
             <button
               type="submit"
-              className="vm-btn-primary rounded-xl min-h-[38px] px-4 text-[13px] shrink-0 whitespace-nowrap"
+              className="vm-btn-primary vm-concentric-inner min-h-[38px] px-4 text-[13px] shrink-0 whitespace-nowrap"
             >
               <span>{t('home.look_up')}</span>
               <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -408,8 +444,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {/* Search dropdown */}
           {query.trim() && (
             <div
-              className="absolute left-0 right-0 mt-1.5 rounded-xl bg-surface-elevated border border-border-subtle z-30 overflow-hidden animate-enter"
-              style={{ boxShadow: 'var(--vm-shadow-md)' }}
+              className={`absolute left-0 right-0 rounded-xl bg-surface-elevated border border-border-subtle z-30 overflow-y-auto vm-scrollbar animate-enter ${
+                searchDropdownPos.flipUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+              }`}
+              style={{
+                boxShadow: 'var(--vm-shadow-menu)',
+                maxHeight: `${searchDropdownPos.maxHeight}px`
+              }}
             >
               {searchMatches.length > 0 && (
                 <div className="divide-y divide-border-subtle">
@@ -690,7 +731,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={() => setQuoteOffset((i) => (i + 1) % DAILY_NOTEBOOK_QUOTES.length)}
             aria-label={t('home.next_quote')}
             title={t('home.next_quote')}
-            className="absolute top-3.5 right-3.5 p-1 rounded-full hover:bg-surface-hover/60 transition cursor-pointer"
+            className="vm-hit-44 absolute top-3.5 right-3.5 p-1 rounded-full hover:bg-surface-hover/60 transition cursor-pointer"
           >
             <HandDrawnHeart className="w-6 h-6" />
           </button>
@@ -711,7 +752,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 pt-4">
-            <span className="font-hand text-[19px] text-ink-secondary leading-none">
+            <span className="font-hand text-[19px] text-ink-secondary leading-snug">
               {lang === 'en' ? activeHandNote.en : activeHandNote.zh}
             </span>
             <CurvedArrow className="w-7 h-4 shrink-0" />

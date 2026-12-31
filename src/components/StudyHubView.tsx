@@ -28,6 +28,7 @@ import {
   Badge,
   EmptyState,
   Switch,
+  SegmentedControl,
   WashiTape,
   BrushUnderline,
   BotanicalSprig,
@@ -495,35 +496,35 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
           </div>
         </div>
 
-        <div className="vm-journal-card relative pt-7 p-5 sm:p-6 space-y-5 overflow-visible">
+        <div className="vm-journal-card relative pt-8 p-5 sm:p-6 space-y-5 overflow-visible">
           <WashiTape
             variant={dailyDecor.washiVariant}
             className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-20 sm:w-24 h-5 sm:h-6 ${dailyDecor.washiRotateClass} z-10`}
           />
-          <div className="flex items-center justify-end gap-1.5 -mt-2 -mb-2 text-ink-muted">
-            <span className="font-hand text-base sm:text-lg leading-none">
+          <div className="flex items-center justify-end gap-1.5 text-ink-muted">
+            <span className="font-hand text-base sm:text-lg leading-snug">
               {t('study.setup_note')}
             </span>
             <CurvedArrow className="w-5 h-3 shrink-0 opacity-70" />
           </div>
           {/* Mode selector */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {modeOptions.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMode(m.id)}
-                className={`flex flex-col items-center justify-center gap-1.5 min-h-[68px] rounded-xl border text-xs font-medium transition cursor-pointer ${
-                  mode === m.id
-                    ? 'bg-accent-soft border-accent text-accent-text'
-                    : 'bg-surface border-border-subtle text-ink-secondary hover:bg-surface-hover'
-                }`}
-              >
-                {m.icon}
-                <span>{m.label}</span>
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel={t('study.title')}
+            value={mode}
+            layout="grid-2-4"
+            size="card"
+            variant="accent"
+            options={modeOptions.map((m) => ({
+              value: m.id,
+              label: (
+                <>
+                  {m.icon}
+                  <span>{m.label}</span>
+                </>
+              )
+            }))}
+            onChange={(v) => setMode(v as StudyMode)}
+          />
 
           {/* Scope selector */}
           <div className="space-y-1.5">
@@ -763,6 +764,136 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
       </div>
 
       {/* Question Card */}
+      {mode === 'flashcard' ? (
+        <div className="space-y-4">
+          <div className="perspective-1000">
+            <div
+              className={`vm-flip-grid vm-flip-inner ${flashcardRevealed ? 'is-flipped' : ''}`}
+            >
+              {/* Front Face */}
+              <div
+                aria-hidden={flashcardRevealed}
+                inert={flashcardRevealed || undefined}
+                onClick={() => setFlashcardRevealed(true)}
+                className="vm-flip-face vm-flip-face-front vm-journal-card p-5 sm:p-7 flex flex-col items-center justify-center text-center gap-5 min-h-[240px] cursor-pointer select-none"
+              >
+                <div className="flex items-center justify-center gap-2">
+                  <Badge tone="neutral">{currentQ.word.pos}</Badge>
+                  {currentQ.word.category && currentQ.word.category !== '未分類' && (
+                    <Badge tone="accent">{currentQ.word.category}</Badge>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <h2 className="font-serif text-3xl font-semibold tracking-[-0.015em] text-ink break-words">
+                      {currentQ.word.term}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        speakWithSettings(currentQ.word.term, settings);
+                      }}
+                      aria-label={t('study.play_audio')}
+                      className="vm-btn-ghost vm-hit-44 min-w-[40px] min-h-[40px]"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {currentQ.word.phonetic && (
+                    <p className="text-sm font-mono text-ink-muted">{currentQ.word.phonetic}</p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFlashcardRevealed(true);
+                  }}
+                  className="vm-btn-secondary w-full max-w-xs min-h-[48px] text-sm"
+                >
+                  {t('study.reveal_answer')}
+                </button>
+              </div>
+
+              {/* Back Face */}
+              <div
+                aria-hidden={!flashcardRevealed}
+                inert={!flashcardRevealed || undefined}
+                onClick={() => setFlashcardRevealed(false)}
+                className="vm-flip-face vm-flip-face-back rotate-y-180 vm-journal-card p-5 sm:p-7 flex flex-col items-center justify-center text-center gap-4 min-h-[240px] cursor-pointer select-none"
+              >
+                <div className="flex items-center justify-center gap-2">
+                  <Badge tone="neutral">{currentQ.word.pos}</Badge>
+                  <span className="font-serif text-lg font-medium text-ink-secondary">
+                    {currentQ.word.term}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      speakWithSettings(currentQ.word.term, settings);
+                    }}
+                    aria-label={t('study.play_audio')}
+                    className="vm-btn-ghost vm-hit-44 min-w-[36px] min-h-[36px]"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="w-full p-4 rounded-xl bg-surface-subtle border border-border-subtle space-y-2 text-center">
+                  <p className="text-lg font-semibold text-ink">{currentDefDisplay}</p>
+                  {currentQ.word.defEn && lang !== 'en' && (
+                    <p className="text-xs text-ink-muted italic">{currentQ.word.defEn}</p>
+                  )}
+                  {currentQ.word.ex && (
+                    <p className="text-xs text-ink-secondary leading-relaxed pt-1">
+                      {currentQ.word.ex}
+                    </p>
+                  )}
+                </div>
+
+                <span className="text-[11px] text-ink-muted">{t('reader.fc_flip_back')}</span>
+              </div>
+            </div>
+          </div>
+
+          {flashcardRevealed && (
+            <div className="grid grid-cols-4 gap-2 animate-enter">
+              <button
+                type="button"
+                onClick={() => { applyAnswer(false, 1); handleNext(); }}
+                className="vm-btn-danger min-h-[48px] text-xs"
+              >
+                {t('study.rate_again')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { applyAnswer(true, 3); handleNext(); }}
+                className="vm-btn-secondary min-h-[48px] text-xs"
+              >
+                {t('study.rate_hard')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { applyAnswer(true, 4); handleNext(); }}
+                className="vm-btn-secondary min-h-[48px] text-xs border-accent/50 text-accent-text"
+              >
+                {t('study.rate_good')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { applyAnswer(true, 5); handleNext(); }}
+                className="vm-btn-primary min-h-[48px] text-xs"
+              >
+                {t('study.rate_easy')}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="vm-journal-card p-5 sm:p-7 space-y-6">
         {/* Prompt Header */}
         <div className="text-center space-y-2">
@@ -821,58 +952,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
         </div>
 
         {/* Answer Area */}
-        {mode === 'flashcard' ? (
-          <div className="space-y-4">
-            {!flashcardRevealed ? (
-              <button
-                type="button"
-                onClick={() => setFlashcardRevealed(true)}
-                className="vm-btn-secondary w-full min-h-[56px] text-sm"
-              >
-                {t('study.reveal_answer')}
-              </button>
-            ) : (
-              <div className="space-y-4 animate-enter">
-                <div className="p-4 rounded-xl bg-surface-subtle border border-border-subtle space-y-2 text-center">
-                  <p className="text-base font-semibold text-ink">{currentDefDisplay}</p>
-                  {currentQ.word.ex && (
-                    <p className="text-xs text-ink-secondary leading-relaxed">{currentQ.word.ex}</p>
-                  )}
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { applyAnswer(false, 1); handleNext(); }}
-                    className="vm-btn-danger min-h-[48px] text-xs"
-                  >
-                    {t('study.rate_again')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { applyAnswer(true, 3); handleNext(); }}
-                    className="vm-btn-secondary min-h-[48px] text-xs"
-                  >
-                    {t('study.rate_hard')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { applyAnswer(true, 4); handleNext(); }}
-                    className="vm-btn-secondary min-h-[48px] text-xs border-accent/50 text-accent-text"
-                  >
-                    {t('study.rate_good')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { applyAnswer(true, 5); handleNext(); }}
-                    className="vm-btn-primary min-h-[48px] text-xs"
-                  >
-                    {t('study.rate_easy')}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : mode === 'cloze' ? (
+        {mode === 'cloze' ? (
           <form onSubmit={handleSubmitSpelling} className="space-y-3">
             <div className="flex gap-2">
               <input
@@ -921,7 +1001,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
         )}
 
         {/* Answer Feedback Banner */}
-        {answered && mode !== 'flashcard' && (
+        {answered && (
           <div className="space-y-3 pt-2 border-t border-border-subtle animate-enter">
             <div
               className={`p-3 rounded-lg text-xs sm:text-sm flex flex-wrap items-center gap-2 ${
@@ -964,6 +1044,7 @@ export const StudyHubView: React.FC<StudyHubViewProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Article,
   ArticleKeyWord,
@@ -59,8 +59,9 @@ import {
 import confetti from 'canvas-confetti';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { AILoadingStatus } from './AILoadingStatus';
-import { WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia, CurvedArrow } from './ui';
+import { WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia, CurvedArrow, SegmentedControl } from './ui';
 import { getDailyPageDecor } from '../utils/dailyTheme';
+import { computeSelectionTooltipPosition, type FloatingRect } from '../utils/floatingPosition';
 import { useI18n } from '../i18n';
 import { DEFAULT_ARTICLE_EN_META } from '../utils/defaultArticles';
 
@@ -312,7 +313,9 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
   // Selected Text Lookup Pill
   const [selectedText, setSelectedText] = useState<string | null>(null);
   const [selectedSentenceContext, setSelectedSentenceContext] = useState<string>('');
-  const [selectionPosition, setSelectionPosition] = useState<{ x: number; y: number } | null>(null);
+  const [selectionPosition, setSelectionPosition] = useState<FloatingRect | null>(null);
+  const selectionTooltipRef = useRef<HTMLDivElement>(null);
+  const [selectionCoords, setSelectionCoords] = useState<{ top: number; left: number; placement: 'top' | 'bottom' } | null>(null);
 
   // Word Save Category & Inline Category Creation
   const [selectedSaveCategory, setSelectedSaveCategory] = useState<string>('');
@@ -554,8 +557,12 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         setSelectedText(rawText);
         setSelectedSentenceContext(surroundingSentence);
         setSelectionPosition({
-          x: rect.left + rect.width / 2,
-          y: rect.top - 12
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height
         });
       } else {
         setSelectedText(null);
@@ -576,6 +583,29 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       window.removeEventListener('scroll', handleScrollDismiss, true);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!selectedText || !selectionPosition || typeof window === 'undefined') {
+      setSelectionCoords(null);
+      return;
+    }
+    const el = selectionTooltipRef.current;
+    const tooltipWidth = el?.offsetWidth || 280;
+    const tooltipHeight = el?.offsetHeight || 40;
+    setSelectionCoords(
+      computeSelectionTooltipPosition({
+        selectionRect: selectionPosition,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        tooltipWidth,
+        tooltipHeight,
+        gap: 10,
+        padding: 10,
+        topSafeInset: 16,
+        bottomSafeInset: window.innerWidth < 1024 ? 72 : 16
+      })
+    );
+  }, [selectedText, selectionPosition]);
 
   // Update Article in Local & Cloud Storage & State
   const handleUpdateArticle = (updatedArticle: Article) => {
@@ -1968,13 +1998,16 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {/* Floating Selection Tooltip (反白搜尋) */}
         {selectedText && selectionPosition && (
           <div
+            ref={selectionTooltipRef}
+            data-placement={selectionCoords?.placement ?? 'top'}
             style={{
               position: 'fixed',
-              left: `${Math.max(120, Math.min(window.innerWidth - 120, selectionPosition.x))}px`,
-              top: `${Math.max(60, selectionPosition.y)}px`,
-              transform: 'translate(-50%, -100%)'
+              left: `${selectionCoords ? selectionCoords.left : Math.max(10, Math.min(window.innerWidth - 290, selectionPosition.left + selectionPosition.width / 2 - 140))}px`,
+              top: `${selectionCoords ? selectionCoords.top : Math.max(16, selectionPosition.top - 50)}px`,
+              boxShadow: 'var(--vm-shadow-menu)',
+              visibility: selectionCoords ? 'visible' : 'hidden'
             }}
-            className="z-[60] bg-surface-elevated text-ink px-3.5 py-1.5 rounded-full shadow-lg flex items-center gap-2 text-xs font-semibold animate-enter select-none border border-border-strong"
+            className="z-[60] max-w-[calc(100vw-20px)] bg-surface-elevated text-ink px-3.5 py-1.5 rounded-full flex items-center gap-2 text-xs font-semibold animate-enter select-none border border-border-strong"
           >
             <Sparkles className="w-3.5 h-3.5 text-accent-text shrink-0" />
             <span className="max-w-[150px] sm:max-w-[220px] truncate font-medium">
@@ -2328,7 +2361,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* Display & Voice Settings Floating Dropdown */}
         {isSettingsOpen && (
-          <div className="mb-6 p-5 rounded-2xl bg-surface border border-border-subtle shadow-lg space-y-4 animate-enter">
+          <div
+            className="mb-6 p-5 rounded-2xl bg-surface border border-border-subtle space-y-4 animate-enter"
+            style={{ boxShadow: 'var(--vm-shadow-menu)' }}
+          >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div className="flex items-center gap-2">
                 <Settings2 className="w-4 h-4 text-accent-text" />
@@ -2346,68 +2382,46 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
               {/* Font size */}
               <div>
                 <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.font_size')}</label>
-                <div className="flex gap-1">
-                  {(['sm', 'base', 'lg', 'xl'] as const).map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => updateSettings({ fontSize: s })}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition ${
-                        readerSettings.fontSize === s
-                          ? 'bg-accent text-accent-contrast shadow-sm'
-                          : 'bg-surface-hover text-ink-secondary '
-                      }`}
-                    >
-                      {s.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  ariaLabel={t('reader.font_size')}
+                  value={readerSettings.fontSize}
+                  fullWidth
+                  options={(['sm', 'base', 'lg', 'xl'] as const).map((s) => ({
+                    value: s,
+                    label: s.toUpperCase()
+                  }))}
+                  onChange={(s) => updateSettings({ fontSize: s })}
+                />
               </div>
 
               {/* Font family */}
               <div>
                 <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.font_family')}</label>
-                <div className="flex gap-1">
-                  <button
-                    onClick={() => updateSettings({ fontFamily: 'sans' })}
-                    className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition ${
-                      readerSettings.fontFamily === 'sans'
-                        ? 'bg-accent text-accent-contrast shadow-sm'
-                        : 'bg-surface-hover text-ink-secondary '
-                    }`}
-                  >
-                    {t('reader.font_sans')}
-                  </button>
-                  <button
-                    onClick={() => updateSettings({ fontFamily: 'serif' })}
-                    className={`flex-1 py-1.5 rounded-lg text-xs font-bold font-serif transition ${
-                      readerSettings.fontFamily === 'serif'
-                        ? 'bg-accent text-accent-contrast shadow-sm'
-                        : 'bg-surface-hover text-ink-secondary '
-                    }`}
-                  >
-                    {t('reader.font_serif')}
-                  </button>
-                </div>
+                <SegmentedControl
+                  ariaLabel={t('reader.font_family')}
+                  value={readerSettings.fontFamily === 'serif' ? 'serif' : 'sans'}
+                  fullWidth
+                  options={[
+                    { value: 'sans', label: t('reader.font_sans') },
+                    { value: 'serif', label: <span className="font-serif">{t('reader.font_serif')}</span> }
+                  ]}
+                  onChange={(fam) => updateSettings({ fontFamily: fam })}
+                />
               </div>
 
               {/* Speech Rate */}
               <div>
                 <label className="text-[11px] font-bold text-ink-muted block mb-1.5">{t('reader.speech_rate')}</label>
-                <div className="flex gap-1">
-                  {[0.75, 1.0, 1.25, 1.5].map((rate) => (
-                    <button
-                      key={rate}
-                      onClick={() => updateSettings({ speechRate: rate })}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-mono font-bold transition ${
-                        (readerSettings.speechRate || 1.0) === rate
-                          ? 'bg-accent text-accent-contrast shadow-sm'
-                          : 'bg-surface-hover text-ink-secondary '
-                      }`}
-                    >
-                      {rate}x
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  ariaLabel={t('reader.speech_rate')}
+                  value={String(readerSettings.speechRate || 1.0)}
+                  fullWidth
+                  options={[0.75, 1.0, 1.25, 1.5].map((rate) => ({
+                    value: String(rate),
+                    label: <span className="font-mono">{rate}x</span>
+                  }))}
+                  onChange={(v) => updateSettings({ speechRate: parseFloat(v) })}
+                />
               </div>
 
               {/* Highlight toggle */}
@@ -2881,7 +2895,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {/* Word Inspector Modal / Floating Drawer */}
         {inspectedWord && (
           <div
-            className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4 animate-fadeIn"
+            className="fixed inset-0 z-[60] vm-backdrop flex items-center justify-center p-4 animate-fadeIn"
             onClick={() => setInspectedWord(null)}
           >
             <div
@@ -3236,7 +3250,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                           inspectedWord.term
                         )
                       }
-                      className="w-full py-3 rounded-xl bg-accent text-accent-contrast font-extrabold text-sm shadow-lg flex items-center justify-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="w-full py-3 rounded-xl bg-accent text-accent-contrast font-extrabold text-sm shadow-sm flex items-center justify-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Plus className="w-4 h-4" />
                       <span>
@@ -3279,7 +3293,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {/* AI Sentence Analysis Drawer */}
         {analyzedSentence && (
           <div
-            className="fixed inset-0 z-[60] bg-black/45 flex items-center justify-center p-4 animate-fadeIn"
+            className="fixed inset-0 z-[60] vm-backdrop flex items-center justify-center p-4 animate-fadeIn"
             onClick={() => setAnalyzedSentence(null)}
           >
             <div
@@ -3458,7 +3472,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {/* AI Reading Companion & Tutor Drawer (AI 閱讀伴讀導師) */}
         {isAIChatDrawerOpen && (
           <div
-            className="fixed inset-0 z-[60] bg-black/45 flex justify-end animate-fadeIn"
+            className="fixed inset-0 z-[60] vm-backdrop flex justify-end animate-fadeIn"
             onClick={() => setIsAIChatDrawerOpen(false)}
           >
             <div
@@ -3772,7 +3786,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {/* Vocabulary Drawer */}
         {isVocabDrawerOpen && (
           <div
-            className="fixed inset-0 z-[60] bg-black/45 flex justify-end animate-fadeIn"
+            className="fixed inset-0 z-[60] vm-backdrop flex justify-end animate-fadeIn"
             onClick={() => setIsVocabDrawerOpen(false)}
           >
             <div
@@ -4017,7 +4031,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {/* Quiz Modal */}
         {isQuizOpen && currentArticle.quiz && (
           <div
-            className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4 animate-fadeIn"
+            className="fixed inset-0 z-[60] vm-backdrop-strong flex items-center justify-center p-4 animate-fadeIn"
             onClick={() => setIsQuizOpen(false)}
           >
             <div
@@ -4215,7 +4229,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
           return (
             <div
-              className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4 animate-fadeIn"
+              className="fixed inset-0 z-[60] vm-backdrop-strong flex items-center justify-center p-4 animate-fadeIn"
               onClick={() => setIsFlashcardOpen(false)}
             >
               <div
@@ -4240,33 +4254,42 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                       {safeIndex + 1} / {currentArticle.savedWordTerms.length}
                     </span>
                     <button
+                      type="button"
+                      aria-label={t('common.close')}
                       onClick={() => setIsFlashcardOpen(false)}
-                      className="p-1 rounded-full text-ink-muted hover:text-ink-secondary "
+                      className="vm-hit-44 p-1 rounded-full text-ink-muted hover:text-ink-secondary cursor-pointer"
                     >
                       ✕
                     </button>
                   </div>
                 </div>
 
-                {/* Flip Card Area */}
-                <div
-                  onClick={() => setIsFlashcardFlipped(!isFlashcardFlipped)}
-                  className="flex-1 my-4 p-6 rounded-2xl bg-surface-subtle border-2 border-dashed border-[var(--vm-warn-border)] flex flex-col items-center justify-center text-center cursor-pointer select-none transition-all hover:scale-[1.01]"
-                >
-                  {!isFlashcardFlipped ? (
-                    /* Front side */
-                    <div className="space-y-3">
+                {/* Flip Card Area (3D double-faced with Grid overlay) */}
+                <div className="flex-1 my-4 perspective-1000 flex flex-col">
+                  <div
+                    onClick={() => setIsFlashcardFlipped(!isFlashcardFlipped)}
+                    className={`flex-1 vm-flip-grid vm-flip-inner cursor-pointer select-none ${
+                      isFlashcardFlipped ? 'is-flipped' : ''
+                    }`}
+                  >
+                    {/* Front side */}
+                    <div
+                      aria-hidden={isFlashcardFlipped}
+                      inert={isFlashcardFlipped || undefined}
+                      className="vm-flip-face vm-flip-face-front p-6 rounded-2xl bg-surface-subtle border-2 border-dashed border-[var(--vm-warn-border)] flex flex-col items-center justify-center text-center space-y-3 min-h-[210px]"
+                    >
                       <div className="flex items-center justify-center gap-2">
-                        <h3 className="text-3xl font-black text-ink tracking-tight">
+                        <h3 className="font-serif text-3xl font-semibold text-ink tracking-tight">
                           {currentTerm}
                         </h3>
                         <button
                           type="button"
+                          aria-label={t('study.play_audio')}
                           onClick={(e) => {
                             e.stopPropagation();
                             tts.speak(currentTerm, { rate: readerSettings.speechRate || 1.0, voiceURI: readerSettings.voiceURI });
                           }}
-                          className="p-2 rounded-full bg-warn-soft text-warn hover:scale-110 transition"
+                          className="vm-hit-44 p-2 rounded-full bg-warn-soft text-warn hover:scale-110 transition cursor-pointer"
                         >
                           <Volume2 className="w-4 h-4" />
                         </button>
@@ -4280,23 +4303,28 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         👉 {t('reader.fc_tap_hint')}
                       </p>
                     </div>
-                  ) : (
-                    /* Back side */
-                    <div className="space-y-3 animate-fadeIn">
+
+                    {/* Back side */}
+                    <div
+                      aria-hidden={!isFlashcardFlipped}
+                      inert={!isFlashcardFlipped || undefined}
+                      className="vm-flip-face vm-flip-face-back rotate-y-180 p-6 rounded-2xl bg-surface-subtle border-2 border-dashed border-[var(--vm-warn-border)] flex flex-col items-center justify-center text-center space-y-3 min-h-[210px]"
+                    >
                       <div className="flex items-center justify-center gap-2">
-                        <span className="text-lg font-bold text-ink-muted">{currentTerm}</span>
+                        <span className="font-serif text-lg font-medium text-ink-muted">{currentTerm}</span>
                         <button
                           type="button"
+                          aria-label={t('study.play_audio')}
                           onClick={(e) => {
                             e.stopPropagation();
                             tts.speak(currentTerm, { rate: readerSettings.speechRate || 1.0, voiceURI: readerSettings.voiceURI });
                           }}
-                          className="p-1.5 rounded-full bg-warn-soft text-warn "
+                          className="vm-hit-44 p-1.5 rounded-full bg-warn-soft text-warn cursor-pointer"
                         >
                           <Volume2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <h4 className="text-xl font-black text-ink ">
+                      <h4 className="text-xl font-bold text-ink">
                         {flashDef}
                       </h4>
                       {flashDefEn && (
@@ -4310,7 +4338,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
                         </div>
                       )}
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* Navigation Buttons */}
@@ -4352,7 +4380,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
         {isTopBarCollapsed && (
           <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 animate-enter">
             {isPlayingTTS && (
-              <div className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-warn text-warn-contrast text-xs font-bold shadow-lg ">
+              <div
+                className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-warn text-warn-contrast text-xs font-bold"
+                style={{ boxShadow: 'var(--vm-shadow-menu)' }}
+              >
                 <button onClick={handleTogglePlayTTS} title={t('reader.tts_pause_play')}>
                   <Pause className="w-3.5 h-3.5" />
                 </button>
@@ -4377,7 +4408,10 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
 
         {/* Reader In-app Toast (also visible during reading mode) */}
         {readerToast && (
-          <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[80] bg-surface-elevated border border-border-strong text-ink px-5 py-2.5 rounded-full shadow-lg text-xs sm:text-sm font-semibold flex items-center gap-2 animate-enter pointer-events-none">
+          <div
+            className="fixed top-5 left-1/2 -translate-x-1/2 z-[80] bg-surface-elevated border border-border-strong text-ink px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold flex items-center gap-2 animate-enter pointer-events-none"
+            style={{ boxShadow: 'var(--vm-shadow-menu)' }}
+          >
             <span>{readerToast}</span>
           </div>
         )}
@@ -4730,7 +4764,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       {/* Import Custom Article Modal */}
       {isImportModalOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4 animate-fadeIn"
+          className="fixed inset-0 z-[60] vm-backdrop-strong flex items-center justify-center p-4 animate-fadeIn"
           onClick={() => {
             setIsImportModalOpen(false);
             setImportedArticleMeta(null);
@@ -4920,7 +4954,7 @@ export const ArticleReaderView: React.FC<ArticleReaderViewProps> = ({
       {/* AI Generate Article Modal */}
       {isGenerateModalOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4 animate-fadeIn"
+          className="fixed inset-0 z-[60] vm-backdrop-strong flex items-center justify-center p-4 animate-fadeIn"
           onClick={() => setIsGenerateModalOpen(false)}
         >
           <div

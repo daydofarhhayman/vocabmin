@@ -30,7 +30,7 @@ import { useI18n } from '../i18n';
 import { CHANGELOG, APP_VERSION } from '../data/changelog';
 import { WARM_ACCENTS, resolveWarmAccent } from '../utils/accent';
 import { tts, speakWithSettings, FormattedVoiceOption } from '../services/tts';
-import { Switch, Badge, WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia } from './ui';
+import { Switch, SegmentedControl, Badge, WashiTape, BrushUnderline, BotanicalSprig, DailyMarginalia } from './ui';
 import { getLocalDateString } from '../services/storage';
 import { getDailyPageDecor } from '../utils/dailyTheme';
 import { ConfirmModal } from './ConfirmModal';
@@ -161,7 +161,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/45 animate-enter"
+        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 vm-backdrop animate-enter"
         onClick={onClose}
       >
         <div
@@ -317,6 +317,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     desc={t('settings.language_desc')}
                   >
                     <SegmentedControl
+                      ariaLabel={t('settings.language')}
                       value={settings.lang}
                       options={[
                         { value: 'zh', label: t('settings.lang_zh') },
@@ -375,6 +376,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     bordered
                   >
                     <SegmentedControl
+                      ariaLabel={t('settings.font_size')}
                       value={settings.fontSize || 'normal'}
                       options={[
                         { value: 'normal', label: t('settings.font_normal') },
@@ -511,6 +513,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }
                     >
                       <SegmentedControl
+                        ariaLabel={t('settings.auto_ai_lookup')}
                         value={settings.autoAILookup ? 'auto' : 'manual'}
                         options={[
                           { value: 'manual', label: t('settings.auto_ai_lookup_manual') },
@@ -530,6 +533,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       bordered
                     >
                       <SegmentedControl
+                        ariaLabel={t('settings.cambridge_lang')}
                         value={settings.cambridgeLang ?? 'en'}
                         options={[
                           { value: 'en', label: t('settings.cambridge_en') },
@@ -568,6 +572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       desc={t('settings.speech_rate_desc')}
                     >
                       <SegmentedControl
+                        ariaLabel={t('settings.speech_rate')}
                         value={String(settings.speechRate ?? 1.0)}
                         options={[
                           { value: '0.75', label: '0.75x' },
@@ -1094,7 +1099,7 @@ const SectionHeader: React.FC<{ icon: React.ReactNode; title: string; note?: str
       <span>{title}</span>
     </h4>
     {note && (
-      <span className="font-hand text-[16px] text-ink-muted leading-none truncate">
+      <span className="font-hand text-[16px] text-ink-muted leading-snug truncate">
         {note}
       </span>
     )}
@@ -1117,31 +1122,5 @@ const SettingRow: React.FC<{
       {desc && <div className="text-xs text-ink-muted leading-relaxed mt-0.5">{desc}</div>}
     </div>
     <div className="shrink-0">{children}</div>
-  </div>
-);
-
-const SegmentedControl: React.FC<{
-  value: string;
-  options: { value: string; label: string }[];
-  onChange: (value: string) => void;
-}> = ({ value, options, onChange }) => (
-  <div className="inline-flex p-0.5 rounded-lg bg-surface-subtle border border-border-subtle">
-    {options.map((opt) => {
-      const active = value === opt.value;
-      return (
-        <button
-          key={opt.value}
-          type="button"
-          onClick={() => onChange(opt.value)}
-          className={`px-2.5 min-h-[36px] sm:min-h-[30px] rounded-[6px] text-xs font-medium whitespace-nowrap transition cursor-pointer ${
-            active
-              ? 'bg-surface text-ink border border-border-subtle shadow-xs'
-              : 'text-ink-muted hover:text-ink border border-transparent'
-          }`}
-        >
-          {opt.label}
-        </button>
-      );
-    })}
   </div>
 );

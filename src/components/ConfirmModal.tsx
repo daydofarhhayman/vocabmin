@@ -70,7 +70,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/45 animate-enter"
+      className="fixed inset-0 z-[80] flex items-center justify-center p-4 vm-backdrop animate-enter"
       onClick={onCancel}
     >
       <div
