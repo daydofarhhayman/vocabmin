@@ -234,9 +234,9 @@
   --color-info-soft: var(--vm-info-soft);
   --color-bubble-ai: var(--vm-bubble-ai);
   --color-bubble-user: var(--vm-bubble-user);
-  --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "Newsreader", "Noto Serif TC", "Iowan Old Style", Georgia, "Songti TC", "PMingLiU", serif;
-  --font-hand: "Caveat", "LXGW WenKai TC", "Kaiti TC", "BiauKai", "STKaiti", cursive;
+  --font-sans: "LXGW WenKai Mono TC", "PingFang TC", "Microsoft JhengHei", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Newsreader", "LXGW WenKai Mono TC", "Iowan Old Style", Georgia, "Songti TC", "PMingLiU", serif;
+  --font-hand: "Caveat", "LXGW WenKai Mono TC", "Kaiti TC", "BiauKai", "STKaiti", cursive;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
